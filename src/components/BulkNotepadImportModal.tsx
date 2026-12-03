@@ -208,23 +208,23 @@ export const BulkNotepadImportModal: React.FC<BulkNotepadImportModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-[2px]"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-2 backdrop-blur-[2px] sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label="Nhập thông minh từ Ghi chú tốc ký và Ảnh hiện trường"
     >
-      <div className="flex max-h-[92vh] w-full max-w-6xl flex-col overflow-hidden rounded-lg border border-slate-200 bg-white shadow-xl dark:border-slate-800 dark:bg-slate-900">
+      <div className="flex max-h-[94dvh] w-full max-w-6xl flex-col overflow-hidden rounded-lg border border-slate-200 bg-white shadow-xl dark:border-slate-800 dark:bg-slate-900">
         {/* Modal Header */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-3.5 dark:border-slate-800">
-          <div>
-            <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2.5 border-b border-slate-200 px-3.5 py-2.5 sm:gap-3 sm:px-5 sm:py-3.5 dark:border-slate-800">
+          <div className="min-w-0 flex-1">
+            <h2 className="text-sm font-semibold text-slate-900 sm:text-base dark:text-slate-100">
               Nhập thông minh từ Ghi chú tốc ký (.txt) &amp; Ảnh hiện trường
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
               Tự chuẩn hóa câu văn báo cáo, suy luận Phân loại/Khu vực, bỏ qua dòng &quot;bỏ&quot; và gộp ảnh trùng liên tiếp
             </p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-2">
             <button
               type="button"
               onClick={onOpenDictionary}
@@ -244,15 +244,17 @@ export const BulkNotepadImportModal: React.FC<BulkNotepadImportModalProps> = ({
           </div>
         </div>
 
-        {/* Inputs Row */}
-        <div className="grid grid-cols-1 gap-4 border-b border-slate-200 bg-slate-50 p-4 lg:grid-cols-12 dark:border-slate-800 dark:bg-slate-950/60">
-          {/* Notepad Input */}
-          <div className="flex flex-col lg:col-span-7">
-            <div className="mb-1.5 flex items-center justify-between">
-              <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-slate-200">
-                <FileText className="h-3.5 w-3.5 text-slate-600 dark:text-slate-400" />
-                Ghi chú tốc ký (.txt) — 1 dòng tương ứng 1 ảnh
-              </label>
+        {/* Scrollable Middle Workspace */}
+        <div className="flex-1 overflow-y-auto">
+          {/* Inputs Row */}
+          <div className="grid grid-cols-1 gap-3 border-b border-slate-200 bg-slate-50 p-3 sm:gap-4 sm:p-4 lg:grid-cols-12 dark:border-slate-800 dark:bg-slate-950/60">
+            {/* Notepad Input */}
+            <div className="flex flex-col lg:col-span-7">
+              <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+                <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-slate-200">
+                  <FileText className="h-3.5 w-3.5 text-slate-600 dark:text-slate-400" />
+                  Ghi chú tốc ký (.txt) — 1 dòng tương ứng 1 ảnh
+                </label>
               <div className="flex items-center gap-2">
                 <input
                   ref={txtInputRef}
@@ -272,18 +274,18 @@ export const BulkNotepadImportModal: React.FC<BulkNotepadImportModalProps> = ({
               </div>
             </div>
             <textarea
-              rows={6}
+              rows={5}
               value={rawText}
               onChange={(e) => setRawText(e.target.value)}
               placeholder={`Dán ghi chú tốc ký từ điện thoại / Notepad vào đây:\n1. Cảnh báo cần dịch bảng TV\n(tổ cắt) vệ sinh bình PCCC\nlấn lối exit (tổ cắt)\nbỏ\nnhà vệ sinh (nữ) trần nhà bị thấm nước`}
-              className="font-mono-tabular w-full rounded-md border border-slate-300 bg-white p-2.5 text-xs leading-relaxed text-slate-900 placeholder:text-slate-400 focus:border-slate-900 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-slate-400"
+              className="font-mono-tabular w-full rounded-md border border-slate-300 bg-white p-2.5 text-sm leading-relaxed text-slate-900 placeholder:text-slate-400 focus:border-slate-900 focus:outline-none sm:text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-slate-400"
             />
           </div>
 
           {/* Photo Batch & Smart Rules Controls */}
           <div className="flex flex-col justify-between rounded-md border border-slate-200 bg-white p-3 lg:col-span-5 dark:border-slate-800 dark:bg-slate-900">
             <div className="space-y-2">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-slate-200">
                   <ImagePlus className="h-3.5 w-3.5 text-slate-600 dark:text-slate-400" />
                   Ảnh khớp theo thứ tự ({localPhotos.length} ảnh)
@@ -388,7 +390,7 @@ export const BulkNotepadImportModal: React.FC<BulkNotepadImportModalProps> = ({
         </div>
 
         {/* Status Bar + Quick 1-click Group Toggle */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white px-5 py-2 text-xs dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white px-3 py-2 text-xs sm:px-5 dark:border-slate-800 dark:bg-slate-900">
           <div className="font-mono-tabular flex flex-wrap items-center gap-2 text-slate-600 dark:text-slate-300">
             <span>
               Tổng: <strong className="text-slate-900 dark:text-slate-100">{entries.length}</strong> dòng
@@ -523,21 +525,22 @@ export const BulkNotepadImportModal: React.FC<BulkNotepadImportModalProps> = ({
         )}
 
         {/* Live 1-to-1 Pairing Table (Active Items) */}
-        <div className="flex-1 overflow-y-auto p-4">
+        <div className="p-3 sm:p-4">
           {entries.length === 0 ? (
-            <div className="flex flex-col items-center justify-center rounded-lg border border-dashed border-slate-300 py-12 text-center dark:border-slate-700">
+            <div className="flex flex-col items-center justify-center rounded-lg border border-dashed border-slate-300 px-3 py-10 text-center sm:py-12 dark:border-slate-700">
               <p className="text-sm font-medium text-slate-600 dark:text-slate-300">
                 Dán nội dung ghi chú hoặc tải tệp .txt ở phía trên để xem bản chuẩn hóa tự động.
               </p>
             </div>
           ) : activeEntries.length === 0 ? (
-            <div className="flex flex-col items-center justify-center rounded-lg border border-dashed border-slate-300 py-12 text-center dark:border-slate-700">
+            <div className="flex flex-col items-center justify-center rounded-lg border border-dashed border-slate-300 px-3 py-10 text-center sm:py-12 dark:border-slate-700">
               <p className="text-sm font-medium text-slate-600 dark:text-slate-300">
                 Tất cả các dòng hiện đang ở trạng thái bỏ qua. Mở mục &quot;Xem ảnh đã bỏ qua&quot; để khôi phục.
               </p>
             </div>
           ) : (
-            <table className="w-full border-collapse text-left text-xs">
+            <div className="overflow-x-auto rounded-md border border-slate-200 dark:border-slate-800">
+              <table className="w-full min-w-[680px] border-collapse text-left text-xs">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-100 text-slate-700 dark:border-slate-800 dark:bg-slate-800/80 dark:text-slate-200">
                   <th className="w-10 px-2.5 py-2 text-center font-semibold">#</th>
@@ -710,19 +713,21 @@ export const BulkNotepadImportModal: React.FC<BulkNotepadImportModalProps> = ({
                 })}
               </tbody>
             </table>
+            </div>
           )}
+        </div>
         </div>
 
         {/* Footer Actions */}
-        <div className="flex items-center justify-between border-t border-slate-200 bg-slate-50 px-5 py-3 dark:border-slate-800 dark:bg-slate-950/60">
-          <span className="text-xs text-slate-500 dark:text-slate-400">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2.5 border-t border-slate-200 bg-slate-50 px-3.5 py-2.5 sm:px-5 sm:py-3 dark:border-slate-800 dark:bg-slate-950/60">
+          <span className="text-[11px] text-slate-500 sm:text-xs dark:text-slate-400">
             Sau khi tạo, bạn có thể bấm biểu tượng Cắt trên từng ảnh để khoanh đỏ chi tiết lỗi.
           </span>
-          <div className="flex items-center gap-2">
+          <div className="flex w-full items-center gap-2 sm:w-auto">
             <button
               type="button"
               onClick={onClose}
-              className="rounded-md border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+              className="flex-1 rounded-md border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 sm:flex-initial dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
             >
               Hủy
             </button>
@@ -730,7 +735,7 @@ export const BulkNotepadImportModal: React.FC<BulkNotepadImportModalProps> = ({
               type="button"
               disabled={groupedPreviews.length === 0 || isApplying}
               onClick={() => void handleConfirmImport()}
-              className="inline-flex items-center gap-1.5 rounded-md bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
+              className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-md bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50 sm:flex-initial dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
             >
               <Check className="h-3.5 w-3.5" />
               {isApplying

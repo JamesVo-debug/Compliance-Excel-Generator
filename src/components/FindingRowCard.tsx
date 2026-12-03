@@ -402,7 +402,7 @@ export const FindingRowCard: React.FC<FindingRowCardProps> = ({
             {showDuplicateMenu && (
               <div
                 onClick={(e) => e.stopPropagation()}
-                className="absolute right-0 z-20 mt-1 w-60 rounded-md border border-slate-200 bg-white py-1 shadow-lg dark:border-slate-700 dark:bg-slate-800"
+                className="absolute right-0 z-20 mt-1 w-56 max-w-[calc(100vw-2rem)] rounded-md border border-slate-200 bg-white py-1 shadow-lg sm:w-60 dark:border-slate-700 dark:bg-slate-800"
               >
                 <button
                   type="button"
@@ -410,7 +410,7 @@ export const FindingRowCard: React.FC<FindingRowCardProps> = ({
                     onDuplicate('exact');
                     setShowDuplicateMenu(false);
                   }}
-                  className="block w-full px-3 py-1.5 text-left text-xs text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-700"
+                  className="block w-full px-3 py-2 text-left text-xs text-slate-700 hover:bg-slate-100 sm:py-1.5 dark:text-slate-200 dark:hover:bg-slate-700"
                 >
                   Nhân bản giữ nguyên nội dung
                 </button>
@@ -420,7 +420,7 @@ export const FindingRowCard: React.FC<FindingRowCardProps> = ({
                     onDuplicate('inc_to');
                     setShowDuplicateMenu(false);
                   }}
-                  className="block w-full px-3 py-1.5 text-left text-xs text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-700"
+                  className="block w-full px-3 py-2 text-left text-xs text-slate-700 hover:bg-slate-100 sm:py-1.5 dark:text-slate-200 dark:hover:bg-slate-700"
                 >
                   Nhân bản &amp; tăng số Tổ (+1)
                 </button>
@@ -430,7 +430,7 @@ export const FindingRowCard: React.FC<FindingRowCardProps> = ({
                     onDuplicate('inc_may');
                     setShowDuplicateMenu(false);
                   }}
-                  className="block w-full px-3 py-1.5 text-left text-xs text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-700"
+                  className="block w-full px-3 py-2 text-left text-xs text-slate-700 hover:bg-slate-100 sm:py-1.5 dark:text-slate-200 dark:hover:bg-slate-700"
                 >
                   Nhân bản &amp; tăng số Máy (+1)
                 </button>
@@ -440,7 +440,7 @@ export const FindingRowCard: React.FC<FindingRowCardProps> = ({
                     onDuplicate('inc_binh');
                     setShowDuplicateMenu(false);
                   }}
-                  className="block w-full px-3 py-1.5 text-left text-xs text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-700"
+                  className="block w-full px-3 py-2 text-left text-xs text-slate-700 hover:bg-slate-100 sm:py-1.5 dark:text-slate-200 dark:hover:bg-slate-700"
                 >
                   Nhân bản &amp; tăng số Bình PCCC (+1)
                 </button>
@@ -454,7 +454,7 @@ export const FindingRowCard: React.FC<FindingRowCardProps> = ({
               e.stopPropagation();
               onDelete();
             }}
-            className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600 dark:text-slate-400 dark:hover:bg-red-950/50 dark:hover:text-red-400"
+            className="rounded p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600 sm:p-1 dark:text-slate-400 dark:hover:bg-red-950/50 dark:hover:text-red-400"
             title="Xóa dòng"
           >
             <Trash2 className="h-3.5 w-3.5" />
@@ -463,10 +463,10 @@ export const FindingRowCard: React.FC<FindingRowCardProps> = ({
       </div>
 
       {/* Compact Main Body */}
-      <div className="grid grid-cols-1 gap-3 p-3 xl:grid-cols-12">
+      <div className="grid grid-cols-1 gap-3 p-2.5 sm:p-3 xl:grid-cols-12">
         {/* Left: Core Fields + Typeahead Autofill */}
         <div className="flex flex-col gap-2 xl:col-span-6">
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             {/* Phân loại with Dropdown Arrow, Typeahead & Cascade */}
             <div className="relative">
               <div className="relative flex items-center">
@@ -501,7 +501,7 @@ export const FindingRowCard: React.FC<FindingRowCardProps> = ({
                   }}
                   placeholder="Phân loại (PCCC, Hành Chánh...)"
                   aria-label="Phân loại"
-                  className="w-full rounded border border-slate-300 bg-white py-1 pr-7 pl-2.5 text-xs font-semibold text-slate-900 placeholder:font-normal placeholder:text-slate-400 focus:border-slate-900 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-slate-400"
+                  className="w-full rounded border border-slate-300 bg-white py-1.5 pr-8 pl-2.5 text-base font-semibold text-slate-900 placeholder:font-normal placeholder:text-slate-400 focus:border-slate-900 focus:outline-none sm:py-1 sm:pr-7 sm:text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-slate-400"
                 />
                 <button
                   type="button"
@@ -517,7 +517,7 @@ export const FindingRowCard: React.FC<FindingRowCardProps> = ({
                       categoryInputRef.current?.focus();
                     }
                   }}
-                  className="absolute top-1/2 right-1 -translate-y-1/2 rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                  className="absolute top-1/2 right-1 -translate-y-1/2 rounded p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 sm:p-1 dark:hover:bg-slate-800 dark:hover:text-slate-200"
                   aria-label="Mở danh sách Phân loại"
                 >
                   <ChevronDown className="h-3.5 w-3.5" />
@@ -608,7 +608,7 @@ export const FindingRowCard: React.FC<FindingRowCardProps> = ({
                   }}
                   placeholder="Khu vực (Tổ cắt, Nhà ăn...)"
                   aria-label="Khu vực"
-                  className="w-full rounded border border-slate-300 bg-white py-1 pr-7 pl-2.5 text-xs font-medium text-slate-900 placeholder:font-normal placeholder:text-slate-400 focus:border-slate-900 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-slate-400"
+                  className="w-full rounded border border-slate-300 bg-white py-1.5 pr-8 pl-2.5 text-base font-medium text-slate-900 placeholder:font-normal placeholder:text-slate-400 focus:border-slate-900 focus:outline-none sm:py-1 sm:pr-7 sm:text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-slate-400"
                 />
                 <button
                   type="button"
@@ -624,7 +624,7 @@ export const FindingRowCard: React.FC<FindingRowCardProps> = ({
                       areaInputRef.current?.focus();
                     }
                   }}
-                  className="absolute top-1/2 right-1 -translate-y-1/2 rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                  className="absolute top-1/2 right-1 -translate-y-1/2 rounded p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 sm:p-1 dark:hover:bg-slate-800 dark:hover:text-slate-200"
                   aria-label="Mở danh sách Khu vực"
                 >
                   <ChevronDown className="h-3.5 w-3.5" />
@@ -691,7 +691,7 @@ export const FindingRowCard: React.FC<FindingRowCardProps> = ({
                 onChange={(e) => onChange({ details: e.target.value })}
                 placeholder="Gõ mô tả hoặc từ khóa viết tắt (VD: lấn lối exit, dịch HDSD, bình PCCC...)"
                 aria-label="Chi tiết"
-                className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs leading-relaxed text-slate-900 placeholder:text-slate-400 focus:border-slate-900 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-slate-400"
+                className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-base leading-relaxed text-slate-900 placeholder:text-slate-400 focus:border-slate-900 focus:outline-none sm:text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-slate-400"
               />
               <button
                 type="button"
@@ -700,10 +700,10 @@ export const FindingRowCard: React.FC<FindingRowCardProps> = ({
                   setShowTemplateMenu((v) => !v);
                   setShowDuplicateMenu(false);
                 }}
-                className="shrink-0 rounded border border-slate-200 bg-slate-50 p-1.5 text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700 dark:hover:text-slate-100"
+                className="shrink-0 rounded border border-slate-200 bg-slate-50 p-2 text-slate-600 hover:bg-slate-100 hover:text-slate-900 sm:p-1.5 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700 dark:hover:text-slate-100"
                 title="Mẫu câu & Lưu vào từ điển"
               >
-                <Sparkles className="h-3.5 w-3.5" />
+                <Sparkles className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
               </button>
             </div>
 
@@ -817,21 +817,21 @@ export const FindingRowCard: React.FC<FindingRowCardProps> = ({
                   value={row.owner}
                   onChange={(e) => onChange({ owner: e.target.value })}
                   placeholder="Người thực hiện"
-                  className="w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs text-slate-900 focus:border-slate-900 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-slate-400"
+                  className="w-full rounded border border-slate-300 bg-white px-2 py-1.5 text-base text-slate-900 focus:border-slate-900 focus:outline-none sm:py-1 sm:text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-slate-400"
                 />
                 <input
                   type="text"
                   value={row.dueDate}
                   onChange={(e) => onChange({ dueDate: e.target.value })}
                   placeholder="Ngày hoàn thành"
-                  className="font-mono-tabular w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs text-slate-900 focus:border-slate-900 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-slate-400"
+                  className="font-mono-tabular w-full rounded border border-slate-300 bg-white px-2 py-1.5 text-base text-slate-900 focus:border-slate-900 focus:outline-none sm:py-1 sm:text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-slate-400"
                 />
                 <input
                   type="text"
                   value={row.notes}
                   onChange={(e) => onChange({ notes: e.target.value })}
                   placeholder="Ghi chú"
-                  className="w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs text-slate-900 focus:border-slate-900 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-slate-400"
+                  className="w-full rounded border border-slate-300 bg-white px-2 py-1.5 text-base text-slate-900 focus:border-slate-900 focus:outline-none sm:py-1 sm:text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-slate-400"
                 />
               </div>
             )}
@@ -874,7 +874,7 @@ export const FindingRowCard: React.FC<FindingRowCardProps> = ({
               </span>
             </div>
           ) : (
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
               {row.images.map((img, imgIdx) => (
                 <div
                   key={img.id}
@@ -931,7 +931,7 @@ export const FindingRowCard: React.FC<FindingRowCardProps> = ({
                         type="button"
                         disabled={imgIdx === 0}
                         onClick={() => onMoveImage(imgIdx, -1)}
-                        className="rounded p-0.5 text-slate-500 hover:bg-slate-200 disabled:opacity-30 dark:text-slate-400 dark:hover:bg-slate-700"
+                        className="rounded p-1.5 text-slate-500 hover:bg-slate-200 disabled:opacity-30 sm:p-0.5 dark:text-slate-400 dark:hover:bg-slate-700"
                         title="Sang trái"
                       >
                         <ArrowLeft className="h-3 w-3" />
@@ -940,7 +940,7 @@ export const FindingRowCard: React.FC<FindingRowCardProps> = ({
                         type="button"
                         disabled={imgIdx === row.images.length - 1}
                         onClick={() => onMoveImage(imgIdx, 1)}
-                        className="rounded p-0.5 text-slate-500 hover:bg-slate-200 disabled:opacity-30 dark:text-slate-400 dark:hover:bg-slate-700"
+                        className="rounded p-1.5 text-slate-500 hover:bg-slate-200 disabled:opacity-30 sm:p-0.5 dark:text-slate-400 dark:hover:bg-slate-700"
                         title="Sang phải"
                       >
                         <ArrowRight className="h-3 w-3" />
@@ -964,7 +964,7 @@ export const FindingRowCard: React.FC<FindingRowCardProps> = ({
                               }
                             }
                           }}
-                          className={`rounded p-0.5 transition-colors ${
+                          className={`rounded p-1.5 transition-colors sm:p-0.5 ${
                             transferPickerImgId === img.id
                               ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
                               : 'text-slate-600 hover:bg-slate-200 dark:text-slate-300 dark:hover:bg-slate-700'
@@ -977,7 +977,7 @@ export const FindingRowCard: React.FC<FindingRowCardProps> = ({
                       <button
                         type="button"
                         onClick={() => onEditCroppedImage(img)}
-                        className="rounded p-0.5 text-slate-700 hover:bg-slate-200 dark:text-slate-200 dark:hover:bg-slate-700"
+                        className="rounded p-1.5 text-slate-700 hover:bg-slate-200 sm:p-0.5 dark:text-slate-200 dark:hover:bg-slate-700"
                         title="Cắt & Đánh dấu đỏ"
                       >
                         <Crop className="h-3 w-3" />
@@ -985,7 +985,7 @@ export const FindingRowCard: React.FC<FindingRowCardProps> = ({
                       <button
                         type="button"
                         onClick={() => onRemoveImage(img.id)}
-                        className="rounded p-0.5 text-slate-400 hover:bg-red-50 hover:text-red-600 dark:text-slate-400 dark:hover:bg-red-950/50 dark:hover:text-red-400"
+                        className="rounded p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600 sm:p-0.5 dark:text-slate-400 dark:hover:bg-red-950/50 dark:hover:text-red-400"
                         title="Xóa ảnh"
                       >
                         <Trash2 className="h-3 w-3" />

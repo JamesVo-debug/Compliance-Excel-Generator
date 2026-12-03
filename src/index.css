@@ -10,7 +10,25 @@
 
   body {
     font-family: var(--font-sans);
+    -webkit-tap-highlight-color: transparent;
   }
+
+  button,
+  [role="button"],
+  select,
+  input,
+  textarea {
+    touch-action: manipulation;
+  }
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
 }
 
 .font-mono-tabular {

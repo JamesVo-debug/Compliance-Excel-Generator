@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
@@ -31,6 +31,7 @@ export const ImagePreviewModal: React.FC<ImagePreviewModalProps> = ({
   const [currentIndex, setCurrentIndex] = useState(initialIndex);
   const [showOriginal, setShowOriginal] = useState(false);
   const [isZoomed, setIsZoomed] = useState(false);
+  const touchStartXRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -67,6 +68,18 @@ export const ImagePreviewModal: React.FC<ImagePreviewModalProps> = ({
   const displaySrc =
     showOriginal && originalPhoto ? originalPhoto.dataUrl : activeImage.dataUrl;
 
+  const goPrev = () => {
+    setCurrentIndex((i) => Math.max(0, i - 1));
+    setShowOriginal(false);
+    setIsZoomed(false);
+  };
+
+  const goNext = () => {
+    setCurrentIndex((i) => Math.min(images.length - 1, i + 1));
+    setShowOriginal(false);
+    setIsZoomed(false);
+  };
+
   return (
     <div
       className="fixed inset-0 z-50 flex flex-col bg-slate-950/92 backdrop-blur-[2px]"
@@ -77,12 +90,12 @@ export const ImagePreviewModal: React.FC<ImagePreviewModalProps> = ({
     >
       {/* Top Bar */}
       <div
-        className="flex flex-wrap items-center justify-between gap-4 border-b border-white/10 bg-slate-950/70 px-5 py-3 text-white"
+        className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-slate-950/70 px-3 py-2 text-white sm:gap-4 sm:px-5 sm:py-3"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2 text-xs text-slate-300">
-            <span className="font-mono-tabular font-semibold text-white">
+            <span className="font-mono-tabular shrink-0 font-semibold text-white">
               Ảnh {currentIndex + 1}/{images.length}
             </span>
             {issueTitle && (
@@ -94,12 +107,12 @@ export const ImagePreviewModal: React.FC<ImagePreviewModalProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
           {originalPhoto && (
             <button
               type="button"
               onClick={() => setShowOriginal((v) => !v)}
-              className={`rounded border px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors ${
+              className={`rounded border px-2 py-1 text-[11px] font-medium whitespace-nowrap transition-colors sm:px-2.5 sm:text-xs ${
                 showOriginal
                   ? 'border-white bg-white text-slate-900'
                   : 'border-white/25 bg-white/10 text-white hover:bg-white/20'
@@ -111,7 +124,7 @@ export const ImagePreviewModal: React.FC<ImagePreviewModalProps> = ({
           <button
             type="button"
             onClick={() => setIsZoomed((z) => !z)}
-            className="inline-flex items-center gap-1 rounded border border-white/25 bg-white/10 px-2.5 py-1 text-xs font-medium whitespace-nowrap text-white hover:bg-white/20"
+            className="inline-flex items-center gap-1 rounded border border-white/25 bg-white/10 px-2 py-1 text-[11px] font-medium whitespace-nowrap text-white hover:bg-white/20 sm:px-2.5 sm:text-xs"
             title={isZoomed ? 'Thu vừa màn hình' : 'Phóng to'}
           >
             {isZoomed ? (
@@ -132,7 +145,7 @@ export const ImagePreviewModal: React.FC<ImagePreviewModalProps> = ({
               onClose();
               onEditImage(activeImage);
             }}
-            className="inline-flex items-center gap-1 rounded border border-white/25 bg-white/10 px-2.5 py-1 text-xs font-medium whitespace-nowrap text-white hover:bg-white/20"
+            className="inline-flex items-center gap-1 rounded border border-white/25 bg-white/10 px-2 py-1 text-[11px] font-medium whitespace-nowrap text-white hover:bg-white/20 sm:px-2.5 sm:text-xs"
           >
             <Crop className="h-3.5 w-3.5" />
             Cắt &amp; Đánh dấu
@@ -148,19 +161,34 @@ export const ImagePreviewModal: React.FC<ImagePreviewModalProps> = ({
         </div>
       </div>
 
-      {/* Main Image Viewport */}
-      <div className="relative flex flex-1 items-center justify-center overflow-auto p-4">
+      {/* Main Image Viewport (supports horizontal touch swipe when not zoomed) */}
+      <div
+        className="relative flex flex-1 items-center justify-center overflow-auto p-3 sm:p-4"
+        onTouchStart={(e) => {
+          if (isZoomed || images.length <= 1) return;
+          touchStartXRef.current = e.touches[0]?.clientX ?? null;
+        }}
+        onTouchEnd={(e) => {
+          if (touchStartXRef.current === null || isZoomed || images.length <= 1) return;
+          const endX = e.changedTouches[0]?.clientX ?? touchStartXRef.current;
+          const deltaX = endX - touchStartXRef.current;
+          touchStartXRef.current = null;
+          if (deltaX > 50) {
+            goPrev();
+          } else if (deltaX < -50) {
+            goNext();
+          }
+        }}
+      >
         {images.length > 1 && (
           <button
             type="button"
             disabled={currentIndex === 0}
             onClick={(e) => {
               e.stopPropagation();
-              setCurrentIndex((i) => Math.max(0, i - 1));
-              setShowOriginal(false);
-              setIsZoomed(false);
+              goPrev();
             }}
-            className="fixed top-1/2 left-4 z-10 -translate-y-1/2 rounded-full border border-white/20 bg-slate-900/80 p-2.5 text-white transition-colors hover:bg-slate-800 disabled:opacity-25"
+            className="fixed top-1/2 left-2 z-10 -translate-y-1/2 rounded-full border border-white/20 bg-slate-900/80 p-2 text-white transition-colors hover:bg-slate-800 disabled:opacity-25 sm:left-4 sm:p-2.5"
             aria-label="Ảnh trước"
           >
             <ChevronLeft className="h-5 w-5" />
@@ -177,7 +205,7 @@ export const ImagePreviewModal: React.FC<ImagePreviewModalProps> = ({
           className={`rounded shadow-2xl transition-transform duration-150 select-none ${
             isZoomed
               ? 'max-h-none max-w-none cursor-zoom-out'
-              : 'max-h-[84vh] max-w-[90vw] cursor-zoom-in object-contain'
+              : 'max-h-[82dvh] max-w-[94vw] cursor-zoom-in object-contain sm:max-h-[84vh] sm:max-w-[90vw]'
           }`}
         />
 
@@ -187,11 +215,9 @@ export const ImagePreviewModal: React.FC<ImagePreviewModalProps> = ({
             disabled={currentIndex === images.length - 1}
             onClick={(e) => {
               e.stopPropagation();
-              setCurrentIndex((i) => Math.min(images.length - 1, i + 1));
-              setShowOriginal(false);
-              setIsZoomed(false);
+              goNext();
             }}
-            className="fixed top-1/2 right-4 z-10 -translate-y-1/2 rounded-full border border-white/20 bg-slate-900/80 p-2.5 text-white transition-colors hover:bg-slate-800 disabled:opacity-25"
+            className="fixed top-1/2 right-2 z-10 -translate-y-1/2 rounded-full border border-white/20 bg-slate-900/80 p-2 text-white transition-colors hover:bg-slate-800 disabled:opacity-25 sm:right-4 sm:p-2.5"
             aria-label="Ảnh tiếp theo"
           >
             <ChevronRight className="h-5 w-5" />

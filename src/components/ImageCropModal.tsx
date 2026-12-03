@@ -477,16 +477,16 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-[2px]"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-2 backdrop-blur-[2px] sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label="Cắt và đánh dấu ảnh kiểm tra"
     >
-      <div className="flex w-full max-w-4xl flex-col overflow-hidden rounded-lg border border-slate-200 bg-white shadow-xl dark:border-slate-800 dark:bg-slate-900">
+      <div className="flex max-h-[94dvh] w-full max-w-4xl flex-col overflow-hidden rounded-lg border border-slate-200 bg-white shadow-xl dark:border-slate-800 dark:bg-slate-900">
         {/* Modal Header */}
-        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5 dark:border-slate-800">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-200 px-3.5 py-2.5 sm:px-5 sm:py-3.5 dark:border-slate-800">
           <div className="min-w-0">
-            <h2 className="truncate text-base font-semibold text-slate-900 dark:text-slate-100">
+            <h2 className="truncate text-sm font-semibold text-slate-900 sm:text-base dark:text-slate-100">
               Chỉnh sửa &amp; Đánh dấu lỗi hiện trường
             </h2>
             {imageName && (
@@ -496,107 +496,110 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
           <button
             type="button"
             onClick={onCancel}
-            className="rounded-md p-1.5 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+            className="shrink-0 rounded-md p-1.5 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
             aria-label="Đóng"
           >
             <X className="h-5 w-5" />
           </button>
         </div>
 
-        {/* Toolbar */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-slate-50 px-5 py-2.5 dark:border-slate-800 dark:bg-slate-950/60">
-          {/* Tool modes */}
-          <div className="flex items-center gap-1 rounded-md border border-slate-200 bg-white p-1 dark:border-slate-700 dark:bg-slate-900">
-            <button
-              type="button"
-              onClick={() => setToolMode('pan')}
-              className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded px-2.5 py-1.5 text-xs font-medium transition-colors ${
-                toolMode === 'pan'
-                  ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
-                  : 'text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800'
-              }`}
-            >
-              <Move className="h-3.5 w-3.5" />
-              Di chuyển / Cắt
-            </button>
-            <button
-              type="button"
-              onClick={() => setToolMode('rect')}
-              className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded px-2.5 py-1.5 text-xs font-medium transition-colors ${
-                toolMode === 'rect'
-                  ? 'bg-red-600 text-white'
-                  : 'text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800'
-              }`}
-            >
-              <Square className="h-3.5 w-3.5" />
-              Khung đỏ
-            </button>
-            <button
-              type="button"
-              onClick={() => setToolMode('circle')}
-              className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded px-2.5 py-1.5 text-xs font-medium transition-colors ${
-                toolMode === 'circle'
-                  ? 'bg-red-600 text-white'
-                  : 'text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800'
-              }`}
-            >
-              <Circle className="h-3.5 w-3.5" />
-              Khoanh tròn
-            </button>
-            <button
-              type="button"
-              onClick={() => setToolMode('arrow')}
-              className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded px-2.5 py-1.5 text-xs font-medium transition-colors ${
-                toolMode === 'arrow'
-                  ? 'bg-red-600 text-white'
-                  : 'text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800'
-              }`}
-            >
-              <ArrowUpRight className="h-3.5 w-3.5" />
-              Mũi tên đỏ
-            </button>
-          </div>
-
-          {/* Aspect Presets */}
-          <div className="flex items-center gap-1">
-            {ASPECT_OPTIONS.map((opt) => (
+        {/* Scrollable Toolbar + Canvas Area */}
+        <div className="flex-1 overflow-y-auto">
+          {/* Toolbar */}
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-3 py-2 sm:gap-3 sm:px-5 sm:py-2.5 dark:border-slate-800 dark:bg-slate-950/60">
+            {/* Tool modes */}
+            <div className="flex flex-wrap items-center gap-1 rounded-md border border-slate-200 bg-white p-1 dark:border-slate-700 dark:bg-slate-900">
               <button
-                key={opt.key}
                 type="button"
-                onClick={() => setAspectKey(opt.key)}
-                className={`whitespace-nowrap rounded border px-2.5 py-1 text-xs font-medium transition-colors ${
-                  aspectKey === opt.key
-                    ? 'border-slate-900 bg-slate-900 text-white dark:border-slate-100 dark:bg-slate-100 dark:text-slate-900'
-                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800'
+                onClick={() => setToolMode('pan')}
+                className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded px-2 py-1.5 text-xs font-medium transition-colors sm:px-2.5 ${
+                  toolMode === 'pan'
+                    ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
+                    : 'text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800'
                 }`}
               >
-                {opt.label}
+                <Move className="h-3.5 w-3.5" />
+                Di chuyển / Cắt
               </button>
-            ))}
-          </div>
-        </div>
+              <button
+                type="button"
+                onClick={() => setToolMode('rect')}
+                className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded px-2 py-1.5 text-xs font-medium transition-colors sm:px-2.5 ${
+                  toolMode === 'rect'
+                    ? 'bg-red-600 text-white'
+                    : 'text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800'
+                }`}
+              >
+                <Square className="h-3.5 w-3.5" />
+                Khung đỏ
+              </button>
+              <button
+                type="button"
+                onClick={() => setToolMode('circle')}
+                className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded px-2 py-1.5 text-xs font-medium transition-colors sm:px-2.5 ${
+                  toolMode === 'circle'
+                    ? 'bg-red-600 text-white'
+                    : 'text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800'
+                }`}
+              >
+                <Circle className="h-3.5 w-3.5" />
+                Khoanh tròn
+              </button>
+              <button
+                type="button"
+                onClick={() => setToolMode('arrow')}
+                className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded px-2 py-1.5 text-xs font-medium transition-colors sm:px-2.5 ${
+                  toolMode === 'arrow'
+                    ? 'bg-red-600 text-white'
+                    : 'text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800'
+                }`}
+              >
+                <ArrowUpRight className="h-3.5 w-3.5" />
+                Mũi tên đỏ
+              </button>
+            </div>
 
-        {/* Interactive Canvas Viewport */}
-        <div className="flex flex-col items-center justify-center bg-slate-900 p-3 dark:bg-slate-950">
-          <canvas
-            ref={canvasRef}
-            style={{ width: '100%', maxWidth: `${CANVAS_W}px`, aspectRatio: `${CANVAS_W} / ${CANVAS_H}` }}
-            className={`touch-none rounded select-none ${
-              toolMode === 'pan' ? 'cursor-grab active:cursor-grabbing' : 'cursor-crosshair'
-            }`}
-            onPointerDown={handlePointerDown}
-            onPointerMove={handlePointerMove}
-            onPointerUp={handlePointerUp}
-            onPointerCancel={handlePointerUp}
-            onWheel={handleWheel}
-          />
+            {/* Aspect Presets */}
+            <div className="flex flex-wrap items-center gap-1">
+              {ASPECT_OPTIONS.map((opt) => (
+                <button
+                  key={opt.key}
+                  type="button"
+                  onClick={() => setAspectKey(opt.key)}
+                  className={`whitespace-nowrap rounded border px-2 py-1 text-xs font-medium transition-colors sm:px-2.5 ${
+                    aspectKey === opt.key
+                      ? 'border-slate-900 bg-slate-900 text-white dark:border-slate-100 dark:bg-slate-100 dark:text-slate-900'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Interactive Canvas Viewport */}
+          <div className="flex flex-col items-center justify-center bg-slate-900 p-2 sm:p-3 dark:bg-slate-950">
+            <canvas
+              ref={canvasRef}
+              style={{ width: '100%', maxWidth: `${CANVAS_W}px`, aspectRatio: `${CANVAS_W} / ${CANVAS_H}` }}
+              className={`touch-none rounded select-none ${
+                toolMode === 'pan' ? 'cursor-grab active:cursor-grabbing' : 'cursor-crosshair'
+              }`}
+              onPointerDown={handlePointerDown}
+              onPointerMove={handlePointerMove}
+              onPointerUp={handlePointerUp}
+              onPointerCancel={handlePointerUp}
+              onWheel={handleWheel}
+            />
+          </div>
         </div>
 
         {/* Bottom Controls */}
-        <div className="flex flex-wrap items-center justify-between gap-4 border-t border-slate-200 bg-white px-5 py-3 dark:border-slate-800 dark:bg-slate-900">
-          <div className="flex flex-wrap items-center gap-4">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2.5 border-t border-slate-200 bg-white px-3 py-2.5 sm:gap-4 sm:px-5 sm:py-3 dark:border-slate-800 dark:bg-slate-900">
+          <div className="flex flex-wrap items-center gap-2.5 sm:gap-4">
             {/* Zoom */}
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5 sm:gap-2">
               <button
                 type="button"
                 onClick={() => setZoom((z) => Math.max(1, Number((z - 0.2).toFixed(2))))}
@@ -612,7 +615,7 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
                 step={0.05}
                 value={zoom}
                 onChange={(e) => setZoom(Number(e.target.value))}
-                className="w-24 accent-slate-900 dark:accent-slate-100"
+                className="w-20 accent-slate-900 sm:w-24 dark:accent-slate-100"
                 aria-label="Mức phóng to"
               />
               <button
@@ -623,17 +626,17 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
               >
                 <ZoomIn className="h-3.5 w-3.5" />
               </button>
-              <span className="font-mono-tabular w-11 text-xs text-slate-600 dark:text-slate-300">
+              <span className="font-mono-tabular w-9 text-xs text-slate-600 sm:w-11 dark:text-slate-300">
                 {zoom.toFixed(1)}x
               </span>
             </div>
 
             {/* Rotate 90 */}
-            <div className="flex items-center gap-1 border-l border-slate-200 pl-4 dark:border-slate-800">
+            <div className="flex items-center gap-1 sm:border-l sm:border-slate-200 sm:pl-4 dark:sm:border-slate-800">
               <button
                 type="button"
                 onClick={() => setRotDeg((r) => (r + 270) % 360)}
-                className="inline-flex items-center gap-1 rounded border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                className="inline-flex items-center gap-1 rounded border border-slate-200 px-2 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 sm:px-2.5 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
                 title="Xoay trái 90°"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
@@ -642,7 +645,7 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
               <button
                 type="button"
                 onClick={() => setRotDeg((r) => (r + 90) % 360)}
-                className="inline-flex items-center gap-1 rounded border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                className="inline-flex items-center gap-1 rounded border border-slate-200 px-2 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 sm:px-2.5 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
                 title="Xoay phải 90°"
               >
                 <RotateCw className="h-3.5 w-3.5" />
@@ -651,7 +654,7 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
             </div>
 
             {/* Annotation controls */}
-            <div className="flex items-center gap-1.5 border-l border-slate-200 pl-4 dark:border-slate-800">
+            <div className="flex items-center gap-1.5 sm:border-l sm:border-slate-200 sm:pl-4 dark:sm:border-slate-800">
               <label className="text-xs text-slate-500 dark:text-slate-400">Nét vẽ:</label>
               <select
                 value={strokeWidth}
@@ -666,7 +669,7 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
                 type="button"
                 disabled={shapes.length === 0}
                 onClick={() => setShapes((prev) => prev.slice(0, -1))}
-                className="inline-flex items-center gap-1 rounded border border-slate-200 px-2 py-1 text-xs text-slate-700 hover:bg-slate-100 disabled:opacity-40 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                className="inline-flex items-center gap-1 rounded border border-slate-200 px-2 py-1.5 text-xs text-slate-700 hover:bg-slate-100 disabled:opacity-40 sm:py-1 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
                 title="Hoàn tác nét vẽ"
               >
                 <Undo2 className="h-3.5 w-3.5" />
@@ -675,7 +678,7 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
                 type="button"
                 disabled={shapes.length === 0}
                 onClick={() => setShapes([])}
-                className="inline-flex items-center gap-1 rounded border border-slate-200 px-2 py-1 text-xs text-red-600 hover:bg-red-50 disabled:opacity-40 dark:border-slate-700 dark:text-red-400 dark:hover:bg-red-950/50"
+                className="inline-flex items-center gap-1 rounded border border-slate-200 px-2 py-1.5 text-xs text-red-600 hover:bg-red-50 disabled:opacity-40 sm:py-1 dark:border-slate-700 dark:text-red-400 dark:hover:bg-red-950/50"
                 title="Xóa hết đánh dấu"
               >
                 <Trash2 className="h-3.5 w-3.5" />
@@ -683,18 +686,18 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex w-full items-center gap-2 sm:w-auto">
             <button
               type="button"
               onClick={onCancel}
-              className="whitespace-nowrap rounded-md border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+              className="flex-1 whitespace-nowrap rounded-md border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 sm:flex-initial dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
             >
               Hủy
             </button>
             <button
               type="button"
               onClick={handleConfirm}
-              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-md bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
+              className="inline-flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-md bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 sm:flex-initial dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
             >
               <Check className="h-3.5 w-3.5" />
               Lưu ảnh vào dòng

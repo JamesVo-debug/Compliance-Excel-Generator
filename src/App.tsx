@@ -1030,21 +1030,36 @@ export default function App() {
   const selectedFactory = getFactoryOption(draft.factoryId);
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
-      {/* Top Bar Contract: 3 zones (Wordmark — Nav Tabs — Primary CTA) */}
+    <div className="min-h-dvh overflow-x-clip bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
+      {/* Top Bar Contract: 3 zones (Wordmark — Nav Tabs — Primary CTA), stacks cleanly into 2 rows on mobile */}
       <header className="sticky top-0 z-30 border-b border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
-        <div className="mx-auto flex h-14 max-w-[1440px] items-center justify-between gap-8 px-6">
-          {/* Zone 1: Single-element brand wordmark */}
-          <span className="shrink-0 text-base font-bold tracking-tight whitespace-nowrap text-slate-900 dark:text-slate-100">
-            Kiểm Tra Nhà Xưởng
-          </span>
+        <div className="mx-auto flex max-w-[1440px] flex-col md:h-14 md:flex-row md:items-center md:justify-between md:gap-8 md:px-6">
+          <div className="flex items-center justify-between gap-3 px-3 pt-2.5 pb-1.5 md:contents md:p-0">
+            {/* Zone 1: Single-element brand wordmark */}
+            <span className="shrink-0 text-sm font-bold tracking-tight whitespace-nowrap text-slate-900 sm:text-base md:order-1 dark:text-slate-100">
+              Kiểm Tra Nhà Xưởng
+            </span>
 
-          {/* Zone 2: Clean single-line nav tabs */}
-          <nav className="flex items-center gap-6 overflow-x-auto text-sm font-medium">
+            {/* Zone 3: 1 Primary CTA */}
+            <div className="shrink-0 md:order-3">
+              <button
+                type="button"
+                disabled={isExporting}
+                onClick={() => void handleExportExcel()}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-md bg-slate-900 px-3 py-1.5 text-xs font-semibold whitespace-nowrap text-white transition-colors hover:bg-slate-800 disabled:opacity-60 sm:gap-2 sm:px-4 sm:py-2 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
+              >
+                <Download className="h-3.5 w-3.5" />
+                {isExporting ? 'Đang xuất...' : 'Xuất file Excel'}
+              </button>
+            </div>
+          </div>
+
+          {/* Zone 2: Clean single-line nav tabs (horizontally scrollable on narrow phones) */}
+          <nav className="no-scrollbar flex items-center gap-5 overflow-x-auto border-t border-slate-100 px-3 text-[13px] font-medium sm:gap-6 sm:text-sm md:order-2 md:border-t-0 md:px-0 dark:border-slate-800/80">
             <button
               type="button"
               onClick={() => setActiveTab('editor')}
-              className={`shrink-0 border-b-2 py-4 whitespace-nowrap transition-colors ${
+              className={`shrink-0 border-b-2 py-2.5 whitespace-nowrap transition-colors md:py-4 ${
                 activeTab === 'editor'
                   ? 'border-slate-900 font-semibold text-slate-900 dark:border-slate-100 dark:text-slate-100'
                   : 'border-transparent text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100'
@@ -1055,7 +1070,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setActiveTab('preview')}
-              className={`shrink-0 border-b-2 py-4 whitespace-nowrap transition-colors ${
+              className={`shrink-0 border-b-2 py-2.5 whitespace-nowrap transition-colors md:py-4 ${
                 activeTab === 'preview'
                   ? 'border-slate-900 font-semibold text-slate-900 dark:border-slate-100 dark:text-slate-100'
                   : 'border-transparent text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100'
@@ -1066,7 +1081,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setActiveTab('checklist')}
-              className={`shrink-0 border-b-2 py-4 whitespace-nowrap transition-colors ${
+              className={`shrink-0 border-b-2 py-2.5 whitespace-nowrap transition-colors md:py-4 ${
                 activeTab === 'checklist'
                   ? 'border-slate-900 font-semibold text-slate-900 dark:border-slate-100 dark:text-slate-100'
                   : 'border-transparent text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100'
@@ -1075,33 +1090,20 @@ export default function App() {
               Lỗi khắc phục khi kiểm tra
             </button>
           </nav>
-
-          {/* Zone 3: 1 Primary CTA */}
-          <div className="shrink-0">
-            <button
-              type="button"
-              disabled={isExporting}
-              onClick={() => void handleExportExcel()}
-              className="inline-flex shrink-0 items-center gap-2 rounded-md bg-slate-900 px-4 py-2 text-xs font-semibold whitespace-nowrap text-white transition-colors hover:bg-slate-800 disabled:opacity-60 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
-            >
-              <Download className="h-3.5 w-3.5" />
-              {isExporting ? 'Đang xuất...' : 'Xuất file Excel'}
-            </button>
-          </div>
         </div>
       </header>
 
       {/* Secondary Workspace Toolbar */}
       <div className="border-b border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
-        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-4 px-6 py-2.5">
-          {/* Date & Sheet Info */}
-          <div className="flex flex-wrap items-center gap-4">
-            <div className="flex items-center gap-2">
+        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-3 px-3 py-2.5 sm:gap-4 sm:px-6">
+          {/* Date, Factory & Sheet Info */}
+          <div className="flex w-full flex-wrap items-center gap-2.5 sm:w-auto sm:gap-4">
+            <div className="flex min-w-0 flex-1 items-center gap-2 sm:flex-none">
               <label
                 htmlFor="inspection-date"
                 className="text-xs font-semibold whitespace-nowrap text-slate-700 dark:text-slate-300"
               >
-                Ngày kiểm tra:
+                Ngày:
               </label>
               <input
                 id="inspection-date"
@@ -1112,11 +1114,11 @@ export default function App() {
                     setDraft((prev) => ({ ...prev, inspectionDateIso: e.target.value }));
                   }
                 }}
-                className="font-mono-tabular rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-900 focus:border-slate-900 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:border-slate-400"
+                className="font-mono-tabular min-w-0 flex-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm font-medium text-slate-900 focus:border-slate-900 focus:outline-none sm:flex-none sm:py-1 sm:text-xs dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:border-slate-400"
               />
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex min-w-0 flex-1 items-center gap-2 sm:flex-none">
               <label
                 htmlFor="factory-selector"
                 className="text-xs font-semibold whitespace-nowrap text-slate-700 dark:text-slate-300"
@@ -1129,7 +1131,7 @@ export default function App() {
                 onChange={(e) =>
                   setDraft((prev) => ({ ...prev, factoryId: e.target.value }))
                 }
-                className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-900 focus:border-slate-900 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:border-slate-400"
+                className="min-w-0 flex-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm font-medium text-slate-900 focus:border-slate-900 focus:outline-none sm:flex-none sm:py-1 sm:text-xs dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:border-slate-400"
               >
                 {FACTORY_OPTIONS.map((fac) => (
                   <option key={fac.id} value={fac.id}>
@@ -1139,19 +1141,19 @@ export default function App() {
               </select>
             </div>
 
-            <div className="hidden items-center gap-2 text-xs text-slate-500 sm:flex dark:text-slate-400">
+            <div className="flex w-full flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-500 sm:w-auto sm:text-xs dark:text-slate-400">
               <span>
                 Tab Sheet 1: <strong className="font-mono-tabular text-slate-800 dark:text-slate-200">{sheet1TabName}</strong>
               </span>
               <span aria-hidden="true">·</span>
-              <span className="font-mono-tabular">
+              <span className="font-mono-tabular truncate">
                 {selectedFactory.filePrefix}_Factory Tour_{formattedDdMmYyyy}.xlsx
               </span>
               {lastSavedAt && !saveError && (
                 <>
                   <span aria-hidden="true">·</span>
                   <span className="font-mono-tabular text-slate-500 dark:text-slate-400">
-                    Đã tự động lưu lúc {formatTimestampTime(lastSavedAt)}
+                    Đã lưu {formatTimestampTime(lastSavedAt)}
                   </span>
                 </>
               )}
@@ -1165,7 +1167,7 @@ export default function App() {
           </div>
 
           {/* Everyday Actions + Theme Switch + Advanced Settings Menu */}
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
             <input
               ref={jsonInputRef}
               type="file"
@@ -1177,7 +1179,7 @@ export default function App() {
               type="button"
               disabled={isCopyingClipboard}
               onClick={() => void handleCopyHtml('sheet1')}
-              className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold whitespace-nowrap text-slate-800 hover:bg-slate-50 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
+              className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-semibold whitespace-nowrap text-slate-800 hover:bg-slate-50 disabled:opacity-60 sm:py-1.5 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
             >
               <ClipboardCopy className="h-3.5 w-3.5" />
               {isCopyingClipboard ? 'Đang copy...' : 'Copy để paste vào Email'}
@@ -1185,7 +1187,7 @@ export default function App() {
             <button
               type="button"
               onClick={handleResetNewReport}
-              className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium whitespace-nowrap text-slate-700 hover:bg-red-50 hover:text-red-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-red-950/40 dark:hover:text-red-300"
+              className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-medium whitespace-nowrap text-slate-700 hover:bg-red-50 hover:text-red-700 sm:py-1.5 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-red-950/40 dark:hover:text-red-300"
             >
               <FilePlus2 className="h-3.5 w-3.5" />
               Biên bản trống
@@ -1195,7 +1197,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setTheme((prev) => (prev === 'light' ? 'dark' : 'light'))}
-              className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium whitespace-nowrap text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+              className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 py-2 text-xs font-medium whitespace-nowrap text-slate-700 hover:bg-slate-50 sm:py-1.5 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
               title={theme === 'light' ? 'Chuyển sang giao diện tối' : 'Chuyển sang giao diện sáng'}
               aria-label="Đổi giao diện sáng tối"
             >
@@ -1213,11 +1215,11 @@ export default function App() {
             </button>
 
             {/* Settings / Advanced Menu (hides .json backup & Từ điển) */}
-            <div className="relative">
+            <div className="relative ml-auto sm:ml-0">
               <button
                 type="button"
                 onClick={() => setShowSettingsMenu((v) => !v)}
-                className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium whitespace-nowrap text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 py-2 text-xs font-medium whitespace-nowrap text-slate-700 hover:bg-slate-50 sm:py-1.5 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                 title="Cài đặt nâng cao & Sao lưu dữ liệu"
               >
                 <Settings className="h-3.5 w-3.5" />
@@ -1230,7 +1232,7 @@ export default function App() {
                     className="fixed inset-0 z-20"
                     onClick={() => setShowSettingsMenu(false)}
                   />
-                  <div className="absolute right-0 z-30 mt-1 w-64 rounded-md border border-slate-200 bg-white py-1 shadow-lg dark:border-slate-700 dark:bg-slate-900">
+                  <div className="absolute right-0 z-30 mt-1 w-64 max-w-[calc(100vw-1.5rem)] rounded-md border border-slate-200 bg-white py-1 shadow-lg dark:border-slate-700 dark:bg-slate-900">
                     <div className="border-b border-slate-100 px-3 py-1.5 text-[11px] font-semibold text-slate-400 dark:border-slate-800 dark:text-slate-500">
                       Nâng cao &amp; Sao lưu
                     </div>
@@ -1297,9 +1299,9 @@ export default function App() {
       </div>
 
       {/* Main Workspace */}
-      <main className="mx-auto max-w-[1440px] px-6 py-5">
+      <main className="mx-auto max-w-[1440px] px-3 py-4 sm:px-6 sm:py-5">
         {activeTab === 'editor' && (
-          <div className="flex flex-col items-start gap-5 lg:flex-row">
+          <div className="flex flex-col items-start gap-4 sm:gap-5 lg:flex-row">
             {/* Left Sidebar: Photo Staging Tray */}
             <PhotoStagingTray
               photos={draft.stagingPhotos}
@@ -1337,10 +1339,10 @@ export default function App() {
             />
 
             {/* Right Main Composer */}
-            <div className="min-w-0 flex-1 space-y-4">
+            <div className="w-full min-w-0 flex-1 space-y-4">
               {/* Composer Top Summary + Bulk Import + Add Section */}
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white px-4 py-2.5 dark:border-slate-800 dark:bg-slate-900">
-                <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600 dark:text-slate-400">
+              <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-slate-200 bg-white px-3 py-2.5 sm:gap-3 sm:px-4 dark:border-slate-800 dark:bg-slate-900">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-600 dark:text-slate-400">
                   <span className="font-semibold text-slate-900 dark:text-slate-100">BÁO CÁO KIỂM TRA NHÀ XƯỞNG</span>
                   <span aria-hidden="true">·</span>
                   <span className="font-mono-tabular">{draft.sections.length} mục</span>
@@ -1350,7 +1352,7 @@ export default function App() {
                   <span className="font-mono-tabular">{totalPhotosAttached} ảnh minh chứng</span>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-3">
+                <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:gap-3">
                   <label
                     className="flex cursor-pointer items-center gap-1.5 text-xs text-slate-700 dark:text-slate-300"
                     title="Khi chọn Phân loại ở một dòng, tự động áp dụng xuống tất cả các dòng phía dưới cho đến khi đổi sang Phân loại khác"
@@ -1366,7 +1368,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setIsBulkImportOpen(true)}
-                    className="inline-flex items-center gap-1.5 rounded-md bg-slate-900 px-3 py-1.5 text-xs font-semibold whitespace-nowrap text-white hover:bg-slate-800 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
+                    className="inline-flex items-center gap-1.5 rounded-md bg-slate-900 px-3 py-2 text-xs font-semibold whitespace-nowrap text-white hover:bg-slate-800 sm:py-1.5 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
                   >
                     <FileText className="h-3.5 w-3.5" />
                     Nhập nhanh (.txt + ảnh)
@@ -1374,7 +1376,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={handleAddSection}
-                    className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold whitespace-nowrap text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
+                    className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-semibold whitespace-nowrap text-slate-800 hover:bg-slate-50 sm:py-1.5 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
                   >
                     <Plus className="h-3.5 w-3.5" />
                     Thêm mục (Section)
@@ -1383,7 +1385,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={handleDeleteAllIssues}
-                      className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium whitespace-nowrap text-slate-600 hover:border-red-200 hover:bg-red-50 hover:text-red-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:border-red-900 dark:hover:bg-red-950/40 dark:hover:text-red-300"
+                      className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-medium whitespace-nowrap text-slate-600 hover:border-red-200 hover:bg-red-50 hover:text-red-700 sm:py-1.5 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:border-red-900 dark:hover:bg-red-950/40 dark:hover:text-red-300"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                       Xóa tất cả lỗi
@@ -1413,8 +1415,8 @@ export default function App() {
                   return (
                     <section key={section.id} className="space-y-3">
                       {/* Section Header Banner */}
-                      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-300 bg-slate-100 px-4 py-2.5 dark:border-slate-800 dark:bg-slate-900">
-                        <div className="flex min-w-[220px] flex-1 items-center gap-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-slate-300 bg-slate-100 px-3 py-2.5 sm:gap-3 sm:px-4 dark:border-slate-800 dark:bg-slate-900">
+                        <div className="flex min-w-0 flex-1 items-center gap-2">
                           <input
                             type="text"
                             value={section.title}
@@ -1422,18 +1424,18 @@ export default function App() {
                               handleUpdateSectionTitle(section.id, e.target.value)
                             }
                             placeholder="Tên mục (VD: LỖI MỚI)"
-                            className="w-full max-w-sm rounded border border-transparent bg-transparent px-2 py-1 text-sm font-bold text-slate-900 hover:border-slate-300 focus:border-slate-500 focus:bg-white focus:outline-none dark:text-slate-100 dark:hover:border-slate-700 dark:focus:border-slate-500 dark:focus:bg-slate-800"
+                            className="min-w-0 flex-1 rounded border border-transparent bg-transparent px-2 py-1 text-base font-bold text-slate-900 hover:border-slate-300 focus:border-slate-500 focus:bg-white focus:outline-none sm:max-w-sm sm:text-sm dark:text-slate-100 dark:hover:border-slate-700 dark:focus:border-slate-500 dark:focus:bg-slate-800"
                           />
-                          <span className="font-mono-tabular text-xs text-slate-500 dark:text-slate-400">
+                          <span className="font-mono-tabular shrink-0 text-xs text-slate-500 dark:text-slate-400">
                             ({section.rows.length} dòng)
                           </span>
                         </div>
 
-                        <div className="flex flex-wrap items-center gap-1.5">
+                        <div className="flex w-full flex-wrap items-center gap-1.5 sm:w-auto">
                           <button
                             type="button"
                             onClick={() => handleGroupSectionRows(section.id)}
-                            className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium whitespace-nowrap text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                            className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium whitespace-nowrap text-slate-700 hover:bg-slate-50 sm:py-1 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                             title="Sắp xếp các dòng cùng Phân loại & Khu vực đứng cạnh nhau để Excel tự động gộp ô"
                           >
                             <Layers className="h-3.5 w-3.5" />
@@ -1443,7 +1445,7 @@ export default function App() {
                           <button
                             type="button"
                             onClick={() => handleAddRowToSection(section.id)}
-                            className="inline-flex items-center gap-1 rounded bg-slate-900 px-2.5 py-1 text-xs font-semibold whitespace-nowrap text-white hover:bg-slate-800 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
+                            className="inline-flex items-center gap-1 rounded bg-slate-900 px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap text-white hover:bg-slate-800 sm:py-1 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
                           >
                             <Plus className="h-3.5 w-3.5" />
                             Thêm dòng lỗi
@@ -1664,7 +1666,7 @@ export default function App() {
       {toastMessage && (
         <div
           role="status"
-          className="fixed right-6 bottom-6 z-40 flex items-center gap-2 rounded-md border border-slate-700 bg-slate-900 px-4 py-2.5 text-xs font-medium text-white shadow-lg"
+          className="fixed right-3 bottom-4 left-3 z-40 flex items-center gap-2 rounded-md border border-slate-700 bg-slate-900 px-4 py-2.5 text-xs font-medium text-white shadow-lg sm:right-6 sm:bottom-6 sm:left-auto"
         >
           <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
           <span>{toastMessage}</span>

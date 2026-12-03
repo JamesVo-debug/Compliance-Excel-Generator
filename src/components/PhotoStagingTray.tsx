@@ -182,7 +182,7 @@ export const PhotoStagingTray: React.FC<PhotoStagingTrayProps> = ({
                     fileInputRef.current?.click();
                   }
                 }}
-                className={`flex cursor-pointer flex-col items-center justify-center rounded-md border border-dashed px-3 py-3 text-center transition-colors ${
+                className={`flex cursor-pointer flex-col items-center justify-center rounded-md border border-dashed px-3 py-3.5 text-center transition-colors sm:py-3 ${
                   isDragOverFiles
                     ? 'border-slate-900 bg-slate-100 dark:border-slate-300 dark:bg-slate-800'
                     : 'border-slate-300 bg-slate-50 hover:border-slate-400 hover:bg-slate-100/70 dark:border-slate-700 dark:bg-slate-800/60 dark:hover:border-slate-500 dark:hover:bg-slate-800'
@@ -192,10 +192,10 @@ export const PhotoStagingTray: React.FC<PhotoStagingTrayProps> = ({
                 <p className="text-xs font-medium text-slate-700 dark:text-slate-200">
                   {uploadProgress
                     ? `Đang nạp ${uploadProgress.done}/${uploadProgress.total} ảnh...`
-                    : 'Kéo thả 40+ ảnh (.webp, .jpg, .png)'}
+                    : 'Chạm chọn ảnh hoặc kéo thả hàng loạt (.webp, .jpg, .png)'}
                 </p>
                 <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                  Chọn hàng loạt · Ctrl+V · Kéo ảnh trong khay để sắp xếp thứ tự
+                  Chọn từ thư viện / máy ảnh · Ctrl+V · Đổi thứ tự bằng nút mũi tên hoặc kéo thả
                 </p>
                 <input
                   ref={fileInputRef}
@@ -350,7 +350,7 @@ export const PhotoStagingTray: React.FC<PhotoStagingTrayProps> = ({
                               e.stopPropagation();
                               onRemovePhoto(photo.id);
                             }}
-                            className="absolute top-1 right-1 rounded bg-slate-900/75 p-1 text-white opacity-0 transition-opacity group-hover:opacity-100 hover:bg-red-600"
+                            className="absolute top-1 right-1 rounded bg-slate-900/75 p-1.5 text-white opacity-100 transition-opacity hover:bg-red-600 sm:p-1 sm:opacity-0 sm:group-hover:opacity-100"
                             title="Xóa khỏi khay"
                             aria-label={`Xóa ${photo.name}`}
                           >
@@ -374,10 +374,10 @@ export const PhotoStagingTray: React.FC<PhotoStagingTrayProps> = ({
                                   setSortMode('custom');
                                   onMovePhoto(idx, -1);
                                 }}
-                                className="rounded p-0.5 text-slate-400 hover:bg-slate-200 hover:text-slate-700 disabled:opacity-30 dark:text-slate-400 dark:hover:bg-slate-700 dark:hover:text-slate-200"
+                                className="rounded p-1.5 text-slate-500 hover:bg-slate-200 hover:text-slate-700 disabled:opacity-30 sm:p-0.5 dark:text-slate-400 dark:hover:bg-slate-700 dark:hover:text-slate-200"
                                 title="Đưa lên trước"
                               >
-                                <ArrowUp className="h-3 w-3" />
+                                <ArrowUp className="h-3.5 w-3.5 sm:h-3 sm:w-3" />
                               </button>
                               <button
                                 type="button"
@@ -386,10 +386,10 @@ export const PhotoStagingTray: React.FC<PhotoStagingTrayProps> = ({
                                   setSortMode('custom');
                                   onMovePhoto(idx, 1);
                                 }}
-                                className="rounded p-0.5 text-slate-400 hover:bg-slate-200 hover:text-slate-700 disabled:opacity-30 dark:text-slate-400 dark:hover:bg-slate-700 dark:hover:text-slate-200"
+                                className="rounded p-1.5 text-slate-500 hover:bg-slate-200 hover:text-slate-700 disabled:opacity-30 sm:p-0.5 dark:text-slate-400 dark:hover:bg-slate-700 dark:hover:text-slate-200"
                                 title="Đưa xuống sau"
                               >
-                                <ArrowDown className="h-3 w-3" />
+                                <ArrowDown className="h-3.5 w-3.5 sm:h-3 sm:w-3" />
                               </button>
                               <span className="font-mono-tabular ml-0.5 text-[10px] text-slate-500 dark:text-slate-400">
                                 {count > 0 ? `×${count}` : ''}
@@ -400,7 +400,7 @@ export const PhotoStagingTray: React.FC<PhotoStagingTrayProps> = ({
                               type="button"
                               disabled={!hasSelectedRow}
                               onClick={() => onAttachPhotoToSelected(photo)}
-                              className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-slate-900 hover:underline disabled:cursor-not-allowed disabled:opacity-40 dark:text-slate-100"
+                              className="inline-flex items-center gap-0.5 rounded bg-slate-100 px-2 py-1 text-[11px] font-semibold text-slate-900 hover:bg-slate-200 disabled:cursor-not-allowed disabled:opacity-40 sm:bg-transparent sm:px-0 sm:py-0 sm:hover:bg-transparent sm:hover:underline dark:bg-slate-700/80 dark:text-slate-100 dark:hover:bg-slate-700 sm:dark:bg-transparent"
                               title="Cắt & gắn vào dòng đang chọn"
                             >
                               <Paperclip className="h-2.5 w-2.5" />
@@ -421,20 +421,20 @@ export const PhotoStagingTray: React.FC<PhotoStagingTrayProps> = ({
       {/* Quick Lightbox for Tray Thumbnail Inspection */}
       {previewPhoto && (
         <div
-          className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-slate-950/90 p-6"
+          className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-slate-950/90 p-3 sm:p-6"
           onClick={() => setPreviewPhoto(null)}
         >
           <div
-            className="mb-3 flex w-full max-w-4xl items-center justify-between text-xs text-white"
+            className="mb-3 flex w-full max-w-4xl items-center justify-between gap-3 text-xs text-white"
             onClick={(e) => e.stopPropagation()}
           >
-            <span className="font-mono-tabular">
+            <span className="font-mono-tabular truncate">
               Khay ảnh #{previewPhoto.index + 1} · {previewPhoto.photo.name}
             </span>
             <button
               type="button"
               onClick={() => setPreviewPhoto(null)}
-              className="rounded p-1 text-slate-300 hover:bg-white/15 hover:text-white"
+              className="shrink-0 rounded p-1.5 text-slate-300 hover:bg-white/15 hover:text-white"
               aria-label="Đóng xem ảnh"
             >
               <X className="h-5 w-5" />
@@ -444,7 +444,7 @@ export const PhotoStagingTray: React.FC<PhotoStagingTrayProps> = ({
             src={previewPhoto.photo.dataUrl}
             alt={previewPhoto.photo.name}
             onClick={(e) => e.stopPropagation()}
-            className="max-h-[82vh] max-w-[90vw] rounded object-contain shadow-2xl"
+            className="max-h-[82dvh] max-w-[94vw] rounded object-contain shadow-2xl sm:max-w-[90vw]"
           />
         </div>
       )}
