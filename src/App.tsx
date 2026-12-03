@@ -1,0 +1,1675 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowDown,
+  ArrowUp,
+  BookOpen,
+  CheckCircle2,
+  ChevronDown,
+  ClipboardCopy,
+  Download,
+  FilePlus2,
+  FileText,
+  FolderOpen,
+  Layers,
+  Moon,
+  Plus,
+  Save,
+  Settings,
+  Sun,
+  Trash2,
+} from 'lucide-react';
+import { BulkNotepadImportModal } from './components/BulkNotepadImportModal';
+import { ChecklistView } from './components/ChecklistView';
+import { ConfirmModal } from './components/ConfirmModal';
+import { DictionaryModal } from './components/DictionaryModal';
+import { FindingRowCard } from './components/FindingRowCard';
+import { ImageCropModal, ImageCropResult } from './components/ImageCropModal';
+import { ImagePreviewModal } from './components/ImagePreviewModal';
+import { PhotoStagingTray } from './components/PhotoStagingTray';
+import { SpreadsheetPreview } from './components/SpreadsheetPreview';
+import { createDefaultChecklist } from './data/checklistDefaults';
+import {
+  createId,
+  createInitialDraft,
+  FACTORY_OPTIONS,
+  getFactoryOption,
+} from './data/presets';
+import { ComplianceDictionary } from './types/dictionary';
+import {
+  ActiveViewTab,
+  ChecklistItem,
+  CroppedImage,
+  FindingRow,
+  InspectionReportDraft,
+  ReportSection,
+  StagingPhoto,
+} from './types/report';
+import {
+  formatIsoToDdMmYyyy,
+  formatIsoToSheetTabName,
+  formatTimestampTime,
+  getTodayIsoDate,
+  incrementTrailingNumberInText,
+} from './utils/dateHelpers';
+import { copyReportHtmlToClipboard } from './utils/clipboardExport';
+import { downloadInspectionExcel } from './utils/excelExport';
+import {
+  PhotoSortMode,
+  processImageBatch,
+  sortStagingPhotos,
+} from './utils/imageHelpers';
+import { computeSectionMergeSpans, groupRowsByCategoryAndArea } from './utils/mergeHelpers';
+import {
+  CrossRowImageMode,
+  CrossRowImageSource,
+  CrossRowImageTarget,
+  transferImageBetweenRows,
+} from './utils/imageTransfer';
+import {
+  loadDictionaryFromStorage,
+  saveDictionaryToStorage,
+} from './utils/dictionaryStorage';
+import {
+  loadDraftFromIndexedDB,
+  saveDraftToIndexedDB,
+  validateImportedDraft,
+} from './utils/storage';
+
+interface CropSession {
+  sectionId: string;
+  rowId: string;
+  imageSrc: string;
+  imageName: string;
+  sourceId?: string;
+  replaceImageId?: string;
+}
+
+interface ConfirmState {
+  isOpen: boolean;
+  title: string;
+  message: string;
+  confirmLabel: string;
+  danger?: boolean;
+  onConfirm: () => void;
+}
+
+export default function App() {
+  const [draft, setDraft] = useState<InspectionReportDraft>(() =>
+    createInitialDraft(getTodayIsoDate(), true),
+  );
+  const [isLoaded, setIsLoaded] = useState(false);
+  const [activeTab, setActiveTab] = useState<ActiveViewTab>('editor');
+  const [selectedRowId, setSelectedRowId] = useState<string | null>(null);
+  const [lastSavedAt, setLastSavedAt] = useState<number | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [isExporting, setIsExporting] = useState(false);
+  const [isCopyingClipboard, setIsCopyingClipboard] = useState(false);
+  const [showSettingsMenu, setShowSettingsMenu] = useState(false);
+  const [theme, setTheme] = useState<'light' | 'dark'>(() => {
+    try {
+      return localStorage.getItem('factory_report_theme_v1') === 'dark' ? 'dark' : 'light';
+    } catch {
+      return 'light';
+    }
+  });
+  const [cropSession, setCropSession] = useState<CropSession | null>(null);
+  const [inspectSession, setInspectSession] = useState<{
+    sectionId: string;
+    row: FindingRow;
+    initialIndex: number;
+  } | null>(null);
+  const [isBulkImportOpen, setIsBulkImportOpen] = useState(false);
+  const [isDictionaryOpen, setIsDictionaryOpen] = useState(false);
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', theme === 'dark');
+    try {
+      localStorage.setItem('factory_report_theme_v1', theme);
+    } catch {
+      // ignore storage failure
+    }
+  }, [theme]);
+  const [autoCascadeCategory, setAutoCascadeCategory] = useState(true);
+  const [dictionary, setDictionary] = useState<ComplianceDictionary>(() =>
+    loadDictionaryFromStorage(),
+  );
+  const [uploadProgress, setUploadProgress] = useState<{ done: number; total: number } | null>(
+    null,
+  );
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [confirmState, setConfirmState] = useState<ConfirmState>({
+    isOpen: false,
+    title: '',
+    message: '',
+    confirmLabel: 'Xác nhận',
+    onConfirm: () => {},
+  });
+
+  const jsonInputRef = useRef<HTMLInputElement | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+
+  const showToast = useCallback((msg: string) => {
+    setToastMessage(msg);
+    if (toastTimerRef.current) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setToastMessage(null);
+    }, 3600);
+  }, []);
+
+  const handleUpdateDictionary = useCallback((next: ComplianceDictionary) => {
+    setDictionary(next);
+    saveDictionaryToStorage(next);
+  }, []);
+
+  const handleSaveRowToDictionary = useCallback(
+    (details: string, category: string, area: string) => {
+      const cleanDetails = details.trim();
+      if (!cleanDetails) return;
+      const cleanCat = category.trim();
+      const cleanArea = area.trim();
+
+      setDictionary((prev) => {
+        const nextTemplates = prev.detailTemplates.includes(cleanDetails)
+          ? prev.detailTemplates
+          : [cleanDetails, ...prev.detailTemplates];
+        const nextAreas =
+          cleanArea && !prev.areas.includes(cleanArea)
+            ? [...prev.areas, cleanArea]
+            : prev.areas;
+        const nextCats =
+          cleanCat && !prev.categories.includes(cleanCat)
+            ? [...prev.categories, cleanCat]
+            : prev.categories;
+        const nextDict: ComplianceDictionary = {
+          ...prev,
+          detailTemplates: nextTemplates,
+          areas: nextAreas,
+          categories: nextCats,
+        };
+        saveDictionaryToStorage(nextDict);
+        return nextDict;
+      });
+      showToast('Đã lưu mẫu câu vào Từ điển chuẩn hóa');
+    },
+    [showToast],
+  );
+
+  const handleLearnCategory = useCallback(
+    (categoryName: string) => {
+      const clean = categoryName.trim();
+      if (!clean) return;
+      setDictionary((prev) => {
+        if (prev.categories.some((c) => c.toLowerCase() === clean.toLowerCase())) {
+          return prev;
+        }
+        const nextDict: ComplianceDictionary = {
+          ...prev,
+          categories: [...prev.categories, clean],
+        };
+        saveDictionaryToStorage(nextDict);
+        showToast(`Đã thêm Phân loại mới: "${clean}"`);
+        return nextDict;
+      });
+    },
+    [showToast],
+  );
+
+  const handleLearnArea = useCallback(
+    (areaName: string) => {
+      const clean = areaName.trim();
+      if (!clean) return;
+      setDictionary((prev) => {
+        const exists =
+          prev.areas.some((a) => a.toLowerCase() === clean.toLowerCase()) ||
+          prev.areaAliases.some(
+            (al) => al.normalizedArea.toLowerCase() === clean.toLowerCase(),
+          );
+        if (exists) return prev;
+        const nextDict: ComplianceDictionary = {
+          ...prev,
+          areas: [...prev.areas, clean],
+        };
+        saveDictionaryToStorage(nextDict);
+        showToast(`Đã thêm Khu vực mới: "${clean}"`);
+        return nextDict;
+      });
+    },
+    [showToast],
+  );
+
+  // Load persisted draft from IndexedDB on mount
+  useEffect(() => {
+    let active = true;
+    loadDraftFromIndexedDB().then((saved) => {
+      if (!active) return;
+      if (saved) {
+        const normalizedSaved: InspectionReportDraft = {
+          ...saved,
+          sections: saved.sections.map((sec) => ({
+            ...sec,
+            rows: sec.rows.map((r) => ({
+              ...r,
+              category: r.category === 'Hành chính' ? 'Hành Chánh' : r.category,
+            })),
+          })),
+        };
+        setDraft(normalizedSaved);
+        setLastSavedAt(saved.updatedAt);
+        const firstRow = normalizedSaved.sections[0]?.rows[0];
+        if (firstRow) setSelectedRowId(firstRow.id);
+      } else {
+        const initial = createInitialDraft(getTodayIsoDate(), true);
+        setDraft(initial);
+        const firstRow = initial.sections[0]?.rows[0];
+        if (firstRow) setSelectedRowId(firstRow.id);
+      }
+      setIsLoaded(true);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Debounced auto-save to IndexedDB
+  useEffect(() => {
+    if (!isLoaded) return;
+    const timer = window.setTimeout(() => {
+      const payload: InspectionReportDraft = {
+        ...draft,
+        updatedAt: Date.now(),
+      };
+      saveDraftToIndexedDB(payload)
+        .then(() => {
+          setLastSavedAt(payload.updatedAt);
+          setSaveError(null);
+        })
+        .catch(() => {
+          setSaveError('Không thể lưu vào IndexedDB');
+        });
+    }, 450);
+    return () => window.clearTimeout(timer);
+  }, [draft, isLoaded]);
+
+  // Batch photo ingestion (supports 40+ .webp/.jpg/.png files smoothly)
+  const handleStageFiles = useCallback(
+    async (files: FileList | File[]): Promise<StagingPhoto[]> => {
+      const fileArray = Array.from(files);
+      if (fileArray.length === 0) return [];
+
+      setUploadProgress({ done: 0, total: fileArray.length });
+      const converted = await processImageBatch(fileArray, (done, total) => {
+        setUploadProgress({ done, total });
+      });
+      setUploadProgress(null);
+
+      if (converted.length === 0) return [];
+      setDraft((prev) => ({
+        ...prev,
+        stagingPhotos: [...prev.stagingPhotos, ...converted],
+      }));
+      showToast(`Đã thêm ${converted.length} ảnh vào Khay ảnh`);
+      return converted;
+    },
+    [showToast],
+  );
+
+  const handleSortStagingPhotos = useCallback((mode: PhotoSortMode) => {
+    setDraft((prev) => ({
+      ...prev,
+      stagingPhotos: sortStagingPhotos(prev.stagingPhotos, mode),
+    }));
+  }, []);
+
+  const handleMoveStagingPhoto = useCallback((index: number, dir: -1 | 1) => {
+    setDraft((prev) => {
+      const next = [...prev.stagingPhotos];
+      const target = index + dir;
+      if (target < 0 || target >= next.length) return prev;
+      const [moved] = next.splice(index, 1);
+      next.splice(target, 0, moved);
+      return { ...prev, stagingPhotos: next };
+    });
+  }, []);
+
+  const handleReorderStagingPhoto = useCallback(
+    (fromIndex: number, toIndex: number, mode: 'insert' | 'swap') => {
+      setDraft((prev) => {
+        const len = prev.stagingPhotos.length;
+        if (
+          fromIndex === toIndex ||
+          fromIndex < 0 ||
+          fromIndex >= len ||
+          toIndex < 0 ||
+          toIndex >= len
+        ) {
+          return prev;
+        }
+        const next = [...prev.stagingPhotos];
+        if (mode === 'swap') {
+          const temp = next[fromIndex];
+          next[fromIndex] = next[toIndex];
+          next[toIndex] = temp;
+        } else {
+          const [moved] = next.splice(fromIndex, 1);
+          next.splice(toIndex, 0, moved);
+        }
+        return { ...prev, stagingPhotos: next };
+      });
+    },
+    [],
+  );
+
+  const handleDeleteAllIssues = useCallback(() => {
+    setConfirmState({
+      isOpen: true,
+      title: 'Xóa tất cả dòng lỗi',
+      message:
+        'Toàn bộ các dòng lỗi hiện tại trong biên bản sẽ bị xóa sạch để bạn nhập lại từ đầu (ảnh trong Khay ảnh và danh mục Sheet 2 vẫn được giữ nguyên). Bạn có chắc muốn tiếp tục?',
+      confirmLabel: 'Xóa tất cả lỗi',
+      danger: true,
+      onConfirm: () => {
+        setDraft((prev) => ({
+          ...prev,
+          sections:
+            prev.sections.length > 0
+              ? [{ ...prev.sections[0], rows: [] }]
+              : [{ id: createId('sec'), title: 'LỖI MỚI', rows: [] }],
+        }));
+        setSelectedRowId(null);
+        setConfirmState((prev) => ({ ...prev, isOpen: false }));
+        showToast('Đã xóa tất cả dòng lỗi');
+      },
+    });
+  }, [showToast]);
+
+  const handleBulkImportRows = useCallback(
+    (targetSectionId: string, rows: FindingRow[], replaceExisting: boolean) => {
+      if (rows.length === 0) return;
+      setDraft((prev) => {
+        const hasTarget = prev.sections.some((s) => s.id === targetSectionId);
+        if (!hasTarget) {
+          return {
+            ...prev,
+            sections: [
+              ...prev.sections,
+              { id: createId('sec'), title: 'LỖI MỚI', rows },
+            ],
+          };
+        }
+        return {
+          ...prev,
+          sections: prev.sections.map((s) =>
+            s.id === targetSectionId
+              ? { ...s, rows: replaceExisting ? rows : [...s.rows, ...rows] }
+              : s,
+          ),
+        };
+      });
+      setSelectedRowId(rows[0].id);
+      showToast(`Đã tạo ${rows.length} dòng lỗi từ ghi chú và ảnh`);
+    },
+    [showToast],
+  );
+
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      const items = e.clipboardData?.items;
+      if (!items) return;
+      const imageFiles: File[] = [];
+      for (const item of Array.from(items)) {
+        if (item.type.startsWith('image/')) {
+          const f = item.getAsFile();
+          if (f) imageFiles.push(f);
+        }
+      }
+      if (imageFiles.length > 0) {
+        e.preventDefault();
+        void handleStageFiles(imageFiles);
+      }
+    };
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
+  }, [handleStageFiles]);
+
+  // Usage counts per staging photo
+  const photoUsageCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const sec of draft.sections) {
+      for (const row of sec.rows) {
+        for (const img of row.images) {
+          if (img.sourceId) {
+            counts[img.sourceId] = (counts[img.sourceId] ?? 0) + 1;
+          }
+        }
+      }
+    }
+    return counts;
+  }, [draft.sections]);
+
+  const totalFindings = useMemo(
+    () => draft.sections.reduce((acc, s) => acc + s.rows.length, 0),
+    [draft.sections],
+  );
+
+  const totalPhotosAttached = useMemo(
+    () =>
+      draft.sections.reduce(
+        (acc, s) => acc + s.rows.reduce((rAcc, r) => rAcc + r.images.length, 0),
+        0,
+      ),
+    [draft.sections],
+  );
+
+  // Locate selected row's sectionId
+  const selectedTarget = useMemo(() => {
+    if (selectedRowId) {
+      for (const sec of draft.sections) {
+        const found = sec.rows.find((r) => r.id === selectedRowId);
+        if (found) return { sectionId: sec.id, row: found };
+      }
+    }
+    const firstSec = draft.sections[0];
+    const firstRow = firstSec?.rows[0];
+    if (firstSec && firstRow) {
+      return { sectionId: firstSec.id, row: firstRow };
+    }
+    return null;
+  }, [draft.sections, selectedRowId]);
+
+  // Section operations
+  const handleAddSection = () => {
+    const newRowId = createId('row');
+    const newSec: ReportSection = {
+      id: createId('sec'),
+      title: 'LỖI TỒN ĐỌNG',
+      rows: [
+        {
+          id: newRowId,
+          category: '',
+          area: '',
+          details: '',
+          owner: '',
+          dueDate: '',
+          images: [],
+          notes: '',
+        },
+      ],
+    };
+    setDraft((prev) => ({ ...prev, sections: [...prev.sections, newSec] }));
+    setSelectedRowId(newRowId);
+  };
+
+  const handleUpdateSectionTitle = (sectionId: string, title: string) => {
+    setDraft((prev) => ({
+      ...prev,
+      sections: prev.sections.map((s) => (s.id === sectionId ? { ...s, title } : s)),
+    }));
+  };
+
+  const handleMoveSection = (secIdx: number, dir: -1 | 1) => {
+    setDraft((prev) => {
+      const next = [...prev.sections];
+      const targetIdx = secIdx + dir;
+      if (targetIdx < 0 || targetIdx >= next.length) return prev;
+      const [moved] = next.splice(secIdx, 1);
+      next.splice(targetIdx, 0, moved);
+      return { ...prev, sections: next };
+    });
+  };
+
+  const handleDeleteSection = (sectionId: string) => {
+    const sec = draft.sections.find((s) => s.id === sectionId);
+    if (!sec) return;
+    setConfirmState({
+      isOpen: true,
+      title: 'Xóa mục kiểm tra',
+      message: `Bạn có chắc muốn xóa mục "${sec.title || 'Chưa đặt tên'}" cùng ${sec.rows.length} dòng lỗi bên trong?`,
+      confirmLabel: 'Xóa mục',
+      danger: true,
+      onConfirm: () => {
+        setDraft((prev) => ({
+          ...prev,
+          sections: prev.sections.filter((s) => s.id !== sectionId),
+        }));
+        setConfirmState((prev) => ({ ...prev, isOpen: false }));
+      },
+    });
+  };
+
+  const handleGroupSectionRows = (sectionId: string) => {
+    setDraft((prev) => ({
+      ...prev,
+      sections: prev.sections.map((s) =>
+        s.id === sectionId ? { ...s, rows: groupRowsByCategoryAndArea(s.rows) } : s,
+      ),
+    }));
+    showToast('Đã gom nhóm các dòng cùng Phân loại & Khu vực để tự động gộp ô khi xuất Excel');
+  };
+
+  // Finding row operations
+  const handleAddRowToSection = (sectionId: string) => {
+    const targetSection = draft.sections.find((s) => s.id === sectionId);
+    const lastRowCategory =
+      autoCascadeCategory && targetSection && targetSection.rows.length > 0
+        ? targetSection.rows[targetSection.rows.length - 1].category
+        : '';
+
+    const newRow: FindingRow = {
+      id: createId('row'),
+      category: lastRowCategory,
+      area: '',
+      details: '',
+      owner: '',
+      dueDate: '',
+      images: [],
+      notes: '',
+    };
+    setDraft((prev) => ({
+      ...prev,
+      sections: prev.sections.map((s) =>
+        s.id === sectionId ? { ...s, rows: [...s.rows, newRow] } : s,
+      ),
+    }));
+    setSelectedRowId(newRow.id);
+  };
+
+  const handleUpdateRow = (sectionId: string, rowId: string, patch: Partial<FindingRow>) => {
+    setDraft((prev) => ({
+      ...prev,
+      sections: prev.sections.map((s) =>
+        s.id === sectionId
+          ? {
+              ...s,
+              rows: s.rows.map((r) => (r.id === rowId ? { ...r, ...patch } : r)),
+            }
+          : s,
+      ),
+    }));
+  };
+
+  const handleCommitRowCategory = (sectionId: string, rowId: string, categoryValue: string) => {
+    const cleanCategory = categoryValue.trim();
+    if (!cleanCategory) return;
+
+    handleLearnCategory(cleanCategory);
+
+    setDraft((prev) => ({
+      ...prev,
+      sections: prev.sections.map((s) => {
+        if (s.id !== sectionId) return s;
+        const startIdx = s.rows.findIndex((r) => r.id === rowId);
+        if (startIdx === -1) return s;
+        return {
+          ...s,
+          rows: s.rows.map((r, idx) => {
+            if (idx === startIdx) {
+              return { ...r, category: cleanCategory };
+            }
+            if (autoCascadeCategory && idx > startIdx) {
+              return { ...r, category: cleanCategory };
+            }
+            return r;
+          }),
+        };
+      }),
+    }));
+  };
+
+  const handleMoveRow = (sectionId: string, rowIdx: number, dir: -1 | 1) => {
+    setDraft((prev) => ({
+      ...prev,
+      sections: prev.sections.map((s) => {
+        if (s.id !== sectionId) return s;
+        const nextRows = [...s.rows];
+        const targetIdx = rowIdx + dir;
+        if (targetIdx < 0 || targetIdx >= nextRows.length) return s;
+        const [moved] = nextRows.splice(rowIdx, 1);
+        nextRows.splice(targetIdx, 0, moved);
+        return { ...s, rows: nextRows };
+      }),
+    }));
+  };
+
+  const handleDuplicateRow = (
+    sectionId: string,
+    rowIdx: number,
+    mode: 'exact' | 'inc_to' | 'inc_may' | 'inc_binh',
+  ) => {
+    const sec = draft.sections.find((s) => s.id === sectionId);
+    const source = sec?.rows[rowIdx];
+    if (!source) return;
+
+    let nextDetails = source.details;
+    if (mode === 'inc_to') nextDetails = incrementTrailingNumberInText(source.details, 'to');
+    if (mode === 'inc_may') nextDetails = incrementTrailingNumberInText(source.details, 'may');
+    if (mode === 'inc_binh') nextDetails = incrementTrailingNumberInText(source.details, 'binh');
+
+    const cloned: FindingRow = {
+      ...source,
+      id: createId('row'),
+      details: nextDetails,
+      images: [], // Fresh row ready for new defect photos
+    };
+
+    setDraft((prev) => ({
+      ...prev,
+      sections: prev.sections.map((s) => {
+        if (s.id !== sectionId) return s;
+        const nextRows = [...s.rows];
+        nextRows.splice(rowIdx + 1, 0, cloned);
+        return { ...s, rows: nextRows };
+      }),
+    }));
+    setSelectedRowId(cloned.id);
+    showToast('Đã nhân bản dòng lỗi');
+  };
+
+  const handleDeleteRow = (sectionId: string, rowId: string) => {
+    setDraft((prev) => ({
+      ...prev,
+      sections: prev.sections.map((s) =>
+        s.id === sectionId ? { ...s, rows: s.rows.filter((r) => r.id !== rowId) } : s,
+      ),
+    }));
+  };
+
+  // Image attachment & Crop Modal triggers
+  const openCropForStagingPhoto = (sectionId: string, row: FindingRow, photo: StagingPhoto) => {
+    if (row.images.length >= 3) {
+      showToast('Mỗi dòng tối đa 3 ảnh minh chứng');
+      return;
+    }
+    setCropSession({
+      sectionId,
+      rowId: row.id,
+      imageSrc: photo.dataUrl,
+      imageName: photo.name,
+      sourceId: photo.id,
+    });
+  };
+
+  const handleDropLocalFilesOnRow = async (
+    sectionId: string,
+    row: FindingRow,
+    files: FileList,
+  ) => {
+    if (row.images.length >= 3) {
+      showToast('Mỗi dòng tối đa 3 ảnh minh chứng');
+      return;
+    }
+    const staged = await handleStageFiles(files);
+    if (staged.length > 0) {
+      openCropForStagingPhoto(sectionId, row, staged[0]);
+    }
+  };
+
+  const handleEditExistingCroppedImage = (
+    sectionId: string,
+    rowId: string,
+    img: CroppedImage,
+  ) => {
+    const sourcePhoto = img.sourceId
+      ? draft.stagingPhotos.find((p) => p.id === img.sourceId)
+      : undefined;
+
+    setCropSession({
+      sectionId,
+      rowId,
+      imageSrc: sourcePhoto ? sourcePhoto.dataUrl : img.dataUrl,
+      imageName: sourcePhoto ? sourcePhoto.name : 'Chỉnh sửa ảnh đã gắn',
+      sourceId: img.sourceId,
+      replaceImageId: img.id,
+    });
+  };
+
+  const handleConfirmCrop = (result: ImageCropResult) => {
+    if (!cropSession) return;
+    const { sectionId, rowId, sourceId, replaceImageId } = cropSession;
+
+    setDraft((prev) => ({
+      ...prev,
+      sections: prev.sections.map((s) => {
+        if (s.id !== sectionId) return s;
+        return {
+          ...s,
+          rows: s.rows.map((r) => {
+            if (r.id !== rowId) return r;
+            if (replaceImageId) {
+              return {
+                ...r,
+                images: r.images.map((im) =>
+                  im.id === replaceImageId
+                    ? {
+                        ...im,
+                        dataUrl: result.dataUrl,
+                        width: result.width,
+                        height: result.height,
+                      }
+                    : im,
+                ),
+              };
+            }
+            if (r.images.length >= 3) return r;
+            const added: CroppedImage = {
+              id: createId('img'),
+              dataUrl: result.dataUrl,
+              width: result.width,
+              height: result.height,
+              sourceId,
+            };
+            return { ...r, images: [...r.images, added] };
+          }),
+        };
+      }),
+    }));
+    setCropSession(null);
+  };
+
+  const handleMoveRowImage = (
+    sectionId: string,
+    rowId: string,
+    imgIdx: number,
+    dir: -1 | 1,
+  ) => {
+    setDraft((prev) => ({
+      ...prev,
+      sections: prev.sections.map((s) => {
+        if (s.id !== sectionId) return s;
+        return {
+          ...s,
+          rows: s.rows.map((r) => {
+            if (r.id !== rowId) return r;
+            const nextImgs = [...r.images];
+            const targetIdx = imgIdx + dir;
+            if (targetIdx < 0 || targetIdx >= nextImgs.length) return r;
+            const [moved] = nextImgs.splice(imgIdx, 1);
+            nextImgs.splice(targetIdx, 0, moved);
+            return { ...r, images: nextImgs };
+          }),
+        };
+      }),
+    }));
+  };
+
+  const handleRemoveRowImage = (sectionId: string, rowId: string, imgId: string) => {
+    setDraft((prev) => ({
+      ...prev,
+      sections: prev.sections.map((s) => {
+        if (s.id !== sectionId) return s;
+        return {
+          ...s,
+          rows: s.rows.map((r) =>
+            r.id === rowId ? { ...r, images: r.images.filter((im) => im.id !== imgId) } : r,
+          ),
+        };
+      }),
+    }));
+  };
+
+  const handleTransferRowImage = useCallback(
+    (
+      mode: CrossRowImageMode,
+      source: CrossRowImageSource,
+      target: CrossRowImageTarget,
+    ) => {
+      let feedbackToast = '';
+      setDraft((prev) => {
+        const res = transferImageBetweenRows(prev.sections, mode, source, target);
+        if (!res.changed) {
+          if (res.error) {
+            feedbackToast = res.error;
+          }
+          return prev;
+        }
+        if (mode === 'shift') {
+          feedbackToast = 'Đã chèn ảnh và tự động đẩy thứ tự ảnh các dòng liền kề';
+        } else if (mode === 'swap') {
+          feedbackToast = 'Đã hoán đổi ảnh giữa 2 dòng lỗi';
+        } else {
+          feedbackToast = 'Đã chuyển ảnh sang dòng lỗi mới';
+        }
+        return { ...prev, sections: res.sections };
+      });
+      if (feedbackToast) {
+        showToast(feedbackToast);
+      }
+    },
+    [showToast],
+  );
+
+  const allRowTargets = useMemo(() => {
+    const list: { sectionId: string; rowId: string; label: string; imageCount: number }[] = [];
+    for (const sec of draft.sections) {
+      sec.rows.forEach((r, idx) => {
+        const prefix = draft.sections.length > 1 ? `[${sec.title || 'Mục'}] ` : '';
+        const areaText = r.area.trim() || 'Chưa rõ khu vực';
+        const detailPreview = r.details.trim().slice(0, 32);
+        list.push({
+          sectionId: sec.id,
+          rowId: r.id,
+          label: `${prefix}#${idx + 1} · ${areaText}${detailPreview ? ` — ${detailPreview}` : ''}`,
+          imageCount: r.images.length,
+        });
+      });
+    }
+    return list;
+  }, [draft.sections]);
+
+  // Checklist operations (Sheet 2)
+  const handleUpdateChecklistItem = (id: string, patch: Partial<ChecklistItem>) => {
+    setDraft((prev) => ({
+      ...prev,
+      checklist: prev.checklist.map((item) => (item.id === id ? { ...item, ...patch } : item)),
+    }));
+  };
+
+  const handleAddChecklistItem = () => {
+    const newItem: ChecklistItem = {
+      id: createId('chk'),
+      category: '',
+      area: '',
+      details: '',
+      owner: '',
+      dueDate: '',
+      imageNote: '',
+      notes: '',
+    };
+    setDraft((prev) => ({ ...prev, checklist: [newItem, ...prev.checklist] }));
+  };
+
+  const handleDeleteChecklistItem = (id: string) => {
+    setDraft((prev) => ({
+      ...prev,
+      checklist: prev.checklist.filter((item) => item.id !== id),
+    }));
+  };
+
+  const handlePromoteChecklistToReport = (item: ChecklistItem, resolvedCategory: string) => {
+    const newRow: FindingRow = {
+      id: createId('row'),
+      category: resolvedCategory || item.category,
+      area: item.area,
+      details: item.details,
+      owner: item.owner,
+      dueDate: item.dueDate,
+      images: [],
+      notes: item.notes || (item.imageNote ? `Ghi chú kiểm tra: ${item.imageNote}` : ''),
+    };
+
+    setDraft((prev) => {
+      if (prev.sections.length === 0) {
+        return {
+          ...prev,
+          sections: [{ id: createId('sec'), title: 'LỖI MỚI', rows: [newRow] }],
+        };
+      }
+      const nextSections = [...prev.sections];
+      nextSections[0] = {
+        ...nextSections[0],
+        rows: [...nextSections[0].rows, newRow],
+      };
+      return { ...prev, sections: nextSections };
+    });
+
+    setSelectedRowId(newRow.id);
+    setActiveTab('editor');
+    showToast(`Đã chuyển "${item.area || 'mục kiểm tra'}" vào Biên bản kiểm tra`);
+  };
+
+  const handleResetChecklistDefaults = () => {
+    setConfirmState({
+      isOpen: true,
+      title: 'Khôi phục danh mục Sheet 2 mặc định',
+      message:
+        'Danh sách "Lỗi khắc phục khi kiểm tra" sẽ được khôi phục về 29 mục tiêu chuẩn ban đầu. Các chỉnh sửa riêng trong Sheet 2 sẽ bị thay thế.',
+      confirmLabel: 'Khôi phục',
+      danger: true,
+      onConfirm: () => {
+        setDraft((prev) => ({ ...prev, checklist: createDefaultChecklist() }));
+        setConfirmState((prev) => ({ ...prev, isOpen: false }));
+        showToast('Đã khôi phục 29 mục mặc định');
+      },
+    });
+  };
+
+  // JSON Draft Export / Import & Reset
+  const handleExportJsonDraft = () => {
+    const json = JSON.stringify(draft, null, 2);
+    const blob = new Blob([json], { type: 'application/json' });
+    const filename = `Factory_tour_${formatIsoToDdMmYyyy(draft.inspectionDateIso)}_draft.json`;
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showToast(`Đã tải xuống bản nháp ${filename}`);
+  };
+
+  const handleImportJsonFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    e.target.value = '';
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text) as unknown;
+      if (!validateImportedDraft(parsed)) {
+        showToast('Tệp JSON không đúng định dạng báo cáo kiểm tra');
+        return;
+      }
+      setDraft(parsed);
+      const firstRow = parsed.sections[0]?.rows[0];
+      setSelectedRowId(firstRow ? firstRow.id : null);
+      showToast('Đã nhập bản nháp thành công');
+    } catch {
+      showToast('Không thể đọc tệp JSON bản nháp');
+    }
+  };
+
+  const handleResetNewReport = () => {
+    setConfirmState({
+      isOpen: true,
+      title: 'Tạo biên bản kiểm tra trống mới',
+      message:
+        'Toàn bộ các dòng lỗi và ảnh trong biên bản hiện tại sẽ được làm trống (danh sách Sheet 2 vẫn được giữ nguyên). Bạn có chắc muốn tiếp tục?',
+      confirmLabel: 'Tạo biên bản mới',
+      danger: true,
+      onConfirm: () => {
+        const fresh = createInitialDraft(draft.inspectionDateIso, false);
+        fresh.factoryId = draft.factoryId ?? FACTORY_OPTIONS[0].id;
+        fresh.checklist = draft.checklist;
+        setDraft(fresh);
+        setSelectedRowId(fresh.sections[0]?.rows[0]?.id ?? null);
+        setConfirmState((prev) => ({ ...prev, isOpen: false }));
+        showToast('Đã tạo biên bản kiểm tra trống mới');
+      },
+    });
+  };
+
+  const handleExportExcel = async () => {
+    setIsExporting(true);
+    try {
+      const filename = await downloadInspectionExcel(draft);
+      showToast(`Đã xuất tệp Excel: ${filename}`);
+    } catch (err) {
+      showToast(
+        err instanceof Error
+          ? `Lỗi xuất Excel: ${err.message}`
+          : 'Không thể tạo tệp Excel',
+      );
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
+  const handleCopyHtml = useCallback(
+    async (sheet: 'sheet1' | 'sheet2' = 'sheet1') => {
+      setIsCopyingClipboard(true);
+      try {
+        await copyReportHtmlToClipboard(draft, sheet);
+        showToast('Đã copy bảng HTML vào Clipboard — bấm Ctrl+V để dán vào Email');
+      } catch (err) {
+        showToast(
+          err instanceof Error
+            ? err.message
+            : 'Không thể copy bảng vào Clipboard',
+        );
+      } finally {
+        setIsCopyingClipboard(false);
+      }
+    },
+    [draft, showToast],
+  );
+
+  const sheet1TabName = formatIsoToSheetTabName(draft.inspectionDateIso);
+  const formattedDdMmYyyy = formatIsoToDdMmYyyy(draft.inspectionDateIso);
+  const selectedFactory = getFactoryOption(draft.factoryId);
+
+  return (
+    <div className="min-h-screen bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
+      {/* Top Bar Contract: 3 zones (Wordmark — Nav Tabs — Primary CTA) */}
+      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+        <div className="mx-auto flex h-14 max-w-[1440px] items-center justify-between gap-8 px-6">
+          {/* Zone 1: Single-element brand wordmark */}
+          <span className="shrink-0 text-base font-bold tracking-tight whitespace-nowrap text-slate-900 dark:text-slate-100">
+            Kiểm Tra Nhà Xưởng
+          </span>
+
+          {/* Zone 2: Clean single-line nav tabs */}
+          <nav className="flex items-center gap-6 overflow-x-auto text-sm font-medium">
+            <button
+              type="button"
+              onClick={() => setActiveTab('editor')}
+              className={`shrink-0 border-b-2 py-4 whitespace-nowrap transition-colors ${
+                activeTab === 'editor'
+                  ? 'border-slate-900 font-semibold text-slate-900 dark:border-slate-100 dark:text-slate-100'
+                  : 'border-transparent text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100'
+              }`}
+            >
+              Biên bản kiểm tra
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('preview')}
+              className={`shrink-0 border-b-2 py-4 whitespace-nowrap transition-colors ${
+                activeTab === 'preview'
+                  ? 'border-slate-900 font-semibold text-slate-900 dark:border-slate-100 dark:text-slate-100'
+                  : 'border-transparent text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100'
+              }`}
+            >
+              Xem trước báo cáo (Preview)
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('checklist')}
+              className={`shrink-0 border-b-2 py-4 whitespace-nowrap transition-colors ${
+                activeTab === 'checklist'
+                  ? 'border-slate-900 font-semibold text-slate-900 dark:border-slate-100 dark:text-slate-100'
+                  : 'border-transparent text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100'
+              }`}
+            >
+              Lỗi khắc phục khi kiểm tra
+            </button>
+          </nav>
+
+          {/* Zone 3: 1 Primary CTA */}
+          <div className="shrink-0">
+            <button
+              type="button"
+              disabled={isExporting}
+              onClick={() => void handleExportExcel()}
+              className="inline-flex shrink-0 items-center gap-2 rounded-md bg-slate-900 px-4 py-2 text-xs font-semibold whitespace-nowrap text-white transition-colors hover:bg-slate-800 disabled:opacity-60 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
+            >
+              <Download className="h-3.5 w-3.5" />
+              {isExporting ? 'Đang xuất...' : 'Xuất file Excel'}
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Secondary Workspace Toolbar */}
+      <div className="border-b border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-4 px-6 py-2.5">
+          {/* Date & Sheet Info */}
+          <div className="flex flex-wrap items-center gap-4">
+            <div className="flex items-center gap-2">
+              <label
+                htmlFor="inspection-date"
+                className="text-xs font-semibold whitespace-nowrap text-slate-700 dark:text-slate-300"
+              >
+                Ngày kiểm tra:
+              </label>
+              <input
+                id="inspection-date"
+                type="date"
+                value={draft.inspectionDateIso}
+                onChange={(e) => {
+                  if (e.target.value) {
+                    setDraft((prev) => ({ ...prev, inspectionDateIso: e.target.value }));
+                  }
+                }}
+                className="font-mono-tabular rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-900 focus:border-slate-900 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:border-slate-400"
+              />
+            </div>
+
+            <div className="flex items-center gap-2">
+              <label
+                htmlFor="factory-selector"
+                className="text-xs font-semibold whitespace-nowrap text-slate-700 dark:text-slate-300"
+              >
+                Nhà máy:
+              </label>
+              <select
+                id="factory-selector"
+                value={selectedFactory.id}
+                onChange={(e) =>
+                  setDraft((prev) => ({ ...prev, factoryId: e.target.value }))
+                }
+                className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-900 focus:border-slate-900 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:border-slate-400"
+              >
+                {FACTORY_OPTIONS.map((fac) => (
+                  <option key={fac.id} value={fac.id}>
+                    {fac.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="hidden items-center gap-2 text-xs text-slate-500 sm:flex dark:text-slate-400">
+              <span>
+                Tab Sheet 1: <strong className="font-mono-tabular text-slate-800 dark:text-slate-200">{sheet1TabName}</strong>
+              </span>
+              <span aria-hidden="true">·</span>
+              <span className="font-mono-tabular">
+                {selectedFactory.filePrefix}_Factory Tour_{formattedDdMmYyyy}.xlsx
+              </span>
+              {lastSavedAt && !saveError && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="font-mono-tabular text-slate-500 dark:text-slate-400">
+                    Đã tự động lưu lúc {formatTimestampTime(lastSavedAt)}
+                  </span>
+                </>
+              )}
+              {saveError && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="text-red-600 dark:text-red-400">{saveError}</span>
+                </>
+              )}
+            </div>
+          </div>
+
+          {/* Everyday Actions + Theme Switch + Advanced Settings Menu */}
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              ref={jsonInputRef}
+              type="file"
+              accept=".json,application/json"
+              className="hidden"
+              onChange={(e) => void handleImportJsonFile(e)}
+            />
+            <button
+              type="button"
+              disabled={isCopyingClipboard}
+              onClick={() => void handleCopyHtml('sheet1')}
+              className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold whitespace-nowrap text-slate-800 hover:bg-slate-50 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
+            >
+              <ClipboardCopy className="h-3.5 w-3.5" />
+              {isCopyingClipboard ? 'Đang copy...' : 'Copy để paste vào Email'}
+            </button>
+            <button
+              type="button"
+              onClick={handleResetNewReport}
+              className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium whitespace-nowrap text-slate-700 hover:bg-red-50 hover:text-red-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-red-950/40 dark:hover:text-red-300"
+            >
+              <FilePlus2 className="h-3.5 w-3.5" />
+              Biên bản trống
+            </button>
+
+            {/* Light / Night Mode Switch (Light mode default) */}
+            <button
+              type="button"
+              onClick={() => setTheme((prev) => (prev === 'light' ? 'dark' : 'light'))}
+              className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium whitespace-nowrap text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+              title={theme === 'light' ? 'Chuyển sang giao diện tối' : 'Chuyển sang giao diện sáng'}
+              aria-label="Đổi giao diện sáng tối"
+            >
+              {theme === 'light' ? (
+                <>
+                  <Moon className="h-3.5 w-3.5" />
+                  <span>Tối</span>
+                </>
+              ) : (
+                <>
+                  <Sun className="h-3.5 w-3.5 text-amber-400" />
+                  <span>Sáng</span>
+                </>
+              )}
+            </button>
+
+            {/* Settings / Advanced Menu (hides .json backup & Từ điển) */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setShowSettingsMenu((v) => !v)}
+                className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium whitespace-nowrap text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                title="Cài đặt nâng cao & Sao lưu dữ liệu"
+              >
+                <Settings className="h-3.5 w-3.5" />
+                <span>Cài đặt</span>
+                <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
+              </button>
+              {showSettingsMenu && (
+                <>
+                  <div
+                    className="fixed inset-0 z-20"
+                    onClick={() => setShowSettingsMenu(false)}
+                  />
+                  <div className="absolute right-0 z-30 mt-1 w-64 rounded-md border border-slate-200 bg-white py-1 shadow-lg dark:border-slate-700 dark:bg-slate-900">
+                    <div className="border-b border-slate-100 px-3 py-1.5 text-[11px] font-semibold text-slate-400 dark:border-slate-800 dark:text-slate-500">
+                      Nâng cao &amp; Sao lưu
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowSettingsMenu(false);
+                        setIsDictionaryOpen(true);
+                      }}
+                      className="flex w-full items-start gap-2.5 px-3 py-2 text-left hover:bg-slate-50 dark:hover:bg-slate-800"
+                    >
+                      <BookOpen className="mt-0.5 h-4 w-4 shrink-0 text-slate-600 dark:text-slate-300" />
+                      <div>
+                        <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                          Từ điển chuẩn hóa
+                        </div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                          Tùy chỉnh từ khóa tự động điền
+                        </div>
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowSettingsMenu(false);
+                        handleExportJsonDraft();
+                      }}
+                      className="flex w-full items-start gap-2.5 border-t border-slate-100 px-3 py-2 text-left hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-800"
+                    >
+                      <Save className="mt-0.5 h-4 w-4 shrink-0 text-slate-600 dark:text-slate-300" />
+                      <div>
+                        <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                          Lưu bản nháp (.json)
+                        </div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                          Tải tệp sao lưu toàn bộ biên bản
+                        </div>
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowSettingsMenu(false);
+                        jsonInputRef.current?.click();
+                      }}
+                      className="flex w-full items-start gap-2.5 border-t border-slate-100 px-3 py-2 text-left hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-800"
+                    >
+                      <FolderOpen className="mt-0.5 h-4 w-4 shrink-0 text-slate-600 dark:text-slate-300" />
+                      <div>
+                        <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                          Mở bản nháp (.json)
+                        </div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                          Khôi phục từ tệp sao lưu .json
+                        </div>
+                      </div>
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Main Workspace */}
+      <main className="mx-auto max-w-[1440px] px-6 py-5">
+        {activeTab === 'editor' && (
+          <div className="flex flex-col items-start gap-5 lg:flex-row">
+            {/* Left Sidebar: Photo Staging Tray */}
+            <PhotoStagingTray
+              photos={draft.stagingPhotos}
+              usageCounts={photoUsageCounts}
+              hasSelectedRow={Boolean(selectedTarget)}
+              uploadProgress={uploadProgress}
+              onUploadFiles={(files) => void handleStageFiles(files)}
+              onSortPhotos={handleSortStagingPhotos}
+              onMovePhoto={handleMoveStagingPhoto}
+              onReorderPhoto={handleReorderStagingPhoto}
+              onAttachPhotoToSelected={(photo) => {
+                if (!selectedTarget) return;
+                openCropForStagingPhoto(selectedTarget.sectionId, selectedTarget.row, photo);
+              }}
+              onRemovePhoto={(photoId) =>
+                setDraft((prev) => ({
+                  ...prev,
+                  stagingPhotos: prev.stagingPhotos.filter((p) => p.id !== photoId),
+                }))
+              }
+              onClearAllPhotos={() =>
+                setConfirmState({
+                  isOpen: true,
+                  title: 'Xóa toàn bộ ảnh trong Khay ảnh',
+                  message:
+                    'Các ảnh đã gắn và cắt vào dòng lỗi vẫn được giữ nguyên, chỉ xóa các ảnh gốc đang chờ trong Khay ảnh.',
+                  confirmLabel: 'Xóa khay ảnh',
+                  danger: true,
+                  onConfirm: () => {
+                    setDraft((prev) => ({ ...prev, stagingPhotos: [] }));
+                    setConfirmState((prev) => ({ ...prev, isOpen: false }));
+                  },
+                })
+              }
+            />
+
+            {/* Right Main Composer */}
+            <div className="min-w-0 flex-1 space-y-4">
+              {/* Composer Top Summary + Bulk Import + Add Section */}
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white px-4 py-2.5 dark:border-slate-800 dark:bg-slate-900">
+                <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600 dark:text-slate-400">
+                  <span className="font-semibold text-slate-900 dark:text-slate-100">BÁO CÁO KIỂM TRA NHÀ XƯỞNG</span>
+                  <span aria-hidden="true">·</span>
+                  <span className="font-mono-tabular">{draft.sections.length} mục</span>
+                  <span aria-hidden="true">·</span>
+                  <span className="font-mono-tabular">{totalFindings} dòng lỗi</span>
+                  <span aria-hidden="true">·</span>
+                  <span className="font-mono-tabular">{totalPhotosAttached} ảnh minh chứng</span>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-3">
+                  <label
+                    className="flex cursor-pointer items-center gap-1.5 text-xs text-slate-700 dark:text-slate-300"
+                    title="Khi chọn Phân loại ở một dòng, tự động áp dụng xuống tất cả các dòng phía dưới cho đến khi đổi sang Phân loại khác"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={autoCascadeCategory}
+                      onChange={(e) => setAutoCascadeCategory(e.target.checked)}
+                      className="rounded accent-slate-900 dark:accent-slate-200"
+                    />
+                    <span>Nối tiếp Phân loại xuống dưới</span>
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setIsBulkImportOpen(true)}
+                    className="inline-flex items-center gap-1.5 rounded-md bg-slate-900 px-3 py-1.5 text-xs font-semibold whitespace-nowrap text-white hover:bg-slate-800 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
+                  >
+                    <FileText className="h-3.5 w-3.5" />
+                    Nhập nhanh (.txt + ảnh)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleAddSection}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold whitespace-nowrap text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Thêm mục (Section)
+                  </button>
+                  {totalFindings > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleDeleteAllIssues}
+                      className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium whitespace-nowrap text-slate-600 hover:border-red-200 hover:bg-red-50 hover:text-red-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:border-red-900 dark:hover:bg-red-950/40 dark:hover:text-red-300"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Xóa tất cả lỗi
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Sections */}
+              {draft.sections.length === 0 ? (
+                <div className="flex flex-col items-center justify-center rounded-lg border border-dashed border-slate-300 bg-white py-14 text-center dark:border-slate-700 dark:bg-slate-900">
+                  <p className="text-sm font-medium text-slate-700 dark:text-slate-300">
+                    Biên bản hiện chưa có mục nào.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={handleAddSection}
+                    className="mt-3 inline-flex items-center gap-1.5 rounded-md bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Thêm mục LỖI MỚI
+                  </button>
+                </div>
+              ) : (
+                draft.sections.map((section, secIdx) => {
+                  const mergeSpans = computeSectionMergeSpans(section.rows);
+                  return (
+                    <section key={section.id} className="space-y-3">
+                      {/* Section Header Banner */}
+                      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-300 bg-slate-100 px-4 py-2.5 dark:border-slate-800 dark:bg-slate-900">
+                        <div className="flex min-w-[220px] flex-1 items-center gap-2">
+                          <input
+                            type="text"
+                            value={section.title}
+                            onChange={(e) =>
+                              handleUpdateSectionTitle(section.id, e.target.value)
+                            }
+                            placeholder="Tên mục (VD: LỖI MỚI)"
+                            className="w-full max-w-sm rounded border border-transparent bg-transparent px-2 py-1 text-sm font-bold text-slate-900 hover:border-slate-300 focus:border-slate-500 focus:bg-white focus:outline-none dark:text-slate-100 dark:hover:border-slate-700 dark:focus:border-slate-500 dark:focus:bg-slate-800"
+                          />
+                          <span className="font-mono-tabular text-xs text-slate-500 dark:text-slate-400">
+                            ({section.rows.length} dòng)
+                          </span>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handleGroupSectionRows(section.id)}
+                            className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium whitespace-nowrap text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                            title="Sắp xếp các dòng cùng Phân loại & Khu vực đứng cạnh nhau để Excel tự động gộp ô"
+                          >
+                            <Layers className="h-3.5 w-3.5" />
+                            Gom nhóm gộp ô
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => handleAddRowToSection(section.id)}
+                            className="inline-flex items-center gap-1 rounded bg-slate-900 px-2.5 py-1 text-xs font-semibold whitespace-nowrap text-white hover:bg-slate-800 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
+                          >
+                            <Plus className="h-3.5 w-3.5" />
+                            Thêm dòng lỗi
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={secIdx === 0}
+                            onClick={() => handleMoveSection(secIdx, -1)}
+                            className="rounded p-1.5 text-slate-500 hover:bg-slate-200 disabled:opacity-30 dark:text-slate-400 dark:hover:bg-slate-800"
+                            title="Chuyển mục lên"
+                          >
+                            <ArrowUp className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={secIdx === draft.sections.length - 1}
+                            onClick={() => handleMoveSection(secIdx, 1)}
+                            className="rounded p-1.5 text-slate-500 hover:bg-slate-200 disabled:opacity-30 dark:text-slate-400 dark:hover:bg-slate-800"
+                            title="Chuyển mục xuống"
+                          >
+                            <ArrowDown className="h-3.5 w-3.5" />
+                          </button>
+
+                          {draft.sections.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteSection(section.id)}
+                              className="rounded p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950/40 dark:hover:text-red-400"
+                              title="Xóa mục này"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Rows inside Section */}
+                      {section.rows.length === 0 ? (
+                        <div className="rounded-lg border border-dashed border-slate-300 bg-white py-8 text-center dark:border-slate-700 dark:bg-slate-900">
+                          <p className="text-xs text-slate-500 dark:text-slate-400">
+                            Chưa có dòng lỗi nào trong mục này.
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => handleAddRowToSection(section.id)}
+                            className="mt-2 inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                          >
+                            <Plus className="h-3.5 w-3.5" />
+                            Thêm dòng đầu tiên
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="space-y-2.5">
+                          {section.rows.map((row, rowIdx) => (
+                            <FindingRowCard
+                              key={row.id}
+                              sectionId={section.id}
+                              row={row}
+                              rowIndex={rowIdx}
+                              totalRows={section.rows.length}
+                              mergeMeta={mergeSpans[rowIdx]}
+                              dictionary={dictionary}
+                              allRowTargets={allRowTargets}
+                              isSelected={selectedTarget?.row.id === row.id}
+                              onSelect={() => setSelectedRowId(row.id)}
+                              onChange={(patch) =>
+                                handleUpdateRow(section.id, row.id, patch)
+                              }
+                              onCommitCategory={(catVal) =>
+                                handleCommitRowCategory(section.id, row.id, catVal)
+                              }
+                              onLearnArea={handleLearnArea}
+                              onSaveToDictionary={handleSaveRowToDictionary}
+                              onMoveUp={() => handleMoveRow(section.id, rowIdx, -1)}
+                              onMoveDown={() => handleMoveRow(section.id, rowIdx, 1)}
+                              onDuplicate={(mode) =>
+                                handleDuplicateRow(section.id, rowIdx, mode)
+                              }
+                              onDelete={() => handleDeleteRow(section.id, row.id)}
+                              onDropStagingPhoto={(photoId) => {
+                                const found = draft.stagingPhotos.find(
+                                  (p) => p.id === photoId,
+                                );
+                                if (found) {
+                                  openCropForStagingPhoto(section.id, row, found);
+                                }
+                              }}
+                              onDropLocalFiles={(files) =>
+                                void handleDropLocalFilesOnRow(section.id, row, files)
+                              }
+                              onEditCroppedImage={(img) =>
+                                handleEditExistingCroppedImage(section.id, row.id, img)
+                              }
+                              onInspectImage={(imgIdx) =>
+                                setInspectSession({
+                                  sectionId: section.id,
+                                  row,
+                                  initialIndex: imgIdx,
+                                })
+                              }
+                              onMoveImage={(imgIdx, dir) =>
+                                handleMoveRowImage(section.id, row.id, imgIdx, dir)
+                              }
+                              onRemoveImage={(imgId) =>
+                                handleRemoveRowImage(section.id, row.id, imgId)
+                              }
+                              onTransferRowImage={handleTransferRowImage}
+                            />
+                          ))}
+                        </div>
+                      )}
+                    </section>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        )}
+
+        {activeTab === 'preview' && (
+          <SpreadsheetPreview
+            draft={draft}
+            isCopyingClipboard={isCopyingClipboard}
+            onCopyHtml={(sheet) => void handleCopyHtml(sheet)}
+          />
+        )}
+
+        {activeTab === 'checklist' && (
+          <ChecklistView
+            items={draft.checklist}
+            onUpdateItem={handleUpdateChecklistItem}
+            onAddItem={handleAddChecklistItem}
+            onDeleteItem={handleDeleteChecklistItem}
+            onPromoteToReport={handlePromoteChecklistToReport}
+            onRequestResetDefaults={handleResetChecklistDefaults}
+          />
+        )}
+      </main>
+
+      {/* Bulk Notepad + Photo Import Modal */}
+      <BulkNotepadImportModal
+        isOpen={isBulkImportOpen}
+        stagingPhotos={draft.stagingPhotos}
+        sections={draft.sections}
+        dictionary={dictionary}
+        onOpenDictionary={() => setIsDictionaryOpen(true)}
+        onAddStagingPhotos={(newPhotos) =>
+          setDraft((prev) => ({
+            ...prev,
+            stagingPhotos: [...prev.stagingPhotos, ...newPhotos],
+          }))
+        }
+        onSyncStagingPhotosOrder={(orderedPhotos) =>
+          setDraft((prev) => ({
+            ...prev,
+            stagingPhotos: orderedPhotos,
+          }))
+        }
+        onImportRows={handleBulkImportRows}
+        onClose={() => setIsBulkImportOpen(false)}
+      />
+
+      {/* Dictionary Manager Modal */}
+      <DictionaryModal
+        isOpen={isDictionaryOpen}
+        dictionary={dictionary}
+        onChangeDictionary={handleUpdateDictionary}
+        onNotify={showToast}
+        onClose={() => setIsDictionaryOpen(false)}
+      />
+
+      {/* Full-Screen Image Lightbox Preview */}
+      <ImagePreviewModal
+        isOpen={Boolean(inspectSession)}
+        images={inspectSession?.row.images ?? []}
+        initialIndex={inspectSession?.initialIndex ?? 0}
+        stagingPhotos={draft.stagingPhotos}
+        issueTitle={[
+          inspectSession?.row.category,
+          inspectSession?.row.area,
+          inspectSession?.row.details,
+        ]
+          .filter(Boolean)
+          .join(' · ')}
+        onClose={() => setInspectSession(null)}
+        onEditImage={(img) => {
+          if (!inspectSession) return;
+          handleEditExistingCroppedImage(
+            inspectSession.sectionId,
+            inspectSession.row.id,
+            img,
+          );
+        }}
+      />
+
+      {/* Crop & Defect Annotation Modal */}
+      <ImageCropModal
+        isOpen={Boolean(cropSession)}
+        imageSrc={cropSession?.imageSrc ?? ''}
+        imageName={cropSession?.imageName}
+        onCancel={() => setCropSession(null)}
+        onConfirm={handleConfirmCrop}
+      />
+
+      {/* In-app Confirmation Modal */}
+      <ConfirmModal
+        isOpen={confirmState.isOpen}
+        title={confirmState.title}
+        message={confirmState.message}
+        confirmLabel={confirmState.confirmLabel}
+        danger={confirmState.danger}
+        onConfirm={confirmState.onConfirm}
+        onCancel={() => setConfirmState((prev) => ({ ...prev, isOpen: false }))}
+      />
+
+      {/* Toast Notification */}
+      {toastMessage && (
+        <div
+          role="status"
+          className="fixed right-6 bottom-6 z-40 flex items-center gap-2 rounded-md border border-slate-700 bg-slate-900 px-4 py-2.5 text-xs font-medium text-white shadow-lg"
+        >
+          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+          <span>{toastMessage}</span>
+        </div>
+      )}
+    </div>
+  );
+}

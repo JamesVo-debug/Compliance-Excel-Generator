@@ -1,0 +1,6 @@
+{
+  "name": "Báo Cáo Kiểm Tra Nhà Xưởng",
+  "description": "Ứng dụng soạn thảo, chỉnh sửa ảnh hiện trường và xuất báo cáo kiểm tra tuân thủ nhà xưởng ra tệp Excel (.xlsx).",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}

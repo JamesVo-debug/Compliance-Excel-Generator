@@ -1,0 +1,1164 @@
+import React, { useMemo, useRef, useState } from 'react';
+import {
+  ArrowDown,
+  ArrowLeft,
+  ArrowLeftRight,
+  ArrowRight,
+  ArrowUp,
+  BookmarkPlus,
+  ChevronDown,
+  ChevronRight,
+  Copy,
+  Crop,
+  ImagePlus,
+  Plus,
+  Sparkles,
+  Trash2,
+} from 'lucide-react';
+import { ComplianceDictionary } from '../types/dictionary';
+import { CroppedImage, FindingRow } from '../types/report';
+import {
+  CrossRowImageMode,
+  CrossRowImageSource,
+  CrossRowImageTarget,
+} from '../utils/imageTransfer';
+import { RowMergeMeta } from '../utils/mergeHelpers';
+import {
+  inferCategoryWithReason,
+  matchPhraseRewriteRule,
+  normalizeAreaName,
+} from '../utils/notepadParser';
+
+interface FindingRowCardProps {
+  sectionId: string;
+  row: FindingRow;
+  rowIndex: number;
+  totalRows: number;
+  mergeMeta: RowMergeMeta;
+  dictionary: ComplianceDictionary;
+  allRowTargets: { sectionId: string; rowId: string; label: string; imageCount: number }[];
+  isSelected: boolean;
+  onSelect: () => void;
+  onChange: (patch: Partial<FindingRow>) => void;
+  onCommitCategory: (category: string) => void;
+  onLearnArea: (area: string) => void;
+  onSaveToDictionary: (details: string, category: string, area: string) => void;
+  onMoveUp: () => void;
+  onMoveDown: () => void;
+  onDuplicate: (mode: 'exact' | 'inc_to' | 'inc_may' | 'inc_binh') => void;
+  onDelete: () => void;
+  onDropStagingPhoto: (stagingPhotoId: string) => void;
+  onDropLocalFiles: (files: FileList) => void;
+  onEditCroppedImage: (img: CroppedImage) => void;
+  onInspectImage: (imgIndex: number) => void;
+  onMoveImage: (imgIndex: number, dir: -1 | 1) => void;
+  onRemoveImage: (imgId: string) => void;
+  onTransferRowImage: (
+    mode: CrossRowImageMode,
+    source: CrossRowImageSource,
+    target: CrossRowImageTarget,
+  ) => void;
+}
+
+export const FindingRowCard: React.FC<FindingRowCardProps> = ({
+  sectionId,
+  row,
+  rowIndex,
+  totalRows,
+  mergeMeta,
+  dictionary,
+  allRowTargets,
+  isSelected,
+  onSelect,
+  onChange,
+  onCommitCategory,
+  onLearnArea,
+  onSaveToDictionary,
+  onMoveUp,
+  onMoveDown,
+  onDuplicate,
+  onDelete,
+  onDropStagingPhoto,
+  onDropLocalFiles,
+  onEditCroppedImage,
+  onInspectImage,
+  onMoveImage,
+  onRemoveImage,
+  onTransferRowImage,
+}) => {
+  const localFileInputRef = useRef<HTMLInputElement | null>(null);
+  const categoryInputRef = useRef<HTMLInputElement | null>(null);
+  const areaInputRef = useRef<HTMLInputElement | null>(null);
+  const initialCategoryOnFocusRef = useRef<string>('');
+  const initialAreaOnFocusRef = useRef<string>('');
+
+  const [isPhotoDragOver, setIsPhotoDragOver] = useState(false);
+  const [showDuplicateMenu, setShowDuplicateMenu] = useState(false);
+  const [focusedField, setFocusedField] = useState<'category' | 'area' | 'details' | null>(null);
+  const [isTypingCategory, setIsTypingCategory] = useState(false);
+  const [isTypingArea, setIsTypingArea] = useState(false);
+  const [showTemplateMenu, setShowTemplateMenu] = useState(false);
+  const [showSecondaryFields, setShowSecondaryFields] = useState<boolean>(() =>
+    Boolean(row.owner.trim() || row.dueDate.trim() || row.notes.trim()),
+  );
+  const [pendingCrossDrop, setPendingCrossDrop] = useState<{
+    source: CrossRowImageSource;
+    sourceRowIndex: number;
+    targetImgId?: string;
+  } | null>(null);
+  const [transferPickerImgId, setTransferPickerImgId] = useState<string | null>(null);
+  const [transferTargetKey, setTransferTargetKey] = useState<string>('');
+
+  // Live typeahead suggestions for Phân loại (show full list when opened via arrow/focus until typing)
+  const categorySuggestions = useMemo(() => {
+    const q = isTypingCategory ? row.category.trim().toLowerCase() : '';
+    if (!q) return dictionary.categories;
+    return dictionary.categories.filter((c) => c.toLowerCase().includes(q));
+  }, [row.category, isTypingCategory, dictionary.categories]);
+
+  const isNewCategoryTyped = useMemo(() => {
+    const val = row.category.trim();
+    if (!val) return false;
+    return !dictionary.categories.some((c) => c.toLowerCase() === val.toLowerCase());
+  }, [row.category, dictionary.categories]);
+
+  // Live typeahead suggestions for Khu vực (matches both areas and aliases)
+  const areaSuggestions = useMemo(() => {
+    const q = isTypingArea ? row.area.trim().toLowerCase() : '';
+    const aliasMatches = dictionary.areaAliases
+      .filter(
+        (al) =>
+          !q ||
+          al.normalizedArea.toLowerCase().includes(q) ||
+          al.aliases.some((a) => a.toLowerCase().includes(q)),
+      )
+      .map((al) => ({
+        label: al.normalizedArea,
+        hint: q ? al.aliases.find((a) => a.toLowerCase().includes(q)) : undefined,
+      }));
+
+    const merged: { label: string; hint?: string }[] = [...aliasMatches];
+    for (const area of dictionary.areas) {
+      if (!q || area.toLowerCase().includes(q)) {
+        if (!merged.some((m) => m.label.toLowerCase() === area.toLowerCase())) {
+          merged.push({ label: area });
+        }
+      }
+    }
+    return merged.slice(0, 16);
+  }, [row.area, isTypingArea, dictionary.areas, dictionary.areaAliases]);
+
+  const isNewAreaTyped = useMemo(() => {
+    const val = row.area.trim();
+    if (!val) return false;
+    const normalized = normalizeAreaName(val, dictionary);
+    return (
+      !dictionary.areas.some((a) => a.toLowerCase() === normalized.toLowerCase()) &&
+      !dictionary.areaAliases.some(
+        (al) =>
+          al.normalizedArea.toLowerCase() === normalized.toLowerCase() ||
+          al.aliases.some((x) => x.toLowerCase() === val.toLowerCase()),
+      )
+    );
+  }, [row.area, dictionary]);
+
+  // Live typeahead suggestions for Chi tiết (matches dictionary rewrite rules & templates)
+  const detailSuggestions = useMemo(() => {
+    const q = row.details.trim().toLowerCase();
+    const items: {
+      text: string;
+      category?: string;
+      sourceLabel: string;
+    }[] = [];
+
+    for (const rule of dictionary.phraseRules) {
+      if (!rule.enabled) continue;
+      const matchedPattern = q
+        ? rule.patterns.find((p) => p.toLowerCase().includes(q) || q.includes(p.toLowerCase()))
+        : undefined;
+      const matchesRewrite = !q || rule.rewriteDetails.toLowerCase().includes(q);
+      const matchesName = !q || rule.name.toLowerCase().includes(q);
+
+      if (matchedPattern || matchesRewrite || matchesName) {
+        items.push({
+          text: rule.rewriteDetails,
+          category: rule.defaultCategory,
+          sourceLabel: matchedPattern
+            ? `Khớp từ khóa "${matchedPattern}"`
+            : `Quy tắc: ${rule.name}`,
+        });
+      }
+    }
+
+    for (const tpl of dictionary.detailTemplates) {
+      if (!q || tpl.toLowerCase().includes(q)) {
+        if (!items.some((i) => i.text.toLowerCase() === tpl.toLowerCase())) {
+          const inferred = inferCategoryWithReason(row.area, tpl, dictionary);
+          items.push({
+            text: tpl,
+            category: inferred.category,
+            sourceLabel: inferred.matchedKeyword
+              ? `Mẫu · từ khóa "${inferred.matchedKeyword}"`
+              : 'Mẫu câu chuẩn',
+          });
+        }
+      }
+    }
+
+    return items.slice(0, 8);
+  }, [row.details, row.area, dictionary]);
+
+  // Live rule/keyword inference hint for the currently typed text
+  const liveInferenceHint = useMemo(() => {
+    if (!row.details.trim() && !row.area.trim()) return null;
+    const ruleMatch = matchPhraseRewriteRule(row.area, row.details, dictionary);
+    const catMatch = inferCategoryWithReason(row.area, row.details, dictionary);
+
+    const suggestedRewrite =
+      ruleMatch &&
+      ruleMatch.rule.rewriteDetails.trim().toLowerCase() !== row.details.trim().toLowerCase()
+        ? ruleMatch
+        : null;
+
+    const suggestedCat =
+      (ruleMatch?.rule.defaultCategory || catMatch.category) !== row.category.trim()
+        ? ruleMatch?.rule.defaultCategory || catMatch.category
+        : null;
+
+    if (!suggestedRewrite && !suggestedCat && !catMatch.matchedKeyword) return null;
+
+    return {
+      suggestedRewrite,
+      suggestedCat,
+      matchedKeyword: ruleMatch?.matchedPattern || catMatch.matchedKeyword,
+    };
+  }, [row.area, row.details, row.category, dictionary]);
+
+  const handlePhotoDragOver = (e: React.DragEvent) => {
+    if (
+      e.dataTransfer.types.includes('application/x-staging-photo-id') ||
+      e.dataTransfer.types.includes('application/x-finding-image') ||
+      e.dataTransfer.types.includes('Files')
+    ) {
+      e.preventDefault();
+      e.dataTransfer.dropEffect =
+        e.dataTransfer.types.includes('application/x-finding-image') ? 'move' : 'copy';
+      setIsPhotoDragOver(true);
+    }
+  };
+
+  const handleFindingImageDrop = (e: React.DragEvent, targetImgId?: string) => {
+    const rawFindingImg = e.dataTransfer.getData('application/x-finding-image');
+    if (!rawFindingImg) return false;
+
+    e.preventDefault();
+    e.stopPropagation();
+    setIsPhotoDragOver(false);
+
+    try {
+      const parsed = JSON.parse(rawFindingImg) as {
+        sectionId: string;
+        rowId: string;
+        imgId: string;
+        rowIndex: number;
+      };
+      if (!parsed.rowId || !parsed.imgId) return true;
+
+      if (parsed.rowId === row.id) {
+        if (targetImgId && targetImgId !== parsed.imgId) {
+          onTransferRowImage(
+            'swap',
+            { sectionId: parsed.sectionId, rowId: parsed.rowId, imgId: parsed.imgId },
+            { sectionId, rowId: row.id, targetImgId },
+          );
+        }
+        return true;
+      }
+
+      if (row.images.length === 0) {
+        onTransferRowImage(
+          'move',
+          { sectionId: parsed.sectionId, rowId: parsed.rowId, imgId: parsed.imgId },
+          { sectionId, rowId: row.id },
+        );
+        return true;
+      }
+
+      setTransferPickerImgId(null);
+      setPendingCrossDrop({
+        source: { sectionId: parsed.sectionId, rowId: parsed.rowId, imgId: parsed.imgId },
+        sourceRowIndex: parsed.rowIndex,
+        targetImgId,
+      });
+    } catch {
+      // ignore invalid drag payload
+    }
+    return true;
+  };
+
+  const handlePhotoDrop = (e: React.DragEvent) => {
+    if (handleFindingImageDrop(e)) return;
+
+    e.preventDefault();
+    setIsPhotoDragOver(false);
+    const stagingId = e.dataTransfer.getData('application/x-staging-photo-id');
+    if (stagingId) {
+      onDropStagingPhoto(stagingId);
+      return;
+    }
+    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+      onDropLocalFiles(e.dataTransfer.files);
+    }
+  };
+
+  const otherRowTargets = useMemo(
+    () => allRowTargets.filter((t) => t.rowId !== row.id),
+    [allRowTargets, row.id],
+  );
+
+  const selectedTransferTarget = useMemo(() => {
+    if (!transferPickerImgId || otherRowTargets.length === 0) return null;
+    return (
+      otherRowTargets.find((t) => `${t.sectionId}::${t.rowId}` === transferTargetKey) ??
+      otherRowTargets[0]
+    );
+  }, [transferPickerImgId, otherRowTargets, transferTargetKey]);
+
+  const canAddMoreImages = row.images.length < 3;
+  const hasSecondaryContent = Boolean(row.owner.trim() || row.dueDate.trim() || row.notes.trim());
+
+  return (
+    <div
+      onClick={onSelect}
+      className={`rounded-lg border bg-white transition-colors dark:bg-slate-900 ${
+        isSelected
+          ? 'border-slate-900 ring-1 ring-slate-900/10 dark:border-slate-400 dark:ring-slate-400/20'
+          : 'border-slate-200 hover:border-slate-300 dark:border-slate-800 dark:hover:border-slate-700'
+      }`}
+    >
+      {/* Compact Card Header */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-slate-50/70 px-3.5 py-1.5 dark:border-slate-800 dark:bg-slate-800/50">
+        <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+          <span className="font-mono-tabular font-semibold text-slate-900 dark:text-slate-100">
+            #{rowIndex + 1}
+          </span>
+          {(mergeMeta.isMergedCategoryContinuation || mergeMeta.isMergedAreaContinuation) && (
+            <>
+              <span aria-hidden="true">·</span>
+              <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                {mergeMeta.isMergedCategoryContinuation && mergeMeta.isMergedAreaContinuation
+                  ? 'Gộp Phân loại & Khu vực'
+                  : 'Gộp Phân loại'}
+              </span>
+            </>
+          )}
+          <span aria-hidden="true">·</span>
+          <span className="font-mono-tabular text-[11px]">
+            Ảnh {row.images.length}/3
+          </span>
+        </div>
+
+        {/* Row Actions */}
+        <div className="relative flex items-center gap-0.5">
+          <button
+            type="button"
+            disabled={rowIndex === 0}
+            onClick={(e) => {
+              e.stopPropagation();
+              onMoveUp();
+            }}
+            className="rounded p-1 text-slate-500 hover:bg-slate-200/70 hover:text-slate-900 disabled:opacity-30 dark:text-slate-400 dark:hover:bg-slate-700 dark:hover:text-slate-100"
+            title="Di chuyển lên"
+          >
+            <ArrowUp className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            disabled={rowIndex === totalRows - 1}
+            onClick={(e) => {
+              e.stopPropagation();
+              onMoveDown();
+            }}
+            className="rounded p-1 text-slate-500 hover:bg-slate-200/70 hover:text-slate-900 disabled:opacity-30 dark:text-slate-400 dark:hover:bg-slate-700 dark:hover:text-slate-100"
+            title="Di chuyển xuống"
+          >
+            <ArrowDown className="h-3.5 w-3.5" />
+          </button>
+
+          <div className="relative">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setShowDuplicateMenu((v) => !v);
+                setShowTemplateMenu(false);
+              }}
+              className="inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-200/70 dark:text-slate-200 dark:hover:bg-slate-700"
+              title="Nhân bản dòng"
+            >
+              <Copy className="h-3 w-3" />
+              Nhân bản
+            </button>
+            {showDuplicateMenu && (
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="absolute right-0 z-20 mt-1 w-60 rounded-md border border-slate-200 bg-white py-1 shadow-lg dark:border-slate-700 dark:bg-slate-800"
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    onDuplicate('exact');
+                    setShowDuplicateMenu(false);
+                  }}
+                  className="block w-full px-3 py-1.5 text-left text-xs text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-700"
+                >
+                  Nhân bản giữ nguyên nội dung
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onDuplicate('inc_to');
+                    setShowDuplicateMenu(false);
+                  }}
+                  className="block w-full px-3 py-1.5 text-left text-xs text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-700"
+                >
+                  Nhân bản &amp; tăng số Tổ (+1)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onDuplicate('inc_may');
+                    setShowDuplicateMenu(false);
+                  }}
+                  className="block w-full px-3 py-1.5 text-left text-xs text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-700"
+                >
+                  Nhân bản &amp; tăng số Máy (+1)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onDuplicate('inc_binh');
+                    setShowDuplicateMenu(false);
+                  }}
+                  className="block w-full px-3 py-1.5 text-left text-xs text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-700"
+                >
+                  Nhân bản &amp; tăng số Bình PCCC (+1)
+                </button>
+              </div>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onDelete();
+            }}
+            className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600 dark:text-slate-400 dark:hover:bg-red-950/50 dark:hover:text-red-400"
+            title="Xóa dòng"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      </div>
+
+      {/* Compact Main Body */}
+      <div className="grid grid-cols-1 gap-3 p-3 xl:grid-cols-12">
+        {/* Left: Core Fields + Typeahead Autofill */}
+        <div className="flex flex-col gap-2 xl:col-span-6">
+          <div className="grid grid-cols-2 gap-2">
+            {/* Phân loại with Dropdown Arrow, Typeahead & Cascade */}
+            <div className="relative">
+              <div className="relative flex items-center">
+                <input
+                  ref={categoryInputRef}
+                  type="text"
+                  value={row.category}
+                  onFocus={() => {
+                    initialCategoryOnFocusRef.current = row.category.trim();
+                    setIsTypingCategory(false);
+                    setFocusedField('category');
+                  }}
+                  onBlur={() => {
+                    setTimeout(() => setFocusedField((f) => (f === 'category' ? null : f)), 150);
+                    const val = row.category.trim();
+                    if (val && val !== initialCategoryOnFocusRef.current) {
+                      onCommitCategory(val);
+                    }
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && row.category.trim()) {
+                      e.preventDefault();
+                      onCommitCategory(row.category.trim());
+                      setFocusedField(null);
+                      categoryInputRef.current?.blur();
+                    }
+                  }}
+                  onChange={(e) => {
+                    setIsTypingCategory(true);
+                    setFocusedField('category');
+                    onChange({ category: e.target.value });
+                  }}
+                  placeholder="Phân loại (PCCC, Hành Chánh...)"
+                  aria-label="Phân loại"
+                  className="w-full rounded border border-slate-300 bg-white py-1 pr-7 pl-2.5 text-xs font-semibold text-slate-900 placeholder:font-normal placeholder:text-slate-400 focus:border-slate-900 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-slate-400"
+                />
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    if (focusedField === 'category') {
+                      setFocusedField(null);
+                    } else {
+                      initialCategoryOnFocusRef.current = row.category.trim();
+                      setIsTypingCategory(false);
+                      setFocusedField('category');
+                      categoryInputRef.current?.focus();
+                    }
+                  }}
+                  className="absolute top-1/2 right-1 -translate-y-1/2 rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                  aria-label="Mở danh sách Phân loại"
+                >
+                  <ChevronDown className="h-3.5 w-3.5" />
+                </button>
+              </div>
+              {focusedField === 'category' &&
+                (categorySuggestions.length > 0 || isNewCategoryTyped) && (
+                  <div className="absolute left-0 z-20 mt-1 max-h-52 w-full overflow-y-auto rounded-md border border-slate-200 bg-white py-1 shadow-lg dark:border-slate-700 dark:bg-slate-800">
+                    {categorySuggestions.map((cat) => (
+                      <button
+                        key={cat}
+                        type="button"
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          initialCategoryOnFocusRef.current = cat;
+                          onCommitCategory(cat);
+                          setIsTypingCategory(false);
+                          setFocusedField(null);
+                        }}
+                        className={`flex w-full items-center justify-between px-2.5 py-1.5 text-left text-xs font-medium hover:bg-slate-100 dark:hover:bg-slate-700 ${
+                          row.category.trim() === cat
+                            ? 'bg-slate-50 font-semibold text-slate-900 dark:bg-slate-700/70 dark:text-slate-100'
+                            : 'text-slate-800 dark:text-slate-200'
+                        }`}
+                      >
+                        <span>{cat}</span>
+                      </button>
+                    ))}
+                    {isNewCategoryTyped && (
+                      <button
+                        type="button"
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          const val = row.category.trim();
+                          initialCategoryOnFocusRef.current = val;
+                          onCommitCategory(val);
+                          setIsTypingCategory(false);
+                          setFocusedField(null);
+                        }}
+                        className="flex w-full items-center gap-1 border-t border-slate-100 px-2.5 py-1.5 text-left text-xs font-semibold text-emerald-700 hover:bg-emerald-50 dark:border-slate-700 dark:text-emerald-400 dark:hover:bg-emerald-950/50"
+                      >
+                        <Plus className="h-3 w-3 shrink-0" />
+                        <span>Thêm mới: &quot;{row.category.trim()}&quot;</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+            </div>
+
+            {/* Khu vực with Dropdown Arrow, Typeahead & New Area Auto-Detect */}
+            <div className="relative">
+              <div className="relative flex items-center">
+                <input
+                  ref={areaInputRef}
+                  type="text"
+                  value={row.area}
+                  onFocus={() => {
+                    initialAreaOnFocusRef.current = row.area.trim();
+                    setIsTypingArea(false);
+                    setFocusedField('area');
+                  }}
+                  onBlur={() => {
+                    setTimeout(() => setFocusedField((f) => (f === 'area' ? null : f)), 150);
+                    const rawVal = row.area.trim();
+                    if (!rawVal) return;
+                    const normalized = normalizeAreaName(rawVal, dictionary);
+                    if (normalized !== row.area) {
+                      onChange({ area: normalized });
+                    }
+                    if (normalized && normalized !== initialAreaOnFocusRef.current) {
+                      onLearnArea(normalized);
+                    }
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && row.area.trim()) {
+                      e.preventDefault();
+                      const normalized = normalizeAreaName(row.area.trim(), dictionary);
+                      onChange({ area: normalized });
+                      onLearnArea(normalized);
+                      setFocusedField(null);
+                      areaInputRef.current?.blur();
+                    }
+                  }}
+                  onChange={(e) => {
+                    setIsTypingArea(true);
+                    setFocusedField('area');
+                    onChange({ area: e.target.value });
+                  }}
+                  placeholder="Khu vực (Tổ cắt, Nhà ăn...)"
+                  aria-label="Khu vực"
+                  className="w-full rounded border border-slate-300 bg-white py-1 pr-7 pl-2.5 text-xs font-medium text-slate-900 placeholder:font-normal placeholder:text-slate-400 focus:border-slate-900 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-slate-400"
+                />
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    if (focusedField === 'area') {
+                      setFocusedField(null);
+                    } else {
+                      initialAreaOnFocusRef.current = row.area.trim();
+                      setIsTypingArea(false);
+                      setFocusedField('area');
+                      areaInputRef.current?.focus();
+                    }
+                  }}
+                  className="absolute top-1/2 right-1 -translate-y-1/2 rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                  aria-label="Mở danh sách Khu vực"
+                >
+                  <ChevronDown className="h-3.5 w-3.5" />
+                </button>
+              </div>
+              {focusedField === 'area' && (areaSuggestions.length > 0 || isNewAreaTyped) && (
+                <div className="absolute left-0 z-20 mt-1 max-h-56 w-full overflow-y-auto rounded-md border border-slate-200 bg-white py-1 shadow-lg dark:border-slate-700 dark:bg-slate-800">
+                  {areaSuggestions.map((item) => (
+                    <button
+                      key={item.label}
+                      type="button"
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        initialAreaOnFocusRef.current = item.label;
+                        onChange({ area: item.label });
+                        setIsTypingArea(false);
+                        setFocusedField(null);
+                      }}
+                      className={`flex w-full items-center justify-between gap-2 px-2.5 py-1.5 text-left text-xs hover:bg-slate-100 dark:hover:bg-slate-700 ${
+                        row.area.trim() === item.label
+                          ? 'bg-slate-50 font-semibold text-slate-900 dark:bg-slate-700/70 dark:text-slate-100'
+                          : 'text-slate-800 dark:text-slate-200'
+                      }`}
+                    >
+                      <span className="font-medium">{item.label}</span>
+                      {item.hint && (
+                        <span className="text-[10px] text-slate-400 dark:text-slate-400">
+                          khớp &quot;{item.hint}&quot;
+                        </span>
+                      )}
+                    </button>
+                  ))}
+                  {isNewAreaTyped && (
+                    <button
+                      type="button"
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        const val = normalizeAreaName(row.area.trim(), dictionary);
+                        initialAreaOnFocusRef.current = val;
+                        onChange({ area: val });
+                        onLearnArea(val);
+                        setIsTypingArea(false);
+                        setFocusedField(null);
+                      }}
+                      className="flex w-full items-center gap-1 border-t border-slate-100 px-2.5 py-1.5 text-left text-xs font-semibold text-emerald-700 hover:bg-emerald-50 dark:border-slate-700 dark:text-emerald-400 dark:hover:bg-emerald-950/50"
+                    >
+                      <Plus className="h-3 w-3 shrink-0" />
+                      <span>Thêm mới: &quot;{row.area.trim()}&quot;</span>
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Chi tiết with Typeahead Autofill & Rule Match */}
+          <div className="relative">
+            <div className="flex items-start gap-1.5">
+              <textarea
+                rows={2}
+                value={row.details}
+                onFocus={() => setFocusedField('details')}
+                onBlur={() => setTimeout(() => setFocusedField(null), 160)}
+                onChange={(e) => onChange({ details: e.target.value })}
+                placeholder="Gõ mô tả hoặc từ khóa viết tắt (VD: lấn lối exit, dịch HDSD, bình PCCC...)"
+                aria-label="Chi tiết"
+                className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs leading-relaxed text-slate-900 placeholder:text-slate-400 focus:border-slate-900 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-slate-400"
+              />
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setShowTemplateMenu((v) => !v);
+                  setShowDuplicateMenu(false);
+                }}
+                className="shrink-0 rounded border border-slate-200 bg-slate-50 p-1.5 text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700 dark:hover:text-slate-100"
+                title="Mẫu câu & Lưu vào từ điển"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+              </button>
+            </div>
+
+            {/* Typeahead Dropdown while typing in Chi tiết */}
+            {(focusedField === 'details' || showTemplateMenu) && detailSuggestions.length > 0 && (
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="mt-1 max-h-48 overflow-y-auto rounded-md border border-slate-200 bg-white p-1 shadow-md dark:border-slate-700 dark:bg-slate-800"
+              >
+                {row.details.trim().length > 2 && showTemplateMenu && (
+                  <button
+                    type="button"
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      onSaveToDictionary(row.details, row.category, row.area);
+                      setShowTemplateMenu(false);
+                    }}
+                    className="mb-1 flex w-full items-center gap-1.5 rounded border border-dashed border-slate-300 bg-slate-50 px-2.5 py-1.5 text-left text-[11px] font-semibold text-slate-800 hover:bg-slate-100 dark:border-slate-600 dark:bg-slate-900/60 dark:text-slate-200 dark:hover:bg-slate-700"
+                  >
+                    <BookmarkPlus className="h-3.5 w-3.5 text-slate-600 dark:text-slate-400" />
+                    Lưu nội dung này làm mẫu trong Từ điển
+                  </button>
+                )}
+                {detailSuggestions.map((item, i) => (
+                  <button
+                    key={`${item.text}_${i}`}
+                    type="button"
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      onChange({
+                        details: item.text,
+                        category: item.category || row.category,
+                      });
+                      setShowTemplateMenu(false);
+                      setFocusedField(null);
+                    }}
+                    className="block w-full rounded px-2 py-1.5 text-left text-xs hover:bg-slate-100 dark:hover:bg-slate-700"
+                  >
+                    <div className="font-medium text-slate-900 dark:text-slate-100">{item.text}</div>
+                    <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                      {item.sourceLabel}
+                      {item.category ? ` · Phân loại: ${item.category}` : ''}
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {/* Quiet Live Autofill / Match Suggestion Bar */}
+            {liveInferenceHint && (
+              <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+                {liveInferenceHint.matchedKeyword && (
+                  <span>
+                    Từ khóa khớp: <strong className="text-slate-700 dark:text-slate-200">{liveInferenceHint.matchedKeyword}</strong>
+                  </span>
+                )}
+                {liveInferenceHint.suggestedRewrite && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onChange({
+                        details: liveInferenceHint.suggestedRewrite!.rule.rewriteDetails,
+                        category:
+                          liveInferenceHint.suggestedRewrite!.rule.defaultCategory ||
+                          row.category,
+                      })
+                    }
+                    className="font-semibold text-emerald-700 hover:underline dark:text-emerald-400"
+                  >
+                    Chuẩn hóa: &quot;{liveInferenceHint.suggestedRewrite.rule.rewriteDetails}&quot;
+                  </button>
+                )}
+                {liveInferenceHint.suggestedCat && (
+                  <button
+                    type="button"
+                    onClick={() => onCommitCategory(liveInferenceHint.suggestedCat!)}
+                    className="font-semibold text-slate-800 hover:underline dark:text-slate-200"
+                  >
+                    Gán Phân loại → {liveInferenceHint.suggestedCat}
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Collapsible Optional Fields: Người thực hiện / Ngày hoàn thành / Ghi chú */}
+          <div>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setShowSecondaryFields((v) => !v);
+              }}
+              className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
+            >
+              {showSecondaryFields ? (
+                <ChevronDown className="h-3 w-3" />
+              ) : (
+                <ChevronRight className="h-3 w-3" />
+              )}
+              <span>
+                Người thực hiện · Hạn hoàn thành · Ghi chú
+                {!showSecondaryFields && hasSecondaryContent && ' (đang có nội dung)'}
+              </span>
+            </button>
+
+            {showSecondaryFields && (
+              <div className="mt-1.5 grid grid-cols-1 gap-2 rounded border border-slate-200 bg-slate-50/60 p-2 sm:grid-cols-3 dark:border-slate-700 dark:bg-slate-800/50">
+                <input
+                  type="text"
+                  value={row.owner}
+                  onChange={(e) => onChange({ owner: e.target.value })}
+                  placeholder="Người thực hiện"
+                  className="w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs text-slate-900 focus:border-slate-900 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-slate-400"
+                />
+                <input
+                  type="text"
+                  value={row.dueDate}
+                  onChange={(e) => onChange({ dueDate: e.target.value })}
+                  placeholder="Ngày hoàn thành"
+                  className="font-mono-tabular w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs text-slate-900 focus:border-slate-900 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-slate-400"
+                />
+                <input
+                  type="text"
+                  value={row.notes}
+                  onChange={(e) => onChange({ notes: e.target.value })}
+                  placeholder="Ghi chú"
+                  className="w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs text-slate-900 focus:border-slate-900 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-slate-400"
+                />
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Right: Compact 3-Slot Photo Dropzone */}
+        <div
+          onDragOver={handlePhotoDragOver}
+          onDragLeave={() => setIsPhotoDragOver(false)}
+          onDrop={handlePhotoDrop}
+          className={`flex flex-col rounded-md border p-2 transition-colors xl:col-span-6 ${
+            isPhotoDragOver
+              ? 'border-slate-900 bg-slate-100 dark:border-slate-300 dark:bg-slate-800'
+              : 'border-slate-200 bg-slate-50/50 dark:border-slate-800 dark:bg-slate-800/40'
+          }`}
+        >
+          <input
+            ref={localFileInputRef}
+            type="file"
+            multiple
+            accept="image/*,.webp"
+            className="hidden"
+            onChange={(e) => {
+              if (e.target.files && e.target.files.length > 0) {
+                onDropLocalFiles(e.target.files);
+                e.target.value = '';
+              }
+            }}
+          />
+
+          {row.images.length === 0 ? (
+            <div
+              onClick={() => localFileInputRef.current?.click()}
+              className="flex h-full min-h-[88px] cursor-pointer items-center justify-center gap-2 rounded border border-dashed border-slate-300 bg-white px-3 text-center transition-colors hover:border-slate-400 dark:border-slate-700 dark:bg-slate-900 dark:hover:border-slate-500"
+            >
+              <ImagePlus className="h-4 w-4 shrink-0 text-slate-400 dark:text-slate-500" />
+              <span className="text-xs text-slate-500 dark:text-slate-400">
+                Kéo ảnh vào đây hoặc bấm chọn ảnh (.webp, .jpg)
+              </span>
+            </div>
+          ) : (
+            <div className="grid grid-cols-3 gap-2">
+              {row.images.map((img, imgIdx) => (
+                <div
+                  key={img.id}
+                  draggable
+                  onDragStart={(e) => {
+                    e.stopPropagation();
+                    e.dataTransfer.effectAllowed = 'move';
+                    e.dataTransfer.setData(
+                      'application/x-finding-image',
+                      JSON.stringify({
+                        sectionId,
+                        rowId: row.id,
+                        imgId: img.id,
+                        rowIndex,
+                      }),
+                    );
+                  }}
+                  onDragOver={(e) => {
+                    if (e.dataTransfer.types.includes('application/x-finding-image')) {
+                      e.preventDefault();
+                    }
+                  }}
+                  onDrop={(e) => {
+                    void handleFindingImageDrop(e, img.id);
+                  }}
+                  className="group relative flex flex-col overflow-hidden rounded border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900"
+                >
+                  <div
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onInspectImage(imgIdx);
+                    }}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        onInspectImage(imgIdx);
+                      }
+                    }}
+                    className="flex h-24 cursor-zoom-in items-center justify-center bg-slate-100 p-0.5 dark:bg-slate-950"
+                    title="Bấm xem kích thước lớn · Kéo ảnh sang dòng lỗi khác để chèn hoặc hoán đổi"
+                  >
+                    <img
+                      src={img.dataUrl}
+                      alt={`Ảnh lỗi ${imgIdx + 1}`}
+                      className="max-h-full w-full object-contain"
+                    />
+                  </div>
+                  <div className="flex items-center justify-between border-t border-slate-100 bg-slate-50 px-1 py-0.5 dark:border-slate-800 dark:bg-slate-800">
+                    <div className="flex items-center">
+                      <button
+                        type="button"
+                        disabled={imgIdx === 0}
+                        onClick={() => onMoveImage(imgIdx, -1)}
+                        className="rounded p-0.5 text-slate-500 hover:bg-slate-200 disabled:opacity-30 dark:text-slate-400 dark:hover:bg-slate-700"
+                        title="Sang trái"
+                      >
+                        <ArrowLeft className="h-3 w-3" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={imgIdx === row.images.length - 1}
+                        onClick={() => onMoveImage(imgIdx, 1)}
+                        className="rounded p-0.5 text-slate-500 hover:bg-slate-200 disabled:opacity-30 dark:text-slate-400 dark:hover:bg-slate-700"
+                        title="Sang phải"
+                      >
+                        <ArrowRight className="h-3 w-3" />
+                      </button>
+                    </div>
+                    <div className="flex items-center">
+                      {otherRowTargets.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setPendingCrossDrop(null);
+                            if (transferPickerImgId === img.id) {
+                              setTransferPickerImgId(null);
+                            } else {
+                              setTransferPickerImgId(img.id);
+                              if (!transferTargetKey && otherRowTargets[0]) {
+                                setTransferTargetKey(
+                                  `${otherRowTargets[0].sectionId}::${otherRowTargets[0].rowId}`,
+                                );
+                              }
+                            }
+                          }}
+                          className={`rounded p-0.5 transition-colors ${
+                            transferPickerImgId === img.id
+                              ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
+                              : 'text-slate-600 hover:bg-slate-200 dark:text-slate-300 dark:hover:bg-slate-700'
+                          }`}
+                          title="Chuyển, hoán đổi hoặc chèn đẩy ảnh sang dòng lỗi khác"
+                        >
+                          <ArrowLeftRight className="h-3 w-3" />
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => onEditCroppedImage(img)}
+                        className="rounded p-0.5 text-slate-700 hover:bg-slate-200 dark:text-slate-200 dark:hover:bg-slate-700"
+                        title="Cắt & Đánh dấu đỏ"
+                      >
+                        <Crop className="h-3 w-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onRemoveImage(img.id)}
+                        className="rounded p-0.5 text-slate-400 hover:bg-red-50 hover:text-red-600 dark:text-slate-400 dark:hover:bg-red-950/50 dark:hover:text-red-400"
+                        title="Xóa ảnh"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ))}
+
+              {canAddMoreImages && (
+                <button
+                  type="button"
+                  onClick={() => localFileInputRef.current?.click()}
+                  className="flex h-full min-h-[88px] flex-col items-center justify-center rounded border border-dashed border-slate-300 bg-white/80 p-2 text-center text-slate-500 transition-colors hover:border-slate-400 hover:bg-white hover:text-slate-700 dark:border-slate-700 dark:bg-slate-900/70 dark:text-slate-400 dark:hover:border-slate-500 dark:hover:bg-slate-900 dark:hover:text-slate-200"
+                >
+                  <Plus className="mb-0.5 h-4 w-4" />
+                  <span className="text-[11px] font-medium">Thêm ảnh</span>
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* Cross-Row Drop Resolution Bar (when dropping image onto a non-empty row) */}
+          {pendingCrossDrop && (
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="mt-2 rounded border border-slate-300 bg-white p-2 text-xs shadow-sm dark:border-slate-700 dark:bg-slate-900"
+            >
+              <div className="mb-1.5 font-medium text-slate-800 dark:text-slate-200">
+                Đưa ảnh từ dòng <span className="font-mono-tabular font-semibold">#{pendingCrossDrop.sourceRowIndex + 1}</span> vào dòng <span className="font-mono-tabular font-semibold">#{rowIndex + 1}</span>:
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onTransferRowImage('shift', pendingCrossDrop.source, {
+                      sectionId,
+                      rowId: row.id,
+                    });
+                    setPendingCrossDrop(null);
+                  }}
+                  className="rounded bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-slate-800 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
+                >
+                  Chèn vào #{rowIndex + 1} &amp; đẩy ảnh các dòng giữa
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onTransferRowImage('swap', pendingCrossDrop.source, {
+                      sectionId,
+                      rowId: row.id,
+                      targetImgId: pendingCrossDrop.targetImgId,
+                    });
+                    setPendingCrossDrop(null);
+                  }}
+                  className="rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-800 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                >
+                  Hoán đổi 2 ảnh (#{pendingCrossDrop.sourceRowIndex + 1} ↔ #{rowIndex + 1})
+                </button>
+                {row.images.length < 3 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onTransferRowImage('move', pendingCrossDrop.source, {
+                        sectionId,
+                        rowId: row.id,
+                      });
+                      setPendingCrossDrop(null);
+                    }}
+                    className="rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-800 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                  >
+                    Thêm vào #{rowIndex + 1}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setPendingCrossDrop(null)}
+                  className="ml-auto px-1.5 py-1 text-[11px] text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
+                >
+                  Hủy
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Quick Jump-to-Row Transfer Bar (for long-distance shifts like #9 -> #4 or #33 -> #2) */}
+          {transferPickerImgId && selectedTransferTarget && (
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="mt-2 space-y-1.5 rounded border border-slate-300 bg-white p-2 text-xs shadow-sm dark:border-slate-700 dark:bg-slate-900"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+                  Chuyển ảnh sang dòng:
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setTransferPickerImgId(null)}
+                  className="text-[11px] text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
+                >
+                  Đóng
+                </button>
+              </div>
+              <select
+                value={`${selectedTransferTarget.sectionId}::${selectedTransferTarget.rowId}`}
+                onChange={(e) => setTransferTargetKey(e.target.value)}
+                className="w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs text-slate-900 focus:border-slate-900 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:focus:border-slate-400"
+              >
+                {otherRowTargets.map((t) => (
+                  <option key={`${t.sectionId}::${t.rowId}`} value={`${t.sectionId}::${t.rowId}`}>
+                    {t.label} ({t.imageCount} ảnh)
+                  </option>
+                ))}
+              </select>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onTransferRowImage(
+                      'shift',
+                      { sectionId, rowId: row.id, imgId: transferPickerImgId },
+                      {
+                        sectionId: selectedTransferTarget.sectionId,
+                        rowId: selectedTransferTarget.rowId,
+                      },
+                    );
+                    setTransferPickerImgId(null);
+                  }}
+                  className="rounded bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-slate-800 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
+                >
+                  Chèn &amp; đẩy ảnh các dòng giữa
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onTransferRowImage(
+                      'swap',
+                      { sectionId, rowId: row.id, imgId: transferPickerImgId },
+                      {
+                        sectionId: selectedTransferTarget.sectionId,
+                        rowId: selectedTransferTarget.rowId,
+                      },
+                    );
+                    setTransferPickerImgId(null);
+                  }}
+                  className="rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-800 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                >
+                  Hoán đổi
+                </button>
+                {selectedTransferTarget.imageCount < 3 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onTransferRowImage(
+                        'move',
+                        { sectionId, rowId: row.id, imgId: transferPickerImgId },
+                        {
+                          sectionId: selectedTransferTarget.sectionId,
+                          rowId: selectedTransferTarget.rowId,
+                        },
+                      );
+                      setTransferPickerImgId(null);
+                    }}
+                    className="rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-800 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                  >
+                    Thêm vào dòng đích
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

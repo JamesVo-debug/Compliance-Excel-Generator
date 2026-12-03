@@ -1,0 +1,776 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowDown,
+  ArrowUp,
+  BookOpen,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  FileText,
+  ImagePlus,
+  Layers,
+  RotateCcw,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
+import { ComplianceDictionary } from '../types/dictionary';
+import { ReportSection, StagingPhoto } from '../types/report';
+import { PhotoSortMode, processImageBatch, sortStagingPhotos } from '../utils/imageHelpers';
+import {
+  buildGroupedFindingPreviews,
+  materializeFindingsFromEntries,
+  ParsedNotepadEntry,
+  parseNotepadText,
+} from '../utils/notepadParser';
+
+interface BulkNotepadImportModalProps {
+  isOpen: boolean;
+  stagingPhotos: StagingPhoto[];
+  sections: ReportSection[];
+  dictionary: ComplianceDictionary;
+  onOpenDictionary: () => void;
+  onAddStagingPhotos: (photos: StagingPhoto[]) => void;
+  onSyncStagingPhotosOrder?: (photos: StagingPhoto[]) => void;
+  onImportRows: (
+    targetSectionId: string,
+    rows: Awaited<ReturnType<typeof materializeFindingsFromEntries>>,
+    replaceExisting: boolean,
+  ) => void;
+  onClose: () => void;
+}
+
+export const BulkNotepadImportModal: React.FC<BulkNotepadImportModalProps> = ({
+  isOpen,
+  stagingPhotos,
+  sections,
+  dictionary,
+  onOpenDictionary,
+  onAddStagingPhotos,
+  onSyncStagingPhotosOrder,
+  onImportRows,
+  onClose,
+}) => {
+  const [rawText, setRawText] = useState('');
+  const [stripLeadingNumbers, setStripLeadingNumbers] = useState(true);
+  const [rewriteToFormal, setRewriteToFormal] = useState(true);
+  const [mergeDuplicates, setMergeDuplicates] = useState(true);
+  const [replaceExisting, setReplaceExisting] = useState(false);
+  const [targetSectionId, setTargetSectionId] = useState<string>(sections[0]?.id ?? '');
+  const [entries, setEntries] = useState<ParsedNotepadEntry[]>([]);
+  const [localPhotos, setLocalPhotos] = useState<StagingPhoto[]>([]);
+  const [sortMode, setSortMode] = useState<PhotoSortMode>('name-asc');
+  const [uploadProgress, setUploadProgress] = useState<{ done: number; total: number } | null>(
+    null,
+  );
+  const [showSkippedDrawer, setShowSkippedDrawer] = useState(false);
+  const [isApplying, setIsApplying] = useState(false);
+  const [dragReorderMode, setDragReorderMode] = useState<'insert' | 'swap'>('insert');
+  const [dragOverPhotoIdx, setDragOverPhotoIdx] = useState<number | null>(null);
+  const [previewPhoto, setPreviewPhoto] = useState<{ photo: StagingPhoto; rowNum: number } | null>(
+    null,
+  );
+
+  const txtInputRef = useRef<HTMLInputElement | null>(null);
+  const photoInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setLocalPhotos(stagingPhotos);
+    setSortMode('custom');
+    if (sections[0]?.id) {
+      setTargetSectionId((prev) =>
+        sections.some((s) => s.id === prev) ? prev : sections[0].id,
+      );
+    }
+  }, [isOpen, stagingPhotos, sections]);
+
+  useEffect(() => {
+    setEntries(
+      parseNotepadText(rawText, {
+        stripLeadingNumbers,
+        rewriteToFormal,
+        dictionary,
+      }),
+    );
+  }, [rawText, stripLeadingNumbers, rewriteToFormal, dictionary]);
+
+  const activeEntries = useMemo(() => entries.filter((e) => !e.skip), [entries]);
+  const skippedEntries = useMemo(() => entries.filter((e) => e.skip), [entries]);
+
+  const groupedPreviews = useMemo(
+    () => buildGroupedFindingPreviews(entries, mergeDuplicates),
+    [entries, mergeDuplicates],
+  );
+
+  const consolidatedCount = activeEntries.length - groupedPreviews.length;
+
+  const handleSortPhotos = (mode: PhotoSortMode) => {
+    setSortMode(mode);
+    setLocalPhotos((prev) => sortStagingPhotos(prev, mode));
+  };
+
+  const handleMoveLocalPhoto = (idx: number, dir: -1 | 1) => {
+    setSortMode('custom');
+    setLocalPhotos((prev) => {
+      const next = [...prev];
+      const target = idx + dir;
+      if (target < 0 || target >= next.length) return prev;
+      const [moved] = next.splice(idx, 1);
+      next.splice(target, 0, moved);
+      return next;
+    });
+  };
+
+  const handleReorderLocalPhoto = (fromIdx: number, toIdx: number, mode: 'insert' | 'swap') => {
+    if (fromIdx === toIdx) return;
+    setSortMode('custom');
+    setLocalPhotos((prev) => {
+      if (
+        fromIdx < 0 ||
+        fromIdx >= prev.length ||
+        toIdx < 0 ||
+        toIdx >= prev.length
+      ) {
+        return prev;
+      }
+      const next = [...prev];
+      if (mode === 'swap') {
+        const temp = next[fromIdx];
+        next[fromIdx] = next[toIdx];
+        next[toIdx] = temp;
+      } else {
+        const [moved] = next.splice(fromIdx, 1);
+        next.splice(toIdx, 0, moved);
+      }
+      return next;
+    });
+  };
+
+  const handleUploadTxt = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    e.target.value = '';
+    const content = await file.text();
+    setRawText(content);
+  };
+
+  const handleUploadPhotos = async (files: FileList | File[]) => {
+    setUploadProgress({ done: 0, total: files.length });
+    const processed = await processImageBatch(files, (done, total) => {
+      setUploadProgress({ done, total });
+    });
+    setUploadProgress(null);
+    if (processed.length > 0) {
+      onAddStagingPhotos(processed);
+      setLocalPhotos((prev) => sortStagingPhotos([...prev, ...processed], sortMode));
+    }
+  };
+
+  const handleUpdateEntry = (entryIndex: number, patch: Partial<ParsedNotepadEntry>) => {
+    setEntries((prev) =>
+      prev.map((e) => (e.index === entryIndex ? { ...e, ...patch } : e)),
+    );
+  };
+
+  const handleRestoreSkippedEntry = (entry: ParsedNotepadEntry) => {
+    const restoredDetails =
+      entry.rawDetails && !/^bỏ$/i.test(entry.rawDetails.trim())
+        ? entry.rawDetails
+        : 'Bổ sung mô tả lỗi hiện trường';
+    handleUpdateEntry(entry.index, {
+      skip: false,
+      details: restoredDetails,
+      category: entry.category || dictionary.categories[0] || 'An toàn',
+    });
+  };
+
+  const handleConfirmImport = async () => {
+    if (groupedPreviews.length === 0) return;
+    setIsApplying(true);
+    try {
+      const rows = await materializeFindingsFromEntries(
+        entries,
+        localPhotos,
+        mergeDuplicates,
+      );
+      if (onSyncStagingPhotosOrder) {
+        onSyncStagingPhotosOrder(localPhotos);
+      }
+      onImportRows(targetSectionId || sections[0]?.id || '', rows, replaceExisting);
+      onClose();
+    } finally {
+      setIsApplying(false);
+    }
+  };
+
+  if (!isOpen) return null;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-[2px]"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Nhập thông minh từ Ghi chú tốc ký và Ảnh hiện trường"
+    >
+      <div className="flex max-h-[92vh] w-full max-w-6xl flex-col overflow-hidden rounded-lg border border-slate-200 bg-white shadow-xl dark:border-slate-800 dark:bg-slate-900">
+        {/* Modal Header */}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-3.5 dark:border-slate-800">
+          <div>
+            <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+              Nhập thông minh từ Ghi chú tốc ký (.txt) &amp; Ảnh hiện trường
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Tự chuẩn hóa câu văn báo cáo, suy luận Phân loại/Khu vực, bỏ qua dòng &quot;bỏ&quot; và gộp ảnh trùng liên tiếp
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onOpenDictionary}
+              className="inline-flex items-center gap-1.5 rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+            >
+              <BookOpen className="h-3.5 w-3.5" />
+              Từ điển quy tắc
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+              aria-label="Đóng"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
+        </div>
+
+        {/* Inputs Row */}
+        <div className="grid grid-cols-1 gap-4 border-b border-slate-200 bg-slate-50 p-4 lg:grid-cols-12 dark:border-slate-800 dark:bg-slate-950/60">
+          {/* Notepad Input */}
+          <div className="flex flex-col lg:col-span-7">
+            <div className="mb-1.5 flex items-center justify-between">
+              <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-slate-200">
+                <FileText className="h-3.5 w-3.5 text-slate-600 dark:text-slate-400" />
+                Ghi chú tốc ký (.txt) — 1 dòng tương ứng 1 ảnh
+              </label>
+              <div className="flex items-center gap-2">
+                <input
+                  ref={txtInputRef}
+                  type="file"
+                  accept=".txt,text/plain"
+                  className="hidden"
+                  onChange={(e) => void handleUploadTxt(e)}
+                />
+                <button
+                  type="button"
+                  onClick={() => txtInputRef.current?.click()}
+                  className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                >
+                  <Upload className="h-3 w-3" />
+                  Tải file .txt
+                </button>
+              </div>
+            </div>
+            <textarea
+              rows={6}
+              value={rawText}
+              onChange={(e) => setRawText(e.target.value)}
+              placeholder={`Dán ghi chú tốc ký từ điện thoại / Notepad vào đây:\n1. Cảnh báo cần dịch bảng TV\n(tổ cắt) vệ sinh bình PCCC\nlấn lối exit (tổ cắt)\nbỏ\nnhà vệ sinh (nữ) trần nhà bị thấm nước`}
+              className="font-mono-tabular w-full rounded-md border border-slate-300 bg-white p-2.5 text-xs leading-relaxed text-slate-900 placeholder:text-slate-400 focus:border-slate-900 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-slate-400"
+            />
+          </div>
+
+          {/* Photo Batch & Smart Rules Controls */}
+          <div className="flex flex-col justify-between rounded-md border border-slate-200 bg-white p-3 lg:col-span-5 dark:border-slate-800 dark:bg-slate-900">
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-slate-200">
+                  <ImagePlus className="h-3.5 w-3.5 text-slate-600 dark:text-slate-400" />
+                  Ảnh khớp theo thứ tự ({localPhotos.length} ảnh)
+                </span>
+                <select
+                  value={sortMode}
+                  onChange={(e) => handleSortPhotos(e.target.value as PhotoSortMode)}
+                  className="rounded border border-slate-300 bg-white px-2 py-1 text-xs text-slate-700 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200"
+                >
+                  <option value="custom">Theo thứ tự Khay ảnh</option>
+                  <option value="name-asc">Tên tệp (A → Z)</option>
+                  <option value="name-desc">Tên tệp (Z → A)</option>
+                  <option value="time-asc">Chụp cũ → mới</option>
+                  <option value="time-desc">Chụp mới → cũ</option>
+                </select>
+              </div>
+
+              <input
+                ref={photoInputRef}
+                type="file"
+                multiple
+                accept="image/*,.webp"
+                className="hidden"
+                onChange={(e) => {
+                  if (e.target.files && e.target.files.length > 0) {
+                    void handleUploadPhotos(e.target.files);
+                    e.target.value = '';
+                  }
+                }}
+              />
+
+              <button
+                type="button"
+                onClick={() => photoInputRef.current?.click()}
+                className="flex w-full items-center justify-center gap-2 rounded-md border border-dashed border-slate-300 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 hover:border-slate-400 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-200 dark:hover:border-slate-500 dark:hover:bg-slate-800"
+              >
+                <Upload className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" />
+                {uploadProgress
+                  ? `Đang xử lý ${uploadProgress.done}/${uploadProgress.total} ảnh...`
+                  : 'Tải thêm ảnh hàng loạt (.webp, .jpg, .png)'}
+              </button>
+            </div>
+
+            {/* Smart Parsing Options */}
+            <div className="mt-2.5 space-y-1.5 border-t border-slate-100 pt-2 text-xs text-slate-700 dark:border-slate-800 dark:text-slate-300">
+              <label className="flex cursor-pointer items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={rewriteToFormal}
+                  onChange={(e) => setRewriteToFormal(e.target.checked)}
+                  className="rounded accent-slate-900 dark:accent-slate-100"
+                />
+                <span>Chuẩn hóa tốc ký sang văn phong báo cáo chuẩn</span>
+              </label>
+              <label className="flex cursor-pointer items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={mergeDuplicates}
+                  onChange={(e) => setMergeDuplicates(e.target.checked)}
+                  className="rounded accent-slate-900 dark:accent-slate-100"
+                />
+                <span>
+                  Gộp các dòng giống nhau liên tiếp (tối đa 3 ảnh/dòng)
+                </span>
+              </label>
+              <label className="flex cursor-pointer items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={stripLeadingNumbers}
+                  onChange={(e) => setStripLeadingNumbers(e.target.checked)}
+                  className="rounded accent-slate-900 dark:accent-slate-100"
+                />
+                <span>Tự bỏ số thứ tự đầu dòng (1., 2., ...)</span>
+              </label>
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-slate-500 dark:text-slate-400">Vào mục:</span>
+                  <select
+                    value={targetSectionId}
+                    onChange={(e) => setTargetSectionId(e.target.value)}
+                    className="rounded border border-slate-300 bg-white px-2 py-1 text-xs font-semibold text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                  >
+                    {sections.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.title || 'LỖI MỚI'}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <label className="flex cursor-pointer items-center gap-1.5 text-slate-600 dark:text-slate-300">
+                  <input
+                    type="checkbox"
+                    checked={replaceExisting}
+                    onChange={(e) => setReplaceExisting(e.target.checked)}
+                    className="rounded accent-slate-900 dark:accent-slate-100"
+                  />
+                  <span>Thay thế dòng cũ</span>
+                </label>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Status Bar + Quick 1-click Group Toggle */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white px-5 py-2 text-xs dark:border-slate-800 dark:bg-slate-900">
+          <div className="font-mono-tabular flex flex-wrap items-center gap-2 text-slate-600 dark:text-slate-300">
+            <span>
+              Tổng: <strong className="text-slate-900 dark:text-slate-100">{entries.length}</strong> dòng
+            </span>
+            <span aria-hidden="true">·</span>
+            <span>
+              Hợp lệ: <strong className="text-emerald-700 dark:text-emerald-400">{activeEntries.length}</strong>
+            </span>
+            <span aria-hidden="true">·</span>
+            <span>
+              Đã bỏ (&quot;bỏ&quot;): <strong className="text-slate-600 dark:text-slate-300">{skippedEntries.length}</strong>
+            </span>
+            <span aria-hidden="true">·</span>
+            <span className="inline-flex items-center gap-1">
+              <Layers className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" />
+              Xuất ra: <strong className="text-slate-900 dark:text-slate-100">{groupedPreviews.length}</strong> dòng Excel
+              {consolidatedCount > 0 && (
+                <span className="text-emerald-700 dark:text-emerald-400">
+                  (đã gộp {consolidatedCount} ảnh trùng)
+                </span>
+              )}
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300">
+              <span>Kéo thả ảnh:</span>
+              <div className="inline-flex rounded border border-slate-200 bg-slate-100 p-0.5 dark:border-slate-700 dark:bg-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setDragReorderMode('insert')}
+                  className={`rounded px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                    dragReorderMode === 'insert'
+                      ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-700 dark:text-slate-100'
+                      : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
+                  }`}
+                >
+                  Chèn &amp; đẩy thứ tự
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDragReorderMode('swap')}
+                  className={`rounded px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                    dragReorderMode === 'swap'
+                      ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-700 dark:text-slate-100'
+                      : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
+                  }`}
+                >
+                  Hoán đổi 2 ảnh
+                </button>
+              </div>
+            </div>
+            {skippedEntries.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowSkippedDrawer((v) => !v)}
+                className="inline-flex items-center gap-1 text-xs font-medium text-slate-700 hover:text-slate-900 dark:text-slate-300 dark:hover:text-slate-100"
+              >
+                {showSkippedDrawer ? (
+                  <ChevronDown className="h-3.5 w-3.5" />
+                ) : (
+                  <ChevronRight className="h-3.5 w-3.5" />
+                )}
+                Xem ảnh đã bỏ qua ({skippedEntries.length})
+              </button>
+            )}
+            {entries.length > 0 && entries.length !== localPhotos.length && (
+              <span className="text-xs font-medium text-amber-700 dark:text-amber-400">
+                Ghi chú ({entries.length}) ≠ Số ảnh ({localPhotos.length})
+              </span>
+            )}
+          </div>
+        </div>
+
+        {/* Skipped Photos Drawer */}
+        {showSkippedDrawer && skippedEntries.length > 0 && (
+          <div className="border-b border-slate-200 bg-slate-100/80 px-5 py-3 dark:border-slate-800 dark:bg-slate-950/70">
+            <div className="mb-2 flex items-center justify-between">
+              <span className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                Danh sách ảnh đã loại bỏ (từ khóa &quot;bỏ&quot;) — bấm Khôi phục nếu muốn đưa lại vào báo cáo
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowSkippedDrawer(false)}
+                className="text-xs text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
+              >
+                Thu gọn
+              </button>
+            </div>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4">
+              {skippedEntries.map((entry) => {
+                const photo = localPhotos[entry.index];
+                return (
+                  <div
+                    key={entry.index}
+                    className="flex items-center justify-between gap-2 rounded border border-slate-200 bg-white p-2 dark:border-slate-700 dark:bg-slate-900"
+                  >
+                    <div className="flex min-w-0 items-center gap-2">
+                      {photo ? (
+                        <img
+                          src={photo.dataUrl}
+                          alt={photo.name}
+                          className="h-9 w-11 shrink-0 rounded border border-slate-200 object-cover opacity-60 dark:border-slate-700"
+                        />
+                      ) : (
+                        <div className="flex h-9 w-11 shrink-0 items-center justify-center rounded border border-dashed border-slate-200 text-[10px] text-slate-400 dark:border-slate-700 dark:text-slate-500">
+                          #{entry.index + 1}
+                        </div>
+                      )}
+                      <div className="min-w-0">
+                        <p className="font-mono-tabular truncate text-[11px] font-medium text-slate-700 dark:text-slate-200">
+                          #{entry.index + 1} · {photo ? photo.name : 'Không ảnh'}
+                        </p>
+                        <p className="truncate text-[10px] text-slate-400 dark:text-slate-500">
+                          {entry.rawLine || 'Trống'}
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleRestoreSkippedEntry(entry)}
+                      className="inline-flex shrink-0 items-center gap-1 rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-900 hover:text-white dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-100 dark:hover:text-slate-900"
+                    >
+                      <RotateCcw className="h-3 w-3" />
+                      Khôi phục
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* Live 1-to-1 Pairing Table (Active Items) */}
+        <div className="flex-1 overflow-y-auto p-4">
+          {entries.length === 0 ? (
+            <div className="flex flex-col items-center justify-center rounded-lg border border-dashed border-slate-300 py-12 text-center dark:border-slate-700">
+              <p className="text-sm font-medium text-slate-600 dark:text-slate-300">
+                Dán nội dung ghi chú hoặc tải tệp .txt ở phía trên để xem bản chuẩn hóa tự động.
+              </p>
+            </div>
+          ) : activeEntries.length === 0 ? (
+            <div className="flex flex-col items-center justify-center rounded-lg border border-dashed border-slate-300 py-12 text-center dark:border-slate-700">
+              <p className="text-sm font-medium text-slate-600 dark:text-slate-300">
+                Tất cả các dòng hiện đang ở trạng thái bỏ qua. Mở mục &quot;Xem ảnh đã bỏ qua&quot; để khôi phục.
+              </p>
+            </div>
+          ) : (
+            <table className="w-full border-collapse text-left text-xs">
+              <thead>
+                <tr className="border-b border-slate-200 bg-slate-100 text-slate-700 dark:border-slate-800 dark:bg-slate-800/80 dark:text-slate-200">
+                  <th className="w-10 px-2.5 py-2 text-center font-semibold">#</th>
+                  <th className="w-44 px-2.5 py-2 font-semibold">Ảnh khớp</th>
+                  <th className="w-32 px-2.5 py-2 font-semibold">Phân loại</th>
+                  <th className="w-44 px-2.5 py-2 font-semibold">Khu vực</th>
+                  <th className="px-2.5 py-2 font-semibold">Nội dung chuẩn hóa (Chi tiết)</th>
+                  <th className="w-14 px-2.5 py-2 text-center font-semibold">Bỏ</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                {activeEntries.map((entry) => {
+                  const photo = localPhotos[entry.index];
+                  return (
+                    <tr key={entry.index} className="align-top hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                      <td className="font-mono-tabular px-2.5 py-2 text-center text-slate-500 dark:text-slate-400">
+                        {entry.index + 1}
+                      </td>
+                      <td
+                        onDragOver={(e) => {
+                          if (e.dataTransfer.types.includes('application/x-bulk-photo-index')) {
+                            e.preventDefault();
+                            setDragOverPhotoIdx(entry.index);
+                          }
+                        }}
+                        onDragLeave={() =>
+                          setDragOverPhotoIdx((cur) => (cur === entry.index ? null : cur))
+                        }
+                        onDrop={(e) => {
+                          const raw = e.dataTransfer.getData('application/x-bulk-photo-index');
+                          setDragOverPhotoIdx(null);
+                          if (!raw) return;
+                          e.preventDefault();
+                          const fromIdx = Number(raw);
+                          if (!Number.isNaN(fromIdx)) {
+                            handleReorderLocalPhoto(fromIdx, entry.index, dragReorderMode);
+                          }
+                        }}
+                        className={`px-2.5 py-1.5 transition-colors ${
+                          dragOverPhotoIdx === entry.index ? 'bg-slate-200/70 dark:bg-slate-700/60' : ''
+                        }`}
+                      >
+                        {photo ? (
+                          <div
+                            draggable
+                            onDragStart={(e) => {
+                              e.dataTransfer.effectAllowed = 'move';
+                              e.dataTransfer.setData(
+                                'application/x-bulk-photo-index',
+                                String(entry.index),
+                              );
+                            }}
+                            className="flex cursor-grab items-center gap-2 active:cursor-grabbing"
+                            title="Kéo ảnh này sang dòng khác để chèn hoặc hoán đổi"
+                          >
+                            <img
+                              src={photo.dataUrl}
+                              alt={photo.name}
+                              onClick={() => setPreviewPhoto({ photo, rowNum: entry.index + 1 })}
+                              className="h-10 w-12 shrink-0 cursor-zoom-in rounded border border-slate-200 object-cover dark:border-slate-700"
+                            />
+                            <div className="min-w-0 flex-1">
+                              <p
+                                className="truncate text-[11px] font-medium text-slate-700 dark:text-slate-200"
+                                title={photo.name}
+                              >
+                                {photo.name}
+                              </p>
+                              <div className="flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  disabled={entry.index === 0}
+                                  onClick={() => handleMoveLocalPhoto(entry.index, -1)}
+                                  className="rounded p-0.5 text-slate-400 hover:bg-slate-200 hover:text-slate-700 disabled:opacity-30 dark:hover:bg-slate-700 dark:hover:text-slate-200"
+                                  title="Đẩy ảnh lên 1 vị trí"
+                                >
+                                  <ArrowUp className="h-3 w-3" />
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={entry.index >= localPhotos.length - 1}
+                                  onClick={() => handleMoveLocalPhoto(entry.index, 1)}
+                                  className="rounded p-0.5 text-slate-400 hover:bg-slate-200 hover:text-slate-700 disabled:opacity-30 dark:hover:bg-slate-700 dark:hover:text-slate-200"
+                                  title="Đẩy ảnh xuống 1 vị trí"
+                                >
+                                  <ArrowDown className="h-3 w-3" />
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        ) : (
+                          <span className="text-[11px] italic text-slate-400 dark:text-slate-500">
+                            (Không có ảnh)
+                          </span>
+                        )}
+                      </td>
+                      <td className="px-2 py-1.5">
+                        <select
+                          value={
+                            dictionary.categories.includes(entry.category)
+                              ? entry.category
+                              : '__custom__'
+                          }
+                          onChange={(e) => {
+                            if (e.target.value !== '__custom__') {
+                              handleUpdateEntry(entry.index, { category: e.target.value });
+                            }
+                          }}
+                          className="w-full rounded border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                        >
+                          {!dictionary.categories.includes(entry.category) && (
+                            <option value="__custom__">{entry.category}</option>
+                          )}
+                          {dictionary.categories.map((cat) => (
+                            <option key={cat} value={cat}>
+                              {cat}
+                            </option>
+                          ))}
+                        </select>
+                        {entry.matchedCategoryKeyword && (
+                          <p className="mt-0.5 truncate text-[10px] text-slate-400 dark:text-slate-500">
+                            Khớp: {entry.matchedCategoryKeyword}
+                          </p>
+                        )}
+                      </td>
+                      <td className="px-2 py-1.5">
+                        <input
+                          type="text"
+                          value={entry.area}
+                          onChange={(e) =>
+                            handleUpdateEntry(entry.index, { area: e.target.value })
+                          }
+                          placeholder="Khu vực"
+                          className="w-full rounded border border-slate-200 bg-white px-2 py-1 text-xs text-slate-900 placeholder:text-slate-400 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500"
+                        />
+                      </td>
+                      <td className="px-2 py-1.5">
+                        <input
+                          type="text"
+                          value={entry.details}
+                          onChange={(e) =>
+                            handleUpdateEntry(entry.index, { details: e.target.value })
+                          }
+                          className="w-full rounded border border-slate-200 bg-white px-2 py-1 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                        />
+                        <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[10px] text-slate-400 dark:text-slate-500">
+                          <span className="truncate">Gốc: {entry.rawLine}</span>
+                          {entry.matchedRuleName && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="text-emerald-700 dark:text-emerald-400">
+                                Chuẩn hóa: {entry.matchedRuleName}
+                              </span>
+                            </>
+                          )}
+                        </div>
+                      </td>
+                      <td className="px-2 py-2 text-center">
+                        <button
+                          type="button"
+                          onClick={() => handleUpdateEntry(entry.index, { skip: true })}
+                          className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600 dark:text-slate-500 dark:hover:bg-red-950/50 dark:hover:text-red-400"
+                          title="Chuyển sang danh sách bỏ qua"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          )}
+        </div>
+
+        {/* Footer Actions */}
+        <div className="flex items-center justify-between border-t border-slate-200 bg-slate-50 px-5 py-3 dark:border-slate-800 dark:bg-slate-950/60">
+          <span className="text-xs text-slate-500 dark:text-slate-400">
+            Sau khi tạo, bạn có thể bấm biểu tượng Cắt trên từng ảnh để khoanh đỏ chi tiết lỗi.
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-md border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+            >
+              Hủy
+            </button>
+            <button
+              type="button"
+              disabled={groupedPreviews.length === 0 || isApplying}
+              onClick={() => void handleConfirmImport()}
+              className="inline-flex items-center gap-1.5 rounded-md bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
+            >
+              <Check className="h-3.5 w-3.5" />
+              {isApplying
+                ? 'Đang xử lý ảnh...'
+                : `Tạo ${groupedPreviews.length} dòng lỗi vào biên bản`}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Quick Lightbox for inspecting bulk-import thumbnails */}
+      {previewPhoto && (
+        <div
+          className="fixed inset-0 z-[60] flex flex-col items-center justify-center bg-slate-950/90 p-6"
+          onClick={() => setPreviewPhoto(null)}
+        >
+          <div
+            className="mb-3 flex w-full max-w-4xl items-center justify-between text-xs text-white"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <span className="font-mono-tabular">
+              Dòng #{previewPhoto.rowNum} · {previewPhoto.photo.name}
+            </span>
+            <button
+              type="button"
+              onClick={() => setPreviewPhoto(null)}
+              className="rounded p-1 text-slate-300 hover:bg-white/15 hover:text-white"
+              aria-label="Đóng xem ảnh"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
+          <img
+            src={previewPhoto.photo.dataUrl}
+            alt={previewPhoto.photo.name}
+            onClick={(e) => e.stopPropagation()}
+            className="max-h-[82vh] max-w-[90vw] rounded object-contain shadow-2xl"
+          />
+        </div>
+      )}
+    </div>
+  );
+};
