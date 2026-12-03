@@ -8,17 +8,88 @@ export type PhotoSortMode = 'custom' | 'name-asc' | 'name-desc' | 'time-asc' | '
 
 export function isSupportedImageFile(file: File): boolean {
   if (file.type && file.type.startsWith('image/')) return true;
-  return /\.(webp|jpe?g|png|gif|bmp|avif)$/i.test(file.name);
+  return /\.(webp|jpe?g|png|gif|bmp|avif|heic|heif)$/i.test(file.name);
 }
 
-export async function fileToStagingPhoto(file: File): Promise<StagingPhoto> {
+/**
+ * Encodes a canvas into compact WebP when supported by the browser (including iOS 16+ Safari),
+ * automatically falling back to compact JPEG if the browser doesn't support WebP encoding
+ * (e.g. older WebKit returning PNG instead of WebP).
+ */
+export function encodeCanvasOptimized(
+  canvas: HTMLCanvasElement,
+  quality = 0.78,
+): string {
+  try {
+    const webpUrl = canvas.toDataURL('image/webp', quality);
+    if (webpUrl.startsWith('data:image/webp')) {
+      return webpUrl;
+    }
+  } catch {
+    // fall through to JPEG
+  }
+  return canvas.toDataURL('image/jpeg', Math.min(0.86, quality + 0.04));
+}
+
+/**
+ * Converts a WebP (or any non-JPEG/PNG) dataUrl to JPEG for universal ExcelJS & Outlook Classic support.
+ */
+export async function ensureExcelCompatibleDataUrl(dataUrl: string): Promise<{
+  dataUrl: string;
+  extension: 'jpeg' | 'png' | 'gif';
+}> {
+  if (dataUrl.startsWith('data:image/png')) {
+    return { dataUrl, extension: 'png' };
+  }
+  if (dataUrl.startsWith('data:image/gif')) {
+    return { dataUrl, extension: 'gif' };
+  }
+  if (dataUrl.startsWith('data:image/jpeg') || dataUrl.startsWith('data:image/jpg')) {
+    return { dataUrl, extension: 'jpeg' };
+  }
+
+  // Transcode WebP / AVIF / BMP / etc. -> JPEG on-the-fly during Excel export
+  const img = await loadImageElement(dataUrl);
+  const w = Math.max(1, img.naturalWidth || 800);
+  const h = Math.max(1, img.naturalHeight || 600);
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    return { dataUrl, extension: 'jpeg' };
+  }
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, w, h);
+  ctx.drawImage(img, 0, 0, w, h);
+  return {
+    dataUrl: canvas.toDataURL('image/jpeg', 0.85),
+    extension: 'jpeg',
+  };
+}
+
+/**
+ * Estimates human-readable size of a base64 DataURL in KB.
+ */
+export function estimateDataUrlKb(dataUrl: string): number {
+  const commaIdx = dataUrl.indexOf(',');
+  if (commaIdx === -1) return 0;
+  const base64Len = dataUrl.length - commaIdx - 1;
+  return Math.max(1, Math.round((base64Len * 3) / 4 / 1024));
+}
+
+export async function fileToStagingPhoto(
+  file: File,
+  maxDimension = MAX_STAGING_DIMENSION,
+  quality = 0.78,
+): Promise<StagingPhoto> {
   const dataUrl = await readFileAsDataUrl(file);
   const img = await loadImageElement(dataUrl);
 
   let targetW = img.naturalWidth;
   let targetH = img.naturalHeight;
-  if (targetW > MAX_STAGING_DIMENSION || targetH > MAX_STAGING_DIMENSION) {
-    const ratio = Math.min(MAX_STAGING_DIMENSION / targetW, MAX_STAGING_DIMENSION / targetH);
+  if (targetW > maxDimension || targetH > maxDimension) {
+    const ratio = Math.min(maxDimension / targetW, maxDimension / targetH);
     targetW = Math.round(targetW * ratio);
     targetH = Math.round(targetH * ratio);
   }
@@ -35,18 +106,37 @@ export async function fileToStagingPhoto(file: File): Promise<StagingPhoto> {
   ctx.fillRect(0, 0, targetW, targetH);
   ctx.drawImage(img, 0, 0, targetW, targetH);
 
-  // Always normalize (including .webp) to JPEG for universal ExcelJS compatibility
-  const compressedUrl = canvas.toDataURL('image/jpeg', 0.82);
+  // Compress as lightweight .webp (or JPEG fallback) so mobile RAM & IndexedDB stay fast
+  const compressedUrl = encodeCanvasOptimized(canvas, quality);
 
   return {
     id: createId('photo'),
-    name: file.name || 'anh_hien_truong.jpg',
+    name: file.name || 'anh_hien_truong.webp',
     dataUrl: compressedUrl,
     width: targetW,
     height: targetH,
     addedAt: Date.now(),
     lastModified: file.lastModified || Date.now(),
   };
+}
+
+/**
+ * Fast mobile camera capture compressor: converts phone photo directly to <=1000px WebP (~40-80KB)
+ * and returns a ready-to-save CroppedImage + StagingPhoto pair.
+ */
+export async function processCameraCaptureFile(file: File): Promise<{
+  stagingPhoto: StagingPhoto;
+  croppedImage: CroppedImage;
+}> {
+  const staged = await fileToStagingPhoto(file, MAX_REPORT_DIMENSION, 0.78);
+  const cropped: CroppedImage = {
+    id: createId('img'),
+    dataUrl: staged.dataUrl,
+    width: staged.width,
+    height: staged.height,
+    sourceId: staged.id,
+  };
+  return { stagingPhoto: staged, croppedImage: cropped };
 }
 
 /**
@@ -130,10 +220,12 @@ export async function stagingPhotoToCroppedImage(photo: StagingPhoto): Promise<C
       sourceId: photo.id,
     };
   }
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, w, h);
   ctx.drawImage(img, 0, 0, w, h);
   return {
     id: createId('img'),
-    dataUrl: canvas.toDataURL('image/jpeg', 0.84),
+    dataUrl: encodeCanvasOptimized(canvas, 0.8),
     width: w,
     height: h,
     sourceId: photo.id,

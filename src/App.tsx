@@ -3,25 +3,32 @@ import {
   ArrowDown,
   ArrowUp,
   BookOpen,
+  Building2,
+  Camera,
   CheckCircle2,
   ChevronDown,
   ClipboardCopy,
   Download,
   FilePlus2,
+  FileSpreadsheet,
   FileText,
   FolderOpen,
   Layers,
   Moon,
   Plus,
+  RotateCcw,
   Save,
   Settings,
   Sun,
   Trash2,
+  Users,
 } from 'lucide-react';
 import { BulkNotepadImportModal } from './components/BulkNotepadImportModal';
 import { ChecklistView } from './components/ChecklistView';
 import { ConfirmModal } from './components/ConfirmModal';
 import { DictionaryModal } from './components/DictionaryModal';
+import { ExcelCarryOverModal } from './components/ExcelCarryOverModal';
+import { FactoryTourView } from './components/FactoryTourView';
 import { FindingRowCard } from './components/FindingRowCard';
 import { ImageCropModal, ImageCropResult } from './components/ImageCropModal';
 import { ImagePreviewModal } from './components/ImagePreviewModal';
@@ -43,8 +50,10 @@ import {
   InspectionReportDraft,
   ReportSection,
   StagingPhoto,
+  TourPendingComposer,
 } from './types/report';
 import {
+  addDaysToDdMmYyyy,
   formatIsoToDdMmYyyy,
   formatIsoToSheetTabName,
   formatTimestampTime,
@@ -70,18 +79,54 @@ import {
   saveDictionaryToStorage,
 } from './utils/dictionaryStorage';
 import {
+  FactoryDraftSummary,
+  listFactoryDraftSummaries,
   loadDraftFromIndexedDB,
+  loadFactoryDraftFromIndexedDB,
   saveDraftToIndexedDB,
   validateImportedDraft,
 } from './utils/storage';
 
 interface CropSession {
+  target: 'row' | 'tour_composer';
   sectionId: string;
   rowId: string;
   imageSrc: string;
   imageName: string;
   sourceId?: string;
   replaceImageId?: string;
+}
+
+interface UndoEntry {
+  label: string;
+  draft: InspectionReportDraft;
+}
+
+const ACTIVE_TAB_STORAGE_KEY = 'factory_report_active_tab_v1';
+
+function readStoredActiveTab(): ActiveViewTab {
+  try {
+    const val = localStorage.getItem(ACTIVE_TAB_STORAGE_KEY);
+    if (val === 'editor' || val === 'tour' || val === 'preview' || val === 'checklist') {
+      return val;
+    }
+  } catch {
+    // ignore storage access issues
+  }
+  return 'editor';
+}
+
+function createDefaultTourComposer(firstSectionId: string): TourPendingComposer {
+  return {
+    sectionId: firstSectionId,
+    category: '',
+    area: '',
+    details: '',
+    notes: '',
+    autoRewrite: true,
+    images: [],
+    updatedAt: Date.now(),
+  };
 }
 
 interface ConfirmState {
@@ -98,13 +143,14 @@ export default function App() {
     createInitialDraft(getTodayIsoDate(), true),
   );
   const [isLoaded, setIsLoaded] = useState(false);
-  const [activeTab, setActiveTab] = useState<ActiveViewTab>('editor');
+  const [activeTab, setActiveTab] = useState<ActiveViewTab>(() => readStoredActiveTab());
   const [selectedRowId, setSelectedRowId] = useState<string | null>(null);
   const [lastSavedAt, setLastSavedAt] = useState<number | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [isExporting, setIsExporting] = useState(false);
   const [isCopyingClipboard, setIsCopyingClipboard] = useState(false);
   const [showSettingsMenu, setShowSettingsMenu] = useState(false);
+  const [factorySummaries, setFactorySummaries] = useState<FactoryDraftSummary[]>([]);
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     try {
       return localStorage.getItem('factory_report_theme_v1') === 'dark' ? 'dark' : 'light';
@@ -119,7 +165,15 @@ export default function App() {
     initialIndex: number;
   } | null>(null);
   const [isBulkImportOpen, setIsBulkImportOpen] = useState(false);
+  const [isCarryOverOpen, setIsCarryOverOpen] = useState(false);
   const [isDictionaryOpen, setIsDictionaryOpen] = useState(false);
+  const [undoStack, setUndoStack] = useState<UndoEntry[]>([]);
+  const [toastCanUndo, setToastCanUndo] = useState(false);
+  const [bulkFillSectionId, setBulkFillSectionId] = useState<string | null>(null);
+  const [bulkFillCategory, setBulkFillCategory] = useState<string>('__all__');
+  const [bulkFillOwner, setBulkFillOwner] = useState<string>('');
+  const [bulkFillDueDate, setBulkFillDueDate] = useState<string>('');
+  const [bulkFillOnlyEmpty, setBulkFillOnlyEmpty] = useState<boolean>(true);
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', theme === 'dark');
@@ -129,6 +183,15 @@ export default function App() {
       // ignore storage failure
     }
   }, [theme]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(ACTIVE_TAB_STORAGE_KEY, activeTab);
+    } catch {
+      // ignore storage failure
+    }
+  }, [activeTab]);
+
   const [autoCascadeCategory, setAutoCascadeCategory] = useState(true);
   const [dictionary, setDictionary] = useState<ComplianceDictionary>(() =>
     loadDictionaryFromStorage(),
@@ -147,16 +210,51 @@ export default function App() {
 
   const jsonInputRef = useRef<HTMLInputElement | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const latestDraftRef = useRef<InspectionReportDraft>(draft);
+  latestDraftRef.current = draft;
 
-  const showToast = useCallback((msg: string) => {
+  const showToast = useCallback((msg: string, options?: { canUndo?: boolean; durationMs?: number }) => {
     setToastMessage(msg);
+    setToastCanUndo(Boolean(options?.canUndo));
     if (toastTimerRef.current) {
       window.clearTimeout(toastTimerRef.current);
     }
+    const ms = options?.durationMs ?? (options?.canUndo ? 5200 : 3600);
     toastTimerRef.current = window.setTimeout(() => {
       setToastMessage(null);
-    }, 3600);
+      setToastCanUndo(false);
+    }, ms);
   }, []);
+
+  const pushUndo = useCallback((label: string, snapshot: InspectionReportDraft) => {
+    setUndoStack((prev) => [{ label, draft: snapshot }, ...prev].slice(0, 15));
+  }, []);
+
+  const flushDraftNow = useCallback((targetDraft: InspectionReportDraft) => {
+    const payload: InspectionReportDraft = {
+      ...targetDraft,
+      updatedAt: Date.now(),
+    };
+    saveDraftToIndexedDB(payload)
+      .then(() => {
+        setLastSavedAt(payload.updatedAt);
+        setSaveError(null);
+      })
+      .catch(() => {
+        setSaveError('Không thể lưu vào IndexedDB');
+      });
+  }, []);
+
+  const handleUndo = useCallback(() => {
+    setUndoStack((prev) => {
+      if (prev.length === 0) return prev;
+      const [latest, ...rest] = prev;
+      setDraft(latest.draft);
+      flushDraftNow(latest.draft);
+      showToast(`Đã hoàn tác: ${latest.label}`, { durationMs: 2600 });
+      return rest;
+    });
+  }, [flushDraftNow, showToast]);
 
   const handleUpdateDictionary = useCallback((next: ComplianceDictionary) => {
     setDictionary(next);
@@ -272,25 +370,76 @@ export default function App() {
     };
   }, []);
 
-  // Debounced auto-save to IndexedDB
+  // Debounced auto-save to IndexedDB + immediate flush when iOS Safari backgrounds/locks screen
   useEffect(() => {
     if (!isLoaded) return;
     const timer = window.setTimeout(() => {
-      const payload: InspectionReportDraft = {
-        ...draft,
-        updatedAt: Date.now(),
-      };
-      saveDraftToIndexedDB(payload)
-        .then(() => {
-          setLastSavedAt(payload.updatedAt);
-          setSaveError(null);
-        })
-        .catch(() => {
-          setSaveError('Không thể lưu vào IndexedDB');
-        });
+      flushDraftNow(draft);
     }, 450);
     return () => window.clearTimeout(timer);
-  }, [draft, isLoaded]);
+  }, [draft, isLoaded, flushDraftNow]);
+
+  useEffect(() => {
+    if (!isLoaded) return;
+    const flushOnHide = () => {
+      flushDraftNow(latestDraftRef.current);
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        flushOnHide();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('pagehide', flushOnHide);
+    window.addEventListener('blur', flushOnHide);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('pagehide', flushOnHide);
+      window.removeEventListener('blur', flushOnHide);
+    };
+  }, [isLoaded, flushDraftNow]);
+
+  // Global Ctrl+Z / Cmd+Z Undo shortcut when not typing inside form fields or modals
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'z' || e.shiftKey) return;
+      if (
+        cropSession ||
+        inspectSession ||
+        isBulkImportOpen ||
+        isCarryOverOpen ||
+        isDictionaryOpen ||
+        confirmState.isOpen
+      ) {
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (
+        tag === 'INPUT' ||
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT' ||
+        target?.isContentEditable
+      ) {
+        return;
+      }
+      if (undoStack.length > 0) {
+        e.preventDefault();
+        handleUndo();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    undoStack.length,
+    handleUndo,
+    cropSession,
+    inspectSession,
+    isBulkImportOpen,
+    isCarryOverOpen,
+    isDictionaryOpen,
+    confirmState.isOpen,
+  ]);
 
   // Batch photo ingestion (supports 40+ .webp/.jpg/.png files smoothly)
   const handleStageFiles = useCallback(
@@ -305,14 +454,18 @@ export default function App() {
       setUploadProgress(null);
 
       if (converted.length === 0) return [];
-      setDraft((prev) => ({
-        ...prev,
-        stagingPhotos: [...prev.stagingPhotos, ...converted],
-      }));
+      setDraft((prev) => {
+        const next: InspectionReportDraft = {
+          ...prev,
+          stagingPhotos: [...prev.stagingPhotos, ...converted],
+        };
+        flushDraftNow(next);
+        return next;
+      });
       showToast(`Đã thêm ${converted.length} ảnh vào Khay ảnh`);
       return converted;
     },
-    [showToast],
+    [showToast, flushDraftNow],
   );
 
   const handleSortStagingPhotos = useCallback((mode: PhotoSortMode) => {
@@ -361,6 +514,21 @@ export default function App() {
     [],
   );
 
+  const handleClearSampleData = useCallback(() => {
+    pushUndo('Xóa dữ liệu mẫu', latestDraftRef.current);
+    setDraft((prev) => {
+      const next: InspectionReportDraft = {
+        ...prev,
+        isSample: false,
+        sections: [{ id: createId('sec'), title: 'LỖI MỚI', rows: [] }],
+      };
+      flushDraftNow(next);
+      return next;
+    });
+    setSelectedRowId(null);
+    showToast('Đã xóa dữ liệu mẫu — sẵn sàng lập báo cáo thật', { canUndo: true });
+  }, [pushUndo, flushDraftNow, showToast]);
+
   const handleDeleteAllIssues = useCallback(() => {
     setConfirmState({
       isOpen: true,
@@ -370,47 +538,157 @@ export default function App() {
       confirmLabel: 'Xóa tất cả lỗi',
       danger: true,
       onConfirm: () => {
-        setDraft((prev) => ({
-          ...prev,
-          sections:
-            prev.sections.length > 0
-              ? [{ ...prev.sections[0], rows: [] }]
-              : [{ id: createId('sec'), title: 'LỖI MỚI', rows: [] }],
-        }));
+        pushUndo('Xóa tất cả dòng lỗi', latestDraftRef.current);
+        setDraft((prev) => {
+          const next: InspectionReportDraft = {
+            ...prev,
+            isSample: false,
+            sections:
+              prev.sections.length > 0
+                ? [{ ...prev.sections[0], rows: [] }]
+                : [{ id: createId('sec'), title: 'LỖI MỚI', rows: [] }],
+          };
+          flushDraftNow(next);
+          return next;
+        });
         setSelectedRowId(null);
         setConfirmState((prev) => ({ ...prev, isOpen: false }));
-        showToast('Đã xóa tất cả dòng lỗi');
+        showToast('Đã xóa tất cả dòng lỗi', { canUndo: true });
       },
     });
-  }, [showToast]);
+  }, [pushUndo, flushDraftNow, showToast]);
 
   const handleBulkImportRows = useCallback(
     (targetSectionId: string, rows: FindingRow[], replaceExisting: boolean) => {
       if (rows.length === 0) return;
       setDraft((prev) => {
         const hasTarget = prev.sections.some((s) => s.id === targetSectionId);
-        if (!hasTarget) {
-          return {
-            ...prev,
-            sections: [
-              ...prev.sections,
-              { id: createId('sec'), title: 'LỖI MỚI', rows },
-            ],
-          };
-        }
-        return {
-          ...prev,
-          sections: prev.sections.map((s) =>
-            s.id === targetSectionId
-              ? { ...s, rows: replaceExisting ? rows : [...s.rows, ...rows] }
-              : s,
-          ),
-        };
+        const next: InspectionReportDraft = !hasTarget
+          ? {
+              ...prev,
+              isSample: false,
+              sections: [
+                ...prev.sections,
+                { id: createId('sec'), title: 'LỖI MỚI', rows },
+              ],
+            }
+          : {
+              ...prev,
+              isSample: false,
+              sections: prev.sections.map((s) =>
+                s.id === targetSectionId
+                  ? { ...s, rows: replaceExisting ? rows : [...s.rows, ...rows] }
+                  : s,
+              ),
+            };
+        flushDraftNow(next);
+        return next;
       });
       setSelectedRowId(rows[0].id);
       showToast(`Đã tạo ${rows.length} dòng lỗi từ ghi chú và ảnh`);
     },
-    [showToast],
+    [showToast, flushDraftNow],
+  );
+
+  const handleImportCarryOverRows = useCallback(
+    (
+      targetMode: { type: 'existing'; sectionId: string } | { type: 'new_carryover' },
+      rows: FindingRow[],
+    ) => {
+      if (rows.length === 0) return;
+      setDraft((prev) => {
+        let nextSections: ReportSection[];
+        if (targetMode.type === 'new_carryover') {
+          nextSections = [
+            ...prev.sections,
+            { id: createId('sec'), title: 'LỖI TỒN ĐỌNG', rows },
+          ];
+        } else {
+          nextSections = prev.sections.map((s) =>
+            s.id === targetMode.sectionId ? { ...s, rows: [...s.rows, ...rows] } : s,
+          );
+        }
+        const next: InspectionReportDraft = {
+          ...prev,
+          isSample: false,
+          sections: nextSections,
+        };
+        flushDraftNow(next);
+        return next;
+      });
+      setSelectedRowId(rows[0].id);
+      showToast(`Đã nhập ${rows.length} lỗi tồn đọng từ file Excel cũ`);
+    },
+    [flushDraftNow, showToast],
+  );
+
+  const activeTourComposer: TourPendingComposer = useMemo(() => {
+    const firstSecId = draft.sections[0]?.id ?? '';
+    const existing = draft.tourComposer;
+    if (!existing) return createDefaultTourComposer(firstSecId);
+    const hasSection = draft.sections.some((s) => s.id === existing.sectionId);
+    return hasSection ? existing : { ...existing, sectionId: firstSecId };
+  }, [draft.sections, draft.tourComposer]);
+
+  const handleUpdateTourComposer = useCallback(
+    (
+      updater: (prev: TourPendingComposer) => TourPendingComposer,
+      immediateSave = false,
+    ) => {
+      setDraft((prev) => {
+        const firstSecId = prev.sections[0]?.id ?? '';
+        const base = prev.tourComposer ?? createDefaultTourComposer(firstSecId);
+        const updated = updater(base);
+        const next: InspectionReportDraft = {
+          ...prev,
+          tourComposer: updated,
+        };
+        if (immediateSave) {
+          flushDraftNow(next);
+        }
+        return next;
+      });
+    },
+    [flushDraftNow],
+  );
+
+  const handleCommitTourFinding = useCallback(
+    (sectionId: string, row: FindingRow, stagedSourcePhotos: StagingPhoto[]) => {
+      setDraft((prev) => {
+        const hasSec = prev.sections.some((s) => s.id === sectionId);
+        const targetSecId = hasSec ? sectionId : prev.sections[0]?.id;
+        const nextSections = targetSecId
+          ? prev.sections.map((s) =>
+              s.id === targetSecId ? { ...s, rows: [...s.rows, row] } : s,
+            )
+          : [{ id: createId('sec'), title: 'LỖI MỚI', rows: [row] }];
+
+        const prevComposer =
+          prev.tourComposer ?? createDefaultTourComposer(nextSections[0]?.id ?? '');
+
+        const next: InspectionReportDraft = {
+          ...prev,
+          isSample: false,
+          sections: nextSections,
+          stagingPhotos:
+            stagedSourcePhotos.length > 0
+              ? [...prev.stagingPhotos, ...stagedSourcePhotos]
+              : prev.stagingPhotos,
+          tourComposer: {
+            ...prevComposer,
+            details: '',
+            notes: '',
+            images: [],
+            updatedAt: Date.now(),
+          },
+        };
+        flushDraftNow(next);
+        return next;
+      });
+      setSelectedRowId(row.id);
+      showToast('Đã lưu lỗi & ảnh — an toàn khóa màn hình');
+    },
+    [flushDraftNow, showToast],
   );
 
   useEffect(() => {
@@ -529,11 +807,13 @@ export default function App() {
       confirmLabel: 'Xóa mục',
       danger: true,
       onConfirm: () => {
+        pushUndo(`Xóa mục "${sec.title || 'Mục'}"`, latestDraftRef.current);
         setDraft((prev) => ({
           ...prev,
           sections: prev.sections.filter((s) => s.id !== sectionId),
         }));
         setConfirmState((prev) => ({ ...prev, isOpen: false }));
+        showToast(`Đã xóa mục "${sec.title || 'Mục'}"`, { canUndo: true });
       },
     });
   };
@@ -546,6 +826,55 @@ export default function App() {
       ),
     }));
     showToast('Đã gom nhóm các dòng cùng Phân loại & Khu vực để tự động gộp ô khi xuất Excel');
+  };
+
+  const handleApplyBulkSectionFill = (sectionId: string) => {
+    const cleanOwner = bulkFillOwner.trim();
+    const cleanDue = bulkFillDueDate.trim();
+    if (!cleanOwner && !cleanDue) {
+      showToast('Hãy nhập Người thực hiện hoặc Ngày hoàn thành cần điền');
+      return;
+    }
+
+    let updatedCount = 0;
+    pushUndo('Điền hàng loạt PIC / Hạn', latestDraftRef.current);
+    setDraft((prev) => ({
+      ...prev,
+      isSample: false,
+      sections: prev.sections.map((s) => {
+        if (s.id !== sectionId) return s;
+        return {
+          ...s,
+          rows: s.rows.map((r) => {
+            const matchesCat =
+              bulkFillCategory === '__all__' ||
+              r.category.trim().toLowerCase() === bulkFillCategory.trim().toLowerCase();
+            if (!matchesCat) return r;
+
+            const nextOwner =
+              cleanOwner && (!bulkFillOnlyEmpty || !r.owner.trim())
+                ? cleanOwner
+                : r.owner;
+            const nextDue =
+              cleanDue && (!bulkFillOnlyEmpty || !r.dueDate.trim())
+                ? cleanDue
+                : r.dueDate;
+            if (nextOwner !== r.owner || nextDue !== r.dueDate) {
+              updatedCount += 1;
+              return { ...r, owner: nextOwner, dueDate: nextDue };
+            }
+            return r;
+          }),
+        };
+      }),
+    }));
+    setBulkFillSectionId(null);
+    showToast(
+      updatedCount > 0
+        ? `Đã điền cho ${updatedCount} dòng lỗi`
+        : 'Không có dòng phù hợp để cập nhật (thử bỏ chọn "Chỉ điền ô trống")',
+      { canUndo: updatedCount > 0 },
+    );
   };
 
   // Finding row operations
@@ -568,6 +897,7 @@ export default function App() {
     };
     setDraft((prev) => ({
       ...prev,
+      isSample: false,
       sections: prev.sections.map((s) =>
         s.id === sectionId ? { ...s, rows: [...s.rows, newRow] } : s,
       ),
@@ -578,6 +908,7 @@ export default function App() {
   const handleUpdateRow = (sectionId: string, rowId: string, patch: Partial<FindingRow>) => {
     setDraft((prev) => ({
       ...prev,
+      isSample: false,
       sections: prev.sections.map((s) =>
         s.id === sectionId
           ? {
@@ -667,12 +998,15 @@ export default function App() {
   };
 
   const handleDeleteRow = (sectionId: string, rowId: string) => {
+    pushUndo('Xóa 1 dòng lỗi', latestDraftRef.current);
     setDraft((prev) => ({
       ...prev,
+      isSample: false,
       sections: prev.sections.map((s) =>
         s.id === sectionId ? { ...s, rows: s.rows.filter((r) => r.id !== rowId) } : s,
       ),
     }));
+    showToast('Đã xóa 1 dòng lỗi', { canUndo: true });
   };
 
   // Image attachment & Crop Modal triggers
@@ -682,6 +1016,7 @@ export default function App() {
       return;
     }
     setCropSession({
+      target: 'row',
       sectionId,
       rowId: row.id,
       imageSrc: photo.dataUrl,
@@ -715,6 +1050,7 @@ export default function App() {
       : undefined;
 
     setCropSession({
+      target: 'row',
       sectionId,
       rowId,
       imageSrc: sourcePhoto ? sourcePhoto.dataUrl : img.dataUrl,
@@ -724,46 +1060,95 @@ export default function App() {
     });
   };
 
+  const handleEditTourComposerImage = (img: CroppedImage) => {
+    const sourcePhoto = img.sourceId
+      ? draft.stagingPhotos.find((p) => p.id === img.sourceId)
+      : undefined;
+
+    setCropSession({
+      target: 'tour_composer',
+      sectionId: '',
+      rowId: '',
+      imageSrc: sourcePhoto ? sourcePhoto.dataUrl : img.dataUrl,
+      imageName: sourcePhoto ? sourcePhoto.name : 'Khoanh đỏ ảnh vừa chụp',
+      sourceId: img.sourceId,
+      replaceImageId: img.id,
+    });
+  };
+
   const handleConfirmCrop = (result: ImageCropResult) => {
     if (!cropSession) return;
-    const { sectionId, rowId, sourceId, replaceImageId } = cropSession;
+    const { target, sectionId, rowId, sourceId, replaceImageId } = cropSession;
 
-    setDraft((prev) => ({
-      ...prev,
-      sections: prev.sections.map((s) => {
-        if (s.id !== sectionId) return s;
-        return {
-          ...s,
-          rows: s.rows.map((r) => {
-            if (r.id !== rowId) return r;
-            if (replaceImageId) {
-              return {
-                ...r,
-                images: r.images.map((im) =>
-                  im.id === replaceImageId
-                    ? {
-                        ...im,
-                        dataUrl: result.dataUrl,
-                        width: result.width,
-                        height: result.height,
-                      }
-                    : im,
-                ),
-              };
-            }
-            if (r.images.length >= 3) return r;
-            const added: CroppedImage = {
-              id: createId('img'),
-              dataUrl: result.dataUrl,
-              width: result.width,
-              height: result.height,
-              sourceId,
-            };
-            return { ...r, images: [...r.images, added] };
-          }),
+    if (target === 'tour_composer') {
+      setDraft((prev) => {
+        const prevComposer =
+          prev.tourComposer ?? createDefaultTourComposer(prev.sections[0]?.id ?? '');
+        const next: InspectionReportDraft = {
+          ...prev,
+          tourComposer: {
+            ...prevComposer,
+            images: prevComposer.images.map((im) =>
+              im.id === replaceImageId
+                ? {
+                    ...im,
+                    dataUrl: result.dataUrl,
+                    width: result.width,
+                    height: result.height,
+                  }
+                : im,
+            ),
+            updatedAt: Date.now(),
+          },
         };
-      }),
-    }));
+        flushDraftNow(next);
+        return next;
+      });
+      setCropSession(null);
+      return;
+    }
+
+    setDraft((prev) => {
+      const next: InspectionReportDraft = {
+        ...prev,
+        isSample: false,
+        sections: prev.sections.map((s) => {
+          if (s.id !== sectionId) return s;
+          return {
+            ...s,
+            rows: s.rows.map((r) => {
+              if (r.id !== rowId) return r;
+              if (replaceImageId) {
+                return {
+                  ...r,
+                  images: r.images.map((im) =>
+                    im.id === replaceImageId
+                      ? {
+                          ...im,
+                          dataUrl: result.dataUrl,
+                          width: result.width,
+                          height: result.height,
+                        }
+                      : im,
+                  ),
+                };
+              }
+              if (r.images.length >= 3) return r;
+              const added: CroppedImage = {
+                id: createId('img'),
+                dataUrl: result.dataUrl,
+                width: result.width,
+                height: result.height,
+                sourceId,
+              };
+              return { ...r, images: [...r.images, added] };
+            }),
+          };
+        }),
+      };
+      flushDraftNow(next);
+      return next;
+    });
     setCropSession(null);
   };
 
@@ -794,6 +1179,7 @@ export default function App() {
   };
 
   const handleRemoveRowImage = (sectionId: string, rowId: string, imgId: string) => {
+    pushUndo('Xóa 1 ảnh trong dòng lỗi', latestDraftRef.current);
     setDraft((prev) => ({
       ...prev,
       sections: prev.sections.map((s) => {
@@ -806,6 +1192,7 @@ export default function App() {
         };
       }),
     }));
+    showToast('Đã xóa 1 ảnh lỗi', { canUndo: true });
   };
 
   const handleTransferRowImage = useCallback(
@@ -970,6 +1357,22 @@ export default function App() {
     }
   };
 
+  const handleSwitchFactoryDraft = async (factoryId: string) => {
+    setShowSettingsMenu(false);
+    flushDraftNow(latestDraftRef.current);
+    const saved = await loadFactoryDraftFromIndexedDB(factoryId);
+    const targetFac = getFactoryOption(factoryId);
+    if (saved) {
+      pushUndo(`Chuyển sang hồ sơ ${targetFac.label}`, latestDraftRef.current);
+      setDraft(saved);
+      setSelectedRowId(saved.sections[0]?.rows[0]?.id ?? null);
+      showToast(`Đã mở bản nháp của ${targetFac.label}`, { canUndo: true });
+    } else {
+      setDraft((prev) => ({ ...prev, factoryId }));
+      showToast(`Đã chuyển nhà máy sang ${targetFac.label}`);
+    }
+  };
+
   const handleResetNewReport = () => {
     setConfirmState({
       isOpen: true,
@@ -979,18 +1382,59 @@ export default function App() {
       confirmLabel: 'Tạo biên bản mới',
       danger: true,
       onConfirm: () => {
+        pushUndo('Tạo biên bản trống mới', latestDraftRef.current);
         const fresh = createInitialDraft(draft.inspectionDateIso, false);
         fresh.factoryId = draft.factoryId ?? FACTORY_OPTIONS[0].id;
         fresh.checklist = draft.checklist;
         setDraft(fresh);
+        flushDraftNow(fresh);
         setSelectedRowId(fresh.sections[0]?.rows[0]?.id ?? null);
         setConfirmState((prev) => ({ ...prev, isOpen: false }));
-        showToast('Đã tạo biên bản kiểm tra trống mới');
+        showToast('Đã tạo biên bản kiểm tra trống mới', { canUndo: true });
       },
     });
   };
 
-  const handleExportExcel = async () => {
+  const runWithCompletenessCheck = useCallback(
+    (actionLabel: string, proceed: () => void) => {
+      const emptyRowsCount = draft.sections.reduce(
+        (acc, s) =>
+          acc + s.rows.filter((r) => !r.details.trim() && r.images.length === 0).length,
+        0,
+      );
+      const unusedPhotosCount = draft.stagingPhotos.filter(
+        (p) => !photoUsageCounts[p.id],
+      ).length;
+
+      if (emptyRowsCount === 0 && unusedPhotosCount === 0) {
+        proceed();
+        return;
+      }
+
+      const warnings: string[] = [];
+      if (emptyRowsCount > 0) {
+        warnings.push(`${emptyRowsCount} dòng lỗi đang trống hoàn toàn`);
+      }
+      if (unusedPhotosCount > 0) {
+        warnings.push(`${unusedPhotosCount} ảnh trong Khay ảnh chưa gắn vào dòng nào`);
+      }
+
+      setConfirmState({
+        isOpen: true,
+        title: `Kiểm tra nhanh trước khi ${actionLabel}`,
+        message: `Hệ thống phát hiện ${warnings.join(' và ')}. Bạn vẫn muốn ${actionLabel} ngay bây giờ không?`,
+        confirmLabel: `Vẫn ${actionLabel}`,
+        danger: false,
+        onConfirm: () => {
+          setConfirmState((prev) => ({ ...prev, isOpen: false }));
+          proceed();
+        },
+      });
+    },
+    [draft.sections, draft.stagingPhotos, photoUsageCounts],
+  );
+
+  const performExportExcel = async () => {
     setIsExporting(true);
     try {
       const filename = await downloadInspectionExcel(draft);
@@ -1006,7 +1450,13 @@ export default function App() {
     }
   };
 
-  const handleCopyHtml = useCallback(
+  const handleExportExcel = () => {
+    runWithCompletenessCheck('xuất Excel', () => {
+      void performExportExcel();
+    });
+  };
+
+  const performCopyHtml = useCallback(
     async (sheet: 'sheet1' | 'sheet2' = 'sheet1') => {
       setIsCopyingClipboard(true);
       try {
@@ -1023,6 +1473,19 @@ export default function App() {
       }
     },
     [draft, showToast],
+  );
+
+  const handleCopyHtml = useCallback(
+    (sheet: 'sheet1' | 'sheet2' = 'sheet1') => {
+      if (sheet === 'sheet2') {
+        void performCopyHtml('sheet2');
+        return;
+      }
+      runWithCompletenessCheck('copy bảng vào Email', () => {
+        void performCopyHtml('sheet1');
+      });
+    },
+    [runWithCompletenessCheck, performCopyHtml],
   );
 
   const sheet1TabName = formatIsoToSheetTabName(draft.inspectionDateIso);
@@ -1055,7 +1518,7 @@ export default function App() {
           </div>
 
           {/* Zone 2: Clean single-line nav tabs (horizontally scrollable on narrow phones) */}
-          <nav className="no-scrollbar flex items-center gap-5 overflow-x-auto border-t border-slate-100 px-3 text-[13px] font-medium sm:gap-6 sm:text-sm md:order-2 md:border-t-0 md:px-0 dark:border-slate-800/80">
+          <nav className="no-scrollbar flex items-center gap-4 overflow-x-auto border-t border-slate-100 px-3 text-[13px] font-medium sm:gap-5 lg:gap-6 lg:text-sm md:order-2 md:border-t-0 md:px-0 dark:border-slate-800/80">
             <button
               type="button"
               onClick={() => setActiveTab('editor')}
@@ -1066,6 +1529,18 @@ export default function App() {
               }`}
             >
               Biên bản kiểm tra
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('tour')}
+              className={`inline-flex shrink-0 items-center gap-1.5 border-b-2 py-2.5 whitespace-nowrap transition-colors md:py-4 ${
+                activeTab === 'tour'
+                  ? 'border-emerald-600 font-semibold text-emerald-700 dark:border-emerald-400 dark:text-emerald-300'
+                  : 'border-transparent text-slate-600 hover:text-emerald-700 dark:text-slate-300 dark:hover:text-emerald-300'
+              }`}
+            >
+              <Camera className="h-3.5 w-3.5" />
+              Đi xưởng (Mobile)
             </button>
             <button
               type="button"
@@ -1214,11 +1689,19 @@ export default function App() {
               )}
             </button>
 
-            {/* Settings / Advanced Menu (hides .json backup & Từ điển) */}
+            {/* Settings / Advanced Menu (hides .json backup, Từ điển & Saved Factory Drafts) */}
             <div className="relative ml-auto sm:ml-0">
               <button
                 type="button"
-                onClick={() => setShowSettingsMenu((v) => !v)}
+                onClick={() => {
+                  setShowSettingsMenu((prev) => {
+                    const next = !prev;
+                    if (next) {
+                      void listFactoryDraftSummaries().then(setFactorySummaries);
+                    }
+                    return next;
+                  });
+                }}
                 className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 py-2 text-xs font-medium whitespace-nowrap text-slate-700 hover:bg-slate-50 sm:py-1.5 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                 title="Cài đặt nâng cao & Sao lưu dữ liệu"
               >
@@ -1232,7 +1715,37 @@ export default function App() {
                     className="fixed inset-0 z-20"
                     onClick={() => setShowSettingsMenu(false)}
                   />
-                  <div className="absolute right-0 z-30 mt-1 w-64 max-w-[calc(100vw-1.5rem)] rounded-md border border-slate-200 bg-white py-1 shadow-lg dark:border-slate-700 dark:bg-slate-900">
+                  <div className="absolute right-0 z-30 mt-1 max-h-[75vh] w-72 max-w-[calc(100vw-1.5rem)] overflow-y-auto rounded-md border border-slate-200 bg-white py-1 shadow-lg dark:border-slate-700 dark:bg-slate-900">
+                    {factorySummaries.length > 0 && (
+                      <div className="border-b border-slate-200 pb-1 dark:border-slate-800">
+                        <div className="px-3 py-1.5 text-[11px] font-semibold text-slate-400 dark:text-slate-500">
+                          Hồ sơ các nhà máy đã lưu
+                        </div>
+                        {factorySummaries.map((fac) => (
+                          <button
+                            key={fac.factoryId}
+                            type="button"
+                            onClick={() => void handleSwitchFactoryDraft(fac.factoryId)}
+                            className={`flex w-full items-start gap-2.5 px-3 py-2 text-left hover:bg-slate-50 dark:hover:bg-slate-800 ${
+                              fac.factoryId === selectedFactory.id
+                                ? 'bg-slate-50 dark:bg-slate-800/70'
+                                : ''
+                            }`}
+                          >
+                            <Building2 className="mt-0.5 h-4 w-4 shrink-0 text-slate-500 dark:text-slate-400" />
+                            <div className="min-w-0 flex-1">
+                              <div className="truncate text-xs font-semibold text-slate-900 dark:text-slate-100">
+                                {fac.label}
+                              </div>
+                              <div className="font-mono-tabular text-[11px] text-slate-500 dark:text-slate-400">
+                                {formatIsoToDdMmYyyy(fac.inspectionDateIso)} · {fac.findingCount} lỗi · {fac.photoCount} ảnh
+                              </div>
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
                     <div className="border-b border-slate-100 px-3 py-1.5 text-[11px] font-semibold text-slate-400 dark:border-slate-800 dark:text-slate-500">
                       Nâng cao &amp; Sao lưu
                     </div>
@@ -1240,9 +1753,27 @@ export default function App() {
                       type="button"
                       onClick={() => {
                         setShowSettingsMenu(false);
-                        setIsDictionaryOpen(true);
+                        setIsCarryOverOpen(true);
                       }}
                       className="flex w-full items-start gap-2.5 px-3 py-2 text-left hover:bg-slate-50 dark:hover:bg-slate-800"
+                    >
+                      <FileSpreadsheet className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                      <div>
+                        <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                          Nhập Lỗi Tồn Đọng (.xlsx)
+                        </div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                          Lấy lỗi &amp; ảnh từ báo cáo tuần trước
+                        </div>
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowSettingsMenu(false);
+                        setIsDictionaryOpen(true);
+                      }}
+                      className="flex w-full items-start gap-2.5 border-t border-slate-100 px-3 py-2 text-left hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-800"
                     >
                       <BookOpen className="mt-0.5 h-4 w-4 shrink-0 text-slate-600 dark:text-slate-300" />
                       <div>
@@ -1300,6 +1831,22 @@ export default function App() {
 
       {/* Main Workspace */}
       <main className="mx-auto max-w-[1440px] px-3 py-4 sm:px-6 sm:py-5">
+        {/* Sample Data Guard Banner */}
+        {draft.isSample && (activeTab === 'editor' || activeTab === 'tour') && (
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-amber-200 bg-amber-50/90 px-3.5 py-2.5 text-xs text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200">
+            <span>
+              <strong>Đang hiển thị dữ liệu mẫu</strong> để bạn xem thử cách hoạt động của biên bản.
+            </span>
+            <button
+              type="button"
+              onClick={handleClearSampleData}
+              className="rounded-md border border-amber-300 bg-white px-3 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100 dark:border-amber-800 dark:bg-amber-900/60 dark:text-amber-100 dark:hover:bg-amber-900"
+            >
+              Xóa mẫu để bắt đầu
+            </button>
+          </div>
+        )}
+
         {activeTab === 'editor' && (
           <div className="flex flex-col items-start gap-4 sm:gap-5 lg:flex-row">
             {/* Left Sidebar: Photo Staging Tray */}
@@ -1316,12 +1863,14 @@ export default function App() {
                 if (!selectedTarget) return;
                 openCropForStagingPhoto(selectedTarget.sectionId, selectedTarget.row, photo);
               }}
-              onRemovePhoto={(photoId) =>
+              onRemovePhoto={(photoId) => {
+                pushUndo('Xóa ảnh khỏi Khay ảnh', latestDraftRef.current);
                 setDraft((prev) => ({
                   ...prev,
                   stagingPhotos: prev.stagingPhotos.filter((p) => p.id !== photoId),
-                }))
-              }
+                }));
+                showToast('Đã xóa ảnh khỏi Khay ảnh', { canUndo: true });
+              }}
               onClearAllPhotos={() =>
                 setConfirmState({
                   isOpen: true,
@@ -1331,8 +1880,10 @@ export default function App() {
                   confirmLabel: 'Xóa khay ảnh',
                   danger: true,
                   onConfirm: () => {
+                    pushUndo('Xóa toàn bộ Khay ảnh', latestDraftRef.current);
                     setDraft((prev) => ({ ...prev, stagingPhotos: [] }));
                     setConfirmState((prev) => ({ ...prev, isOpen: false }));
+                    showToast('Đã xóa toàn bộ ảnh trong Khay ảnh', { canUndo: true });
                   },
                 })
               }
@@ -1372,6 +1923,15 @@ export default function App() {
                   >
                     <FileText className="h-3.5 w-3.5" />
                     Nhập nhanh (.txt + ảnh)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsCarryOverOpen(true)}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-semibold whitespace-nowrap text-slate-800 hover:bg-slate-50 sm:py-1.5 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
+                    title="Lấy lỗi tồn đọng từ file báo cáo Excel (.xlsx) tuần trước"
+                  >
+                    <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                    Lấy từ Excel (.xlsx)
                   </button>
                   <button
                     type="button"
@@ -1432,6 +1992,29 @@ export default function App() {
                         </div>
 
                         <div className="flex w-full flex-wrap items-center gap-1.5 sm:w-auto">
+                          {section.rows.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (bulkFillSectionId === section.id) {
+                                  setBulkFillSectionId(null);
+                                } else {
+                                  setBulkFillSectionId(section.id);
+                                  setBulkFillCategory('__all__');
+                                }
+                              }}
+                              className={`inline-flex items-center gap-1 rounded border px-2.5 py-1.5 text-xs font-medium whitespace-nowrap sm:py-1 ${
+                                bulkFillSectionId === section.id
+                                  ? 'border-slate-900 bg-slate-900 text-white dark:border-slate-100 dark:bg-slate-100 dark:text-slate-900'
+                                  : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700'
+                              }`}
+                              title="Điền hàng loạt Người thực hiện & Ngày hoàn thành cho mục này"
+                            >
+                              <Users className="h-3.5 w-3.5" />
+                              Điền PIC / Hạn
+                            </button>
+                          )}
+
                           <button
                             type="button"
                             onClick={() => handleGroupSectionRows(section.id)}
@@ -1483,6 +2066,106 @@ export default function App() {
                         </div>
                       </div>
 
+                      {/* Section Bulk PIC & Deadline Fill Bar */}
+                      {bulkFillSectionId === section.id && section.rows.length > 0 && (
+                        <div className="flex flex-wrap items-end gap-2.5 rounded-lg border border-slate-300 bg-white p-3 text-xs shadow-2xs dark:border-slate-700 dark:bg-slate-900">
+                          <div>
+                            <label className="mb-1 block text-[11px] font-semibold text-slate-600 dark:text-slate-400">
+                              Áp dụng cho:
+                            </label>
+                            <select
+                              value={bulkFillCategory}
+                              onChange={(e) => setBulkFillCategory(e.target.value)}
+                              className="rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                            >
+                              <option value="__all__">
+                                Tất cả ({section.rows.length} dòng)
+                              </option>
+                              {Array.from(
+                                new Set(
+                                  section.rows
+                                    .map((r) => r.category.trim())
+                                    .filter(Boolean),
+                                ),
+                              ).map((cat) => (
+                                <option key={cat} value={cat}>
+                                  Chỉ phân loại: {cat}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+
+                          <div className="min-w-[150px] flex-1">
+                            <label className="mb-1 block text-[11px] font-semibold text-slate-600 dark:text-slate-400">
+                              Người thực hiện (PIC)
+                            </label>
+                            <input
+                              type="text"
+                              value={bulkFillOwner}
+                              onChange={(e) => setBulkFillOwner(e.target.value)}
+                              placeholder="VD: Anh Tuấn / Tổ cơ điện"
+                              className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                            />
+                          </div>
+
+                          <div className="min-w-[200px]">
+                            <label className="mb-1 block text-[11px] font-semibold text-slate-600 dark:text-slate-400">
+                              Ngày hoàn thành
+                            </label>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <input
+                                type="text"
+                                value={bulkFillDueDate}
+                                onChange={(e) => setBulkFillDueDate(e.target.value)}
+                                placeholder="DD.MM.YYYY"
+                                className="font-mono-tabular w-28 rounded border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                              />
+                              {[3, 7, 14].map((days) => (
+                                <button
+                                  key={days}
+                                  type="button"
+                                  onClick={() =>
+                                    setBulkFillDueDate(
+                                      addDaysToDdMmYyyy(draft.inspectionDateIso, days),
+                                    )
+                                  }
+                                  className="font-mono-tabular rounded border border-slate-200 bg-slate-50 px-2 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                                >
+                                  +{days}d
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+
+                          <label className="flex cursor-pointer items-center gap-1.5 py-1.5 text-xs text-slate-600 dark:text-slate-300">
+                            <input
+                              type="checkbox"
+                              checked={bulkFillOnlyEmpty}
+                              onChange={(e) => setBulkFillOnlyEmpty(e.target.checked)}
+                              className="rounded accent-slate-900 dark:accent-slate-100"
+                            />
+                            <span>Chỉ điền ô trống</span>
+                          </label>
+
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => handleApplyBulkSectionFill(section.id)}
+                              className="rounded-md bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
+                            >
+                              Áp dụng
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setBulkFillSectionId(null)}
+                              className="rounded-md border border-slate-300 px-2.5 py-1.5 text-xs text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                            >
+                              Đóng
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
                       {/* Rows inside Section */}
                       {section.rows.length === 0 ? (
                         <div className="rounded-lg border border-dashed border-slate-300 bg-white py-8 text-center dark:border-slate-700 dark:bg-slate-900">
@@ -1509,6 +2192,7 @@ export default function App() {
                               totalRows={section.rows.length}
                               mergeMeta={mergeSpans[rowIdx]}
                               dictionary={dictionary}
+                              inspectionDateIso={draft.inspectionDateIso}
                               allRowTargets={allRowTargets}
                               isSelected={selectedTarget?.row.id === row.id}
                               onSelect={() => setSelectedRowId(row.id)}
@@ -1566,11 +2250,30 @@ export default function App() {
           </div>
         )}
 
+        {activeTab === 'tour' && (
+          <FactoryTourView
+            sections={draft.sections}
+            dictionary={dictionary}
+            composer={activeTourComposer}
+            lastSavedAt={lastSavedAt}
+            onUpdateComposer={handleUpdateTourComposer}
+            onCommitFinding={handleCommitTourFinding}
+            onLearnCategory={handleLearnCategory}
+            onLearnArea={handleLearnArea}
+            onEditComposerImage={handleEditTourComposerImage}
+            onEditSavedRowImage={handleEditExistingCroppedImage}
+            onInspectSavedRowImage={(secId, r, imgIdx) =>
+              setInspectSession({ sectionId: secId, row: r, initialIndex: imgIdx })
+            }
+            onDeleteSavedRow={handleDeleteRow}
+          />
+        )}
+
         {activeTab === 'preview' && (
           <SpreadsheetPreview
             draft={draft}
             isCopyingClipboard={isCopyingClipboard}
-            onCopyHtml={(sheet) => void handleCopyHtml(sheet)}
+            onCopyHtml={(sheet) => handleCopyHtml(sheet)}
           />
         )}
 
@@ -1585,6 +2288,14 @@ export default function App() {
           />
         )}
       </main>
+
+      {/* Excel Carry-Over Import Modal */}
+      <ExcelCarryOverModal
+        isOpen={isCarryOverOpen}
+        sections={draft.sections}
+        onImportCarryOver={handleImportCarryOverRows}
+        onClose={() => setIsCarryOverOpen(false)}
+      />
 
       {/* Bulk Notepad + Photo Import Modal */}
       <BulkNotepadImportModal
@@ -1662,14 +2373,26 @@ export default function App() {
         onCancel={() => setConfirmState((prev) => ({ ...prev, isOpen: false }))}
       />
 
-      {/* Toast Notification */}
+      {/* Toast Notification with 5s Hoàn tác (Undo) */}
       {toastMessage && (
         <div
           role="status"
-          className="fixed right-3 bottom-4 left-3 z-40 flex items-center gap-2 rounded-md border border-slate-700 bg-slate-900 px-4 py-2.5 text-xs font-medium text-white shadow-lg sm:right-6 sm:bottom-6 sm:left-auto"
+          className="fixed right-3 bottom-4 left-3 z-40 flex items-center justify-between gap-3 rounded-md border border-slate-700 bg-slate-900 px-4 py-2.5 text-xs font-medium text-white shadow-lg sm:right-6 sm:bottom-6 sm:left-auto"
         >
-          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
-          <span>{toastMessage}</span>
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+            <span>{toastMessage}</span>
+          </div>
+          {toastCanUndo && undoStack.length > 0 && (
+            <button
+              type="button"
+              onClick={handleUndo}
+              className="inline-flex shrink-0 items-center gap-1 rounded bg-white/15 px-2.5 py-1 text-xs font-bold text-amber-300 hover:bg-white/25"
+            >
+              <RotateCcw className="h-3 w-3" />
+              Hoàn tác
+            </button>
+          )}
         </div>
       )}
     </div>

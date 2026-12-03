@@ -40,3 +40,16 @@ export function incrementTrailingNumberInText(text: string, target: 'to' | 'may'
   }
   return text.replace(/(Bình\s+PCCC\s+)(\d+)/i, (_, prefix, num) => `${prefix}${Number(num) + 1}`);
 }
+
+export function addDaysToDdMmYyyy(baseIsoDate: string, days: number): string {
+  const parts = baseIsoDate.split('-').map(Number);
+  const date =
+    parts.length === 3 && !parts.some(Number.isNaN)
+      ? new Date(parts[0], parts[1] - 1, parts[2])
+      : new Date();
+  date.setDate(date.getDate() + days);
+  const dd = String(date.getDate()).padStart(2, '0');
+  const mm = String(date.getMonth() + 1).padStart(2, '0');
+  const yyyy = date.getFullYear();
+  return `${dd}.${mm}.${yyyy}`;
+}

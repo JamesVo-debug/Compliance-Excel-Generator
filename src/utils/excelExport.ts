@@ -3,6 +3,7 @@ import { CHECKLIST_HEADER_NOTE, CHECKLIST_HEADER_TITLE } from '../data/checklist
 import { getFactoryOption } from '../data/presets';
 import { CroppedImage, InspectionReportDraft } from '../types/report';
 import { formatIsoToDdMmYyyy, formatIsoToSheetTabName } from './dateHelpers';
+import { ensureExcelCompatibleDataUrl } from './imageHelpers';
 import { computeSectionMergeSpans } from './mergeHelpers';
 
 const THIN_BORDER: Partial<ExcelJS.Borders> = {
@@ -30,12 +31,6 @@ const FINDING_ROW_HEIGHT_PX = (FINDING_ROW_HEIGHT_PT * 96) / 72; // ~266.67
 // Col F width 101.0 characters ≈ 712–762px depending on Excel default font; use 700px safe inner width
 const COL_F_SAFE_WIDTH_PX = 700;
 
-function detectImageExtension(dataUrl: string): 'jpeg' | 'png' | 'gif' {
-  if (dataUrl.startsWith('data:image/png')) return 'png';
-  if (dataUrl.startsWith('data:image/gif')) return 'gif';
-  return 'jpeg';
-}
-
 function applyColumnWidths(ws: ExcelJS.Worksheet) {
   ws.getColumn(1).width = 17.5; // A: Phân loại
   ws.getColumn(2).width = 22.4; // B: Khu vực
@@ -46,12 +41,12 @@ function applyColumnWidths(ws: ExcelJS.Worksheet) {
   ws.getColumn(7).width = 27.1; // G: Ghi chú
 }
 
-function placeImagesInCellF(
+async function placeImagesInCellF(
   wb: ExcelJS.Workbook,
   ws: ExcelJS.Worksheet,
   excelRowNumber: number,
   images: CroppedImage[],
-) {
+): Promise<void> {
   const count = Math.min(images.length, 3);
   if (count === 0) return;
 
@@ -62,11 +57,16 @@ function placeImagesInCellF(
   const usableW = COL_F_SAFE_WIDTH_PX - padX * 2; // 684px
   const slotMaxW = (usableW - gap * (count - 1)) / count;
 
+  const compatibleImages = await Promise.all(
+    images.slice(0, count).map((img) => ensureExcelCompatibleDataUrl(img.dataUrl)),
+  );
+
   let cursorX = padX;
   const rowIndex0 = excelRowNumber - 1;
 
   for (let i = 0; i < count; i += 1) {
     const img = images[i];
+    const safeImg = compatibleImages[i];
     const naturalW = img.width > 0 ? img.width : 800;
     const naturalH = img.height > 0 ? img.height : 600;
 
@@ -77,8 +77,8 @@ function placeImagesInCellF(
     const yPx = Math.max(padY, Math.round((FINDING_ROW_HEIGHT_PX - drawH) / 2));
 
     const imageId = wb.addImage({
-      base64: img.dataUrl,
-      extension: detectImageExtension(img.dataUrl),
+      base64: safeImg.dataUrl,
+      extension: safeImg.extension,
     });
 
     // Use nativeColOff / nativeRowOff in EMUs for pixel-exact horizontal side-by-side placement
@@ -125,14 +125,16 @@ export async function buildInspectionWorkbook(draft: InspectionReportDraft): Pro
   }
   titleRow.getCell(1).value = 'BÁO CÁO KIỂM TRA NHÀ XƯỞNG';
 
-  // Row 2: Ngày : | DD.MM.YYYY | (blank C2:F2) | Ghi chú (merged G2:G3)
+  // Row 2: Ngày : | DD.MM.YYYY | Nhà máy: <label> | (blank D2:F2) | Ghi chú (merged G2:G3)
+  const factoryLabel = getFactoryOption(draft.factoryId).label;
   const row2 = ws1.getRow(2);
   row2.height = 20;
   row2.getCell(1).value = 'Ngày :';
   row2.getCell(2).value = formatIsoToDdMmYyyy(draft.inspectionDateIso);
+  row2.getCell(3).value = `Nhà máy: ${factoryLabel}`;
   for (let c = 1; c <= 7; c += 1) {
     const cell = row2.getCell(c);
-    cell.font = c <= 2 ? BOLD_FONT : BASE_FONT;
+    cell.font = c <= 3 ? BOLD_FONT : BASE_FONT;
     cell.alignment = { horizontal: c === 1 ? 'center' : 'left', vertical: 'middle' };
     cell.border = THIN_BORDER;
   }
@@ -218,7 +220,7 @@ export async function buildInspectionWorkbook(draft: InspectionReportDraft): Pro
 
       // Place 1..3 images side-by-side inside Col F
       if (finding.images.length > 0) {
-        placeImagesInCellF(wb, ws1, currentRowNum, finding.images);
+        await placeImagesInCellF(wb, ws1, currentRowNum, finding.images);
       }
 
       currentRowNum += 1;

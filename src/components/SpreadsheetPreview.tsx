@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { ClipboardCopy } from 'lucide-react';
 import { CHECKLIST_HEADER_NOTE, CHECKLIST_HEADER_TITLE } from '../data/checklistDefaults';
+import { getFactoryOption } from '../data/presets';
 import { InspectionReportDraft } from '../types/report';
 import { computeEmailImageBoxDimensions } from '../utils/clipboardExport';
 import { formatIsoToDdMmYyyy, formatIsoToSheetTabName } from '../utils/dateHelpers';
@@ -20,6 +21,7 @@ export const SpreadsheetPreview: React.FC<SpreadsheetPreviewProps> = ({
   const [previewSheet, setPreviewSheet] = useState<'sheet1' | 'sheet2'>('sheet1');
   const sheet1TabName = formatIsoToSheetTabName(draft.inspectionDateIso);
   const formattedDate = formatIsoToDdMmYyyy(draft.inspectionDateIso);
+  const factoryLabel = getFactoryOption(draft.factoryId).label;
 
   return (
     <div className="flex flex-col overflow-hidden rounded-lg border border-slate-300 bg-white shadow-xs dark:border-slate-800 dark:bg-slate-900">
@@ -80,7 +82,9 @@ export const SpreadsheetPreview: React.FC<SpreadsheetPreviewProps> = ({
                 <td className="border border-black px-2 py-1 text-left font-bold">
                   {formattedDate}
                 </td>
-                <td className="border border-black px-2 py-1" />
+                <td className="border border-black px-2 py-1 text-left font-bold">
+                  Nhà máy: {factoryLabel}
+                </td>
                 <td className="border border-black px-2 py-1" />
                 <td className="border border-black px-2 py-1" />
                 <td className="border border-black px-2 py-1" />

@@ -13,10 +13,23 @@ import {
   ZoomOut,
   Check,
 } from 'lucide-react';
-import { loadImageElement } from '../utils/imageHelpers';
+import { encodeCanvasOptimized, loadImageElement } from '../utils/imageHelpers';
 
 type AspectPresetKey = 'original' | '3:4' | '4:3' | '1:1' | '16:9';
 type ToolMode = 'pan' | 'rect' | 'circle' | 'arrow';
+const LAST_TOOL_STORAGE_KEY = 'factory_crop_last_tool_v1';
+
+function readStoredToolMode(): ToolMode {
+  try {
+    const val = localStorage.getItem(LAST_TOOL_STORAGE_KEY);
+    if (val === 'pan' || val === 'rect' || val === 'circle' || val === 'arrow') {
+      return val;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return 'pan';
+}
 
 interface AnnotationShape {
   id: string;
@@ -137,7 +150,15 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [imgEl, setImgEl] = useState<HTMLImageElement | null>(null);
   const [aspectKey, setAspectKey] = useState<AspectPresetKey>('3:4');
-  const [toolMode, setToolMode] = useState<ToolMode>('pan');
+  const [toolMode, setToolModeState] = useState<ToolMode>(() => readStoredToolMode());
+  const setToolMode = useCallback((next: ToolMode) => {
+    setToolModeState(next);
+    try {
+      localStorage.setItem(LAST_TOOL_STORAGE_KEY, next);
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
   const [zoom, setZoom] = useState<number>(1);
   const [rotDeg, setRotDeg] = useState<number>(0);
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
@@ -178,7 +199,7 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
         setPan({ x: 0, y: 0 });
         setShapes([]);
         setActiveShape(null);
-        setToolMode('pan');
+        setToolModeState(readStoredToolMode());
       })
       .catch(() => {
         if (!cancelled) setImgEl(null);
@@ -432,7 +453,7 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
     setZoom((prev) => Math.max(1, Math.min(4, Number((prev + delta).toFixed(2)))));
   };
 
-  const handleConfirm = () => {
+  const handleConfirm = useCallback(() => {
     if (!imgEl) return;
 
     // Export at true natural cropped resolution, capped at MAX_EXPORT_DIM (1000px)
@@ -469,9 +490,30 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
       drawShape(ctx, s, 0, 0, outW, outH, exportFactor);
     }
 
-    const dataUrl = offscreen.toDataURL('image/jpeg', 0.84);
+    const dataUrl = encodeCanvasOptimized(offscreen, 0.82);
     onConfirm({ dataUrl, width: outW, height: outH });
-  };
+  }, [imgEl, cropRect, scale, pan, rotDeg, shapes, onConfirm]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onCancel();
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        setShapes((prev) => prev.slice(0, -1));
+      } else if (e.key === 'Enter') {
+        const tag = (e.target as HTMLElement | null)?.tagName;
+        if (tag !== 'BUTTON' && tag !== 'SELECT' && tag !== 'TEXTAREA') {
+          e.preventDefault();
+          handleConfirm();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onCancel, handleConfirm]);
 
   if (!isOpen) return null;
 

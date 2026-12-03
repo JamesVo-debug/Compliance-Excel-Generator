@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { ComplianceDictionary } from '../types/dictionary';
 import { CroppedImage, FindingRow } from '../types/report';
+import { addDaysToDdMmYyyy } from '../utils/dateHelpers';
 import {
   CrossRowImageMode,
   CrossRowImageSource,
@@ -36,6 +37,7 @@ interface FindingRowCardProps {
   totalRows: number;
   mergeMeta: RowMergeMeta;
   dictionary: ComplianceDictionary;
+  inspectionDateIso?: string;
   allRowTargets: { sectionId: string; rowId: string; label: string; imageCount: number }[];
   isSelected: boolean;
   onSelect: () => void;
@@ -67,6 +69,7 @@ export const FindingRowCard: React.FC<FindingRowCardProps> = ({
   totalRows,
   mergeMeta,
   dictionary,
+  inspectionDateIso,
   allRowTargets,
   isSelected,
   onSelect,
@@ -819,13 +822,31 @@ export const FindingRowCard: React.FC<FindingRowCardProps> = ({
                   placeholder="Người thực hiện"
                   className="w-full rounded border border-slate-300 bg-white px-2 py-1.5 text-base text-slate-900 focus:border-slate-900 focus:outline-none sm:py-1 sm:text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-slate-400"
                 />
-                <input
-                  type="text"
-                  value={row.dueDate}
-                  onChange={(e) => onChange({ dueDate: e.target.value })}
-                  placeholder="Ngày hoàn thành"
-                  className="font-mono-tabular w-full rounded border border-slate-300 bg-white px-2 py-1.5 text-base text-slate-900 focus:border-slate-900 focus:outline-none sm:py-1 sm:text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-slate-400"
-                />
+                <div className="space-y-1">
+                  <input
+                    type="text"
+                    value={row.dueDate}
+                    onChange={(e) => onChange({ dueDate: e.target.value })}
+                    placeholder="Ngày hoàn thành"
+                    className="font-mono-tabular w-full rounded border border-slate-300 bg-white px-2 py-1.5 text-base text-slate-900 focus:border-slate-900 focus:outline-none sm:py-1 sm:text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-slate-400"
+                  />
+                  {inspectionDateIso && (
+                    <div className="flex flex-wrap items-center gap-1">
+                      {[3, 7, 14].map((days) => (
+                        <button
+                          key={days}
+                          type="button"
+                          onClick={() =>
+                            onChange({ dueDate: addDaysToDdMmYyyy(inspectionDateIso, days) })
+                          }
+                          className="font-mono-tabular rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-medium text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
+                        >
+                          +{days} ngày
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
                 <input
                   type="text"
                   value={row.notes}

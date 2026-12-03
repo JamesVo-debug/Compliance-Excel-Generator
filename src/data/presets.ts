@@ -164,6 +164,7 @@ export function createInitialDraft(todayIso: string, withSampleRows = true): Ins
     version: 1,
     inspectionDateIso: todayIso,
     factoryId: FACTORY_OPTIONS[0].id,
+    isSample: withSampleRows,
     sections: withSampleRows
       ? createSampleSections()
       : [

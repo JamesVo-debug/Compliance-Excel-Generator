@@ -1,0 +1,316 @@
+import ExcelJS from 'exceljs';
+import { createId } from '../data/presets';
+import { CroppedImage, FindingRow } from '../types/report';
+import { encodeCanvasOptimized, loadImageElement } from './imageHelpers';
+
+export interface ParsedExcelFinding {
+  id: string;
+  sectionTitle: string;
+  excelRowNumber: number;
+  row: FindingRow;
+}
+
+export interface ParsedExcelWorkbookResult {
+  sheetName: string;
+  findings: ParsedExcelFinding[];
+  totalImagesImported: number;
+}
+
+function colLettersToNumber(letters: string): number {
+  let num = 0;
+  const upper = letters.toUpperCase();
+  for (let i = 0; i < upper.length; i += 1) {
+    num = num * 26 + (upper.charCodeAt(i) - 64);
+  }
+  return num;
+}
+
+interface MergeRange {
+  top: number;
+  bottom: number;
+  left: number;
+  right: number;
+}
+
+function parseMergeRef(ref: string): MergeRange | null {
+  const m = ref.match(/^([A-Z]+)(\d+):([A-Z]+)(\d+)$/i);
+  if (!m) return null;
+  return {
+    left: colLettersToNumber(m[1]),
+    top: Number(m[2]),
+    right: colLettersToNumber(m[3]),
+    bottom: Number(m[4]),
+  };
+}
+
+function extractCellString(val: ExcelJS.CellValue): string {
+  if (val === null || val === undefined) return '';
+  if (typeof val === 'string') return val.trim();
+  if (typeof val === 'number' || typeof val === 'boolean') return String(val);
+  if (val instanceof Date) {
+    const d = String(val.getDate()).padStart(2, '0');
+    const m = String(val.getMonth() + 1).padStart(2, '0');
+    const y = val.getFullYear();
+    return `${d}.${m}.${y}`;
+  }
+  if (typeof val === 'object') {
+    if ('richText' in val && Array.isArray(val.richText)) {
+      return val.richText.map((rt) => rt.text).join('').trim();
+    }
+    if ('text' in val && typeof val.text === 'string') {
+      return val.text.trim();
+    }
+    if ('result' in val && val.result !== undefined && val.result !== null) {
+      return extractCellString(val.result as ExcelJS.CellValue);
+    }
+  }
+  return '';
+}
+
+async function excelImageBufferToCroppedWebp(
+  buffer: ArrayBuffer | Uint8Array,
+  extension?: string,
+): Promise<CroppedImage | null> {
+  const ext = (extension || 'jpeg').toLowerCase();
+  const mime =
+    ext === 'png'
+      ? 'image/png'
+      : ext === 'gif'
+        ? 'image/gif'
+        : ext === 'webp'
+          ? 'image/webp'
+          : 'image/jpeg';
+
+  const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
+  const blobCopy = new Uint8Array(bytes.byteLength);
+  blobCopy.set(bytes);
+  const blob = new Blob([blobCopy.buffer], { type: mime });
+  const objectUrl = URL.createObjectURL(blob);
+
+  try {
+    const img = await loadImageElement(objectUrl);
+    const maxDim = 1000;
+    let w = Math.max(1, img.naturalWidth || 800);
+    let h = Math.max(1, img.naturalHeight || 600);
+    if (w > maxDim || h > maxDim) {
+      const ratio = Math.min(maxDim / w, maxDim / h);
+      w = Math.round(w * ratio);
+      h = Math.round(h * ratio);
+    }
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, w, h);
+    ctx.drawImage(img, 0, 0, w, h);
+
+    return {
+      id: createId('img'),
+      dataUrl: encodeCanvasOptimized(canvas, 0.78),
+      width: w,
+      height: h,
+    };
+  } catch {
+    return null;
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
+export async function parseFindingsFromExcelFile(
+  file: File,
+): Promise<ParsedExcelWorkbookResult> {
+  const arrayBuffer = await file.arrayBuffer();
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(arrayBuffer);
+
+  // Pick first worksheet that is NOT the checklist sheet (or fallback to first sheet)
+  const ws =
+    wb.worksheets.find(
+      (sheet) => !sheet.name.toLowerCase().includes('lỗi khắc phục'),
+    ) ?? wb.worksheets[0];
+
+  if (!ws) {
+    throw new Error('Không tìm thấy trang tính nào trong file Excel.');
+  }
+
+  // Locate header row (Phân loại / Chi tiết)
+  let headerRowNum = 3;
+  let colMap = {
+    category: 1,
+    area: 2,
+    details: 3,
+    owner: 4,
+    dueDate: 5,
+    notes: 7,
+  };
+
+  for (let r = 1; r <= Math.min(15, ws.rowCount); r += 1) {
+    const row = ws.getRow(r);
+    let foundCatCol = 0;
+    let foundDetailsCol = 0;
+    let foundAreaCol = 0;
+    let foundOwnerCol = 0;
+    let foundDueCol = 0;
+    let foundNotesCol = 0;
+
+    row.eachCell({ includeEmpty: false }, (cell, colNumber) => {
+      const text = extractCellString(cell.value).toLowerCase();
+      if (text.includes('phân loại')) foundCatCol = colNumber;
+      else if (text.includes('khu vực')) foundAreaCol = colNumber;
+      else if (text.includes('chi tiết')) foundDetailsCol = colNumber;
+      else if (text.includes('người thực hiện')) foundOwnerCol = colNumber;
+      else if (text.includes('ngày hoàn thành')) foundDueCol = colNumber;
+      else if (text.includes('ghi chú')) foundNotesCol = colNumber;
+    });
+
+    if (foundCatCol && foundDetailsCol) {
+      headerRowNum = r;
+      colMap = {
+        category: foundCatCol,
+        area: foundAreaCol || 2,
+        details: foundDetailsCol,
+        owner: foundOwnerCol || 4,
+        dueDate: foundDueCol || 5,
+        notes: foundNotesCol || 7,
+      };
+      break;
+    }
+  }
+
+  // Parse merge ranges so vertical merges fill down and full-row merges mark section banners
+  const rawMerges = Array.isArray(ws.model?.merges) ? ws.model.merges : [];
+  const merges: MergeRange[] = rawMerges
+    .map(parseMergeRef)
+    .filter((m): m is MergeRange => Boolean(m));
+
+  const bannerMergeByRow = new Map<number, MergeRange>();
+  for (const m of merges) {
+    if (m.top === m.bottom && m.left === 1 && m.right >= 5) {
+      bannerMergeByRow.set(m.top, m);
+    }
+  }
+
+  // Index embedded worksheet images by 1-based Excel row number
+  const imagesByRow = new Map<number, { sortX: number; buffer: ArrayBuffer | Uint8Array; ext?: string }[]>();
+  const wsImages = ws.getImages();
+  for (const imgRef of wsImages) {
+    const tl = imgRef.range?.tl as
+      | { nativeRow?: number; row?: number; nativeCol?: number; col?: number; nativeColOff?: number }
+      | undefined;
+    if (!tl) continue;
+
+    const zeroRow = typeof tl.nativeRow === 'number' ? tl.nativeRow : Math.floor(tl.row ?? -1);
+    if (zeroRow < 0) continue;
+    const excelRow = zeroRow + 1;
+
+    const media = wb.getImage(Number(imgRef.imageId)) as
+      | { buffer?: ArrayBuffer | Uint8Array; extension?: string }
+      | undefined;
+    if (!media?.buffer) continue;
+
+    const col = typeof tl.nativeCol === 'number' ? tl.nativeCol : (tl.col ?? 0);
+    const colOff = typeof tl.nativeColOff === 'number' ? tl.nativeColOff : 0;
+    const sortX = col * 10000000 + colOff;
+
+    const list = imagesByRow.get(excelRow) ?? [];
+    list.push({ sortX, buffer: media.buffer, ext: media.extension });
+    imagesByRow.set(excelRow, list);
+  }
+
+  const findings: ParsedExcelFinding[] = [];
+  let currentSectionTitle = 'LỖI TỒN ĐỌNG';
+  let lastCategory = '';
+  let lastArea = '';
+  let totalImagesImported = 0;
+
+  const startRow = headerRowNum + 1;
+  for (let r = startRow; r <= ws.rowCount; r += 1) {
+    const row = ws.getRow(r);
+
+    // Check if row is a section banner (e.g., LỖI MỚI, LỖI TỒN ĐỌNG)
+    const bannerMerge = bannerMergeByRow.get(r);
+    if (bannerMerge) {
+      const bannerText = extractCellString(row.getCell(1).value);
+      if (bannerText) {
+        currentSectionTitle = bannerText;
+        lastCategory = '';
+        lastArea = '';
+      }
+      continue;
+    }
+
+    const catCell = row.getCell(colMap.category);
+    const areaCell = row.getCell(colMap.area);
+    const detailsText = extractCellString(row.getCell(colMap.details).value);
+    const ownerText = extractCellString(row.getCell(colMap.owner).value);
+    const dueDateText = extractCellString(row.getCell(colMap.dueDate).value);
+    const notesText = extractCellString(row.getCell(colMap.notes).value);
+
+    // Handle merged Category/Area cells in ExcelJS (master cell holds value)
+    let categoryText = extractCellString(
+      catCell.isMerged && catCell.master ? catCell.master.value : catCell.value,
+    );
+    let areaText = extractCellString(
+      areaCell.isMerged && areaCell.master ? areaCell.master.value : areaCell.value,
+    );
+
+    const rowImgSpecs = (imagesByRow.get(r) ?? []).sort((a, b) => a.sortX - b.sortX).slice(0, 3);
+
+    // Heuristic section header if unmerged single bold Col A text without details/images
+    if (categoryText && !areaText && !detailsText && rowImgSpecs.length === 0 && !ownerText) {
+      currentSectionTitle = categoryText;
+      lastCategory = '';
+      lastArea = '';
+      continue;
+    }
+
+    if (!categoryText && (detailsText || rowImgSpecs.length > 0)) {
+      categoryText = lastCategory;
+    }
+    if (!areaText && (detailsText || rowImgSpecs.length > 0)) {
+      areaText = lastArea;
+    }
+
+    if (categoryText) lastCategory = categoryText;
+    if (areaText) lastArea = areaText;
+
+    // Skip completely empty rows
+    if (!detailsText && rowImgSpecs.length === 0 && !ownerText && !notesText) {
+      continue;
+    }
+
+    const croppedImages: CroppedImage[] = [];
+    for (const spec of rowImgSpecs) {
+      const converted = await excelImageBufferToCroppedWebp(spec.buffer, spec.ext);
+      if (converted) {
+        croppedImages.push(converted);
+        totalImagesImported += 1;
+      }
+    }
+
+    findings.push({
+      id: createId('xls'),
+      sectionTitle: currentSectionTitle,
+      excelRowNumber: r,
+      row: {
+        id: createId('row'),
+        category: categoryText === 'Hành chính' ? 'Hành Chánh' : categoryText,
+        area: areaText,
+        details: detailsText,
+        owner: ownerText,
+        dueDate: dueDateText,
+        images: croppedImages,
+        notes: notesText,
+      },
+    });
+  }
+
+  return {
+    sheetName: ws.name,
+    findings,
+    totalImagesImported,
+  };
+}

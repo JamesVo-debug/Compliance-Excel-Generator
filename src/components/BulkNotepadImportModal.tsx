@@ -58,7 +58,7 @@ export const BulkNotepadImportModal: React.FC<BulkNotepadImportModalProps> = ({
   const [replaceExisting, setReplaceExisting] = useState(false);
   const [targetSectionId, setTargetSectionId] = useState<string>(sections[0]?.id ?? '');
   const [entries, setEntries] = useState<ParsedNotepadEntry[]>([]);
-  const [localPhotos, setLocalPhotos] = useState<StagingPhoto[]>([]);
+  const [localPhotos, setLocalPhotos] = useState<(StagingPhoto | null)[]>([]);
   const [sortMode, setSortMode] = useState<PhotoSortMode>('name-asc');
   const [uploadProgress, setUploadProgress] = useState<{ done: number; total: number } | null>(
     null,
@@ -105,9 +105,19 @@ export const BulkNotepadImportModal: React.FC<BulkNotepadImportModalProps> = ({
 
   const consolidatedCount = activeEntries.length - groupedPreviews.length;
 
+  const nonNullPhotosCount = useMemo(
+    () => localPhotos.filter((p): p is StagingPhoto => Boolean(p)).length,
+    [localPhotos],
+  );
+
   const handleSortPhotos = (mode: PhotoSortMode) => {
     setSortMode(mode);
-    setLocalPhotos((prev) => sortStagingPhotos(prev, mode));
+    setLocalPhotos((prev) =>
+      sortStagingPhotos(
+        prev.filter((p): p is StagingPhoto => Boolean(p)),
+        mode,
+      ),
+    );
   };
 
   const handleMoveLocalPhoto = (idx: number, dir: -1 | 1) => {
@@ -118,6 +128,26 @@ export const BulkNotepadImportModal: React.FC<BulkNotepadImportModalProps> = ({
       if (target < 0 || target >= next.length) return prev;
       const [moved] = next.splice(idx, 1);
       next.splice(target, 0, moved);
+      return next;
+    });
+  };
+
+  const handleInsertBlankPhotoSlot = (atIdx: number) => {
+    setSortMode('custom');
+    setLocalPhotos((prev) => {
+      const next = [...prev];
+      while (next.length < atIdx) next.push(null);
+      next.splice(atIdx, 0, null);
+      return next;
+    });
+  };
+
+  const handleRemovePhotoSlotAt = (atIdx: number) => {
+    setSortMode('custom');
+    setLocalPhotos((prev) => {
+      if (atIdx < 0 || atIdx >= prev.length) return prev;
+      const next = [...prev];
+      next.splice(atIdx, 1);
       return next;
     });
   };
@@ -163,7 +193,11 @@ export const BulkNotepadImportModal: React.FC<BulkNotepadImportModalProps> = ({
     setUploadProgress(null);
     if (processed.length > 0) {
       onAddStagingPhotos(processed);
-      setLocalPhotos((prev) => sortStagingPhotos([...prev, ...processed], sortMode));
+      setLocalPhotos((prev) => {
+        if (sortMode === 'custom') return [...prev, ...processed];
+        const cleanPrev = prev.filter((p): p is StagingPhoto => Boolean(p));
+        return sortStagingPhotos([...cleanPrev, ...processed], sortMode);
+      });
     }
   };
 
@@ -195,7 +229,9 @@ export const BulkNotepadImportModal: React.FC<BulkNotepadImportModalProps> = ({
         mergeDuplicates,
       );
       if (onSyncStagingPhotosOrder) {
-        onSyncStagingPhotosOrder(localPhotos);
+        onSyncStagingPhotosOrder(
+          localPhotos.filter((p): p is StagingPhoto => Boolean(p)),
+        );
       }
       onImportRows(targetSectionId || sections[0]?.id || '', rows, replaceExisting);
       onClose();
@@ -288,7 +324,7 @@ export const BulkNotepadImportModal: React.FC<BulkNotepadImportModalProps> = ({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-slate-200">
                   <ImagePlus className="h-3.5 w-3.5 text-slate-600 dark:text-slate-400" />
-                  Ảnh khớp theo thứ tự ({localPhotos.length} ảnh)
+                  Ảnh khớp theo thứ tự ({nonNullPhotosCount} ảnh)
                 </span>
                 <select
                   value={sortMode}
@@ -457,9 +493,9 @@ export const BulkNotepadImportModal: React.FC<BulkNotepadImportModalProps> = ({
                 Xem ảnh đã bỏ qua ({skippedEntries.length})
               </button>
             )}
-            {entries.length > 0 && entries.length !== localPhotos.length && (
+            {entries.length > 0 && entries.length !== nonNullPhotosCount && (
               <span className="text-xs font-medium text-amber-700 dark:text-amber-400">
-                Ghi chú ({entries.length}) ≠ Số ảnh ({localPhotos.length})
+                Ghi chú ({entries.length}) ≠ Số ảnh ({nonNullPhotosCount}) — dùng &quot;+ Chèn trống&quot; ở dòng bị thiếu ảnh để căn thẳng hàng
               </span>
             )}
           </div>
@@ -609,7 +645,7 @@ export const BulkNotepadImportModal: React.FC<BulkNotepadImportModalProps> = ({
                               >
                                 {photo.name}
                               </p>
-                              <div className="flex items-center gap-1">
+                              <div className="mt-0.5 flex flex-wrap items-center gap-1">
                                 <button
                                   type="button"
                                   disabled={entry.index === 0}
@@ -628,13 +664,41 @@ export const BulkNotepadImportModal: React.FC<BulkNotepadImportModalProps> = ({
                                 >
                                   <ArrowDown className="h-3 w-3" />
                                 </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleInsertBlankPhotoSlot(entry.index)}
+                                  className="rounded border border-slate-200 bg-slate-50 px-1 py-0.5 text-[10px] font-medium text-slate-600 hover:bg-slate-200 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+                                  title="Chèn ô trống tại dòng này và đẩy ảnh từ đây xuống 1 dòng"
+                                >
+                                  + Chèn trống
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemovePhotoSlotAt(entry.index)}
+                                  className="rounded border border-slate-200 bg-slate-50 px-1 py-0.5 text-[10px] font-medium text-red-600 hover:bg-red-50 dark:border-slate-700 dark:bg-slate-800 dark:text-red-400 dark:hover:bg-red-950/50"
+                                  title="Bỏ ảnh này và kéo ảnh phía dưới lên 1 dòng"
+                                >
+                                  − Bỏ ảnh
+                                </button>
                               </div>
                             </div>
                           </div>
                         ) : (
-                          <span className="text-[11px] italic text-slate-400 dark:text-slate-500">
-                            (Không có ảnh)
-                          </span>
+                          <div className="flex flex-wrap items-center justify-between gap-1">
+                            <span className="text-[11px] italic text-slate-400 dark:text-slate-500">
+                              (Không có ảnh)
+                            </span>
+                            {entry.index < localPhotos.length && (
+                              <button
+                                type="button"
+                                onClick={() => handleRemovePhotoSlotAt(entry.index)}
+                                className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 hover:bg-slate-200 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+                                title="Xóa ô trống này để kéo ảnh bên dưới lên"
+                              >
+                                − Bỏ trống
+                              </button>
+                            )}
+                          </div>
                         )}
                       </td>
                       <td className="px-2 py-1.5">

@@ -1,4 +1,5 @@
 import { CHECKLIST_HEADER_NOTE, CHECKLIST_HEADER_TITLE } from '../data/checklistDefaults';
+import { getFactoryOption } from '../data/presets';
 import { CroppedImage, InspectionReportDraft } from '../types/report';
 import { formatIsoToDdMmYyyy } from './dateHelpers';
 import { loadImageElement } from './imageHelpers';
@@ -85,6 +86,7 @@ async function buildSheet1OutlookHtml(draft: InspectionReportDraft): Promise<{
   plainText: string;
 }> {
   const formattedDate = formatIsoToDdMmYyyy(draft.inspectionDateIso);
+  const factoryLabel = getFactoryOption(draft.factoryId).label;
   const cellFont = "font-family:'Times New Roman', Times, serif; font-size:11pt; color:#000000;";
   const borderCss = 'border:1px solid #000000;';
   const colFInnerWidth = 500;
@@ -92,7 +94,7 @@ async function buildSheet1OutlookHtml(draft: InspectionReportDraft): Promise<{
 
   const plainLines: string[] = [
     'BÁO CÁO KIỂM TRA NHÀ XƯỞNG',
-    `Ngày : ${formattedDate}`,
+    `Ngày : ${formattedDate}\tNhà máy: ${factoryLabel}`,
     ['Phân loại', 'Khu vực', 'Chi tiết', 'Người thực hiện', 'Ngày hoàn thành', 'Hình ảnh', 'Ghi chú'].join(
       '\t',
     ),
@@ -222,7 +224,7 @@ async function buildSheet1OutlookHtml(draft: InspectionReportDraft): Promise<{
         <tr>
           <td align="center" valign="middle" style="${borderCss} ${cellFont} font-weight:bold; padding:4px 6px;">Ngày :</td>
           <td align="left" valign="middle" style="${borderCss} ${cellFont} font-weight:bold; padding:4px 6px;">${escapeHtml(formattedDate)}</td>
-          <td style="${borderCss} ${cellFont} padding:4px 6px;">&nbsp;</td>
+          <td align="left" valign="middle" style="${borderCss} ${cellFont} font-weight:bold; padding:4px 6px;">Nhà máy: ${escapeHtml(factoryLabel)}</td>
           <td style="${borderCss} ${cellFont} padding:4px 6px;">&nbsp;</td>
           <td style="${borderCss} ${cellFont} padding:4px 6px;">&nbsp;</td>
           <td style="${borderCss} ${cellFont} padding:4px 6px;">&nbsp;</td>

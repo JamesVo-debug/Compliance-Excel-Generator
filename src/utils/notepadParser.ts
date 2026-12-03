@@ -325,7 +325,7 @@ export function buildGroupedFindingPreviews(
 
 export async function materializeFindingsFromEntries(
   entries: ParsedNotepadEntry[],
-  photos: StagingPhoto[],
+  photos: (StagingPhoto | null)[],
   mergeConsecutiveDuplicates: boolean,
 ): Promise<FindingRow[]> {
   const groups = buildGroupedFindingPreviews(entries, mergeConsecutiveDuplicates);
