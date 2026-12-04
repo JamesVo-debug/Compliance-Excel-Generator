@@ -3,11 +3,13 @@ import {
   ChevronLeft,
   ChevronRight,
   Crop,
+  Download,
   Maximize2,
   Minimize2,
   X,
 } from 'lucide-react';
 import { CroppedImage, StagingPhoto } from '../types/report';
+import { shareOrDownloadImageAsJpg } from '../utils/imageHelpers';
 
 interface ImagePreviewModalProps {
   isOpen: boolean;
@@ -138,6 +140,17 @@ export const ImagePreviewModal: React.FC<ImagePreviewModalProps> = ({
                 Phóng to
               </>
             )}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              void shareOrDownloadImageAsJpg(displaySrc, `anh_loi_${currentIndex + 1}`).catch(() => {});
+            }}
+            className="inline-flex items-center gap-1 rounded border border-white/25 bg-white/10 px-2 py-1 text-[11px] font-medium whitespace-nowrap text-white hover:bg-white/20 sm:px-2.5 sm:text-xs"
+            title="Lưu hoặc chia sẻ ảnh định dạng .jpg (tương thích Zalo)"
+          >
+            <Download className="h-3.5 w-3.5" />
+            Lưu / Gửi .jpg
           </button>
           <button
             type="button"

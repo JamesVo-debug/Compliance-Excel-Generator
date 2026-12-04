@@ -57,11 +57,24 @@ async function prepareEmailImage(
       };
     }
   } catch {
-    // Fall back to original dataUrl with explicit proportional dimensions
+    // Fall back to original only if already JPEG/PNG/GIF; never emit WebP to Classic Outlook/Zalo
+    if (
+      img.dataUrl.startsWith('data:image/jpeg') ||
+      img.dataUrl.startsWith('data:image/jpg') ||
+      img.dataUrl.startsWith('data:image/png') ||
+      img.dataUrl.startsWith('data:image/gif')
+    ) {
+      return {
+        dataUrl: img.dataUrl,
+        width: drawW,
+        height: drawH,
+      };
+    }
+    throw new Error('Không thể chuyển đổi ảnh sang JPEG');
   }
 
   return {
-    dataUrl: img.dataUrl,
+    dataUrl: img.dataUrl.startsWith('data:image/webp') ? '' : img.dataUrl,
     width: drawW,
     height: drawH,
   };
@@ -88,7 +101,7 @@ async function buildSheet1OutlookHtml(draft: InspectionReportDraft): Promise<{
   const formattedDate = formatIsoToDdMmYyyy(draft.inspectionDateIso);
   const factoryLabel = getFactoryOption(draft.factoryId).label;
   const cellFont = "font-family:'Times New Roman', Times, serif; font-size:11pt; color:#000000;";
-  const borderCss = 'border:1px solid #000000;';
+  const borderCss = 'border:1px solid #000000; mso-border-alt:solid windowtext .5pt;';
   const colFInnerWidth = 500;
   const maxImgHeight = 175;
 
@@ -148,9 +161,11 @@ async function buildSheet1OutlookHtml(draft: InspectionReportDraft): Promise<{
       if (imgs.length > 0) {
         const gap = 6;
         const slotMaxW = Math.floor((colFInnerWidth - gap * (imgs.length - 1)) / imgs.length);
-        const prepared = await Promise.all(
-          imgs.map((im) => prepareEmailImage(im, slotMaxW, maxImgHeight)),
-        );
+        const prepared = (
+          await Promise.all(
+            imgs.map((im) => prepareEmailImage(im, slotMaxW, maxImgHeight).catch(() => null)),
+          )
+        ).filter((im): im is SizedEmailImage => Boolean(im && im.dataUrl));
         // Nested borderless table is required by Outlook Classic (Word engine) for side-by-side images
         const imgCells = prepared
           .map(
@@ -231,12 +246,12 @@ async function buildSheet1OutlookHtml(draft: InspectionReportDraft): Promise<{
           <th rowspan="2" align="center" valign="middle" style="${borderCss} ${cellFont} font-weight:bold; padding:4px 6px;">Ghi chú</th>
         </tr>
         <tr>
-          <th align="center" valign="middle" style="${borderCss} ${cellFont} font-weight:bold; padding:4px 6px;">Phân loại</th>
-          <th align="center" valign="middle" style="${borderCss} ${cellFont} font-weight:bold; padding:4px 6px;">Khu vực</th>
-          <th align="center" valign="middle" style="${borderCss} ${cellFont} font-weight:bold; padding:4px 6px;">Chi tiết</th>
-          <th align="center" valign="middle" style="${borderCss} ${cellFont} font-weight:bold; padding:4px 6px;">Người thực hiện</th>
-          <th align="center" valign="middle" style="${borderCss} ${cellFont} font-weight:bold; padding:4px 6px;">Ngày hoàn thành</th>
-          <th align="center" valign="middle" style="${borderCss} ${cellFont} font-weight:bold; padding:4px 6px;">Hình ảnh</th>
+          <th width="105" align="center" valign="middle" style="${borderCss} ${cellFont} width:105px; font-weight:bold; padding:4px 6px;">Phân loại</th>
+          <th width="135" align="center" valign="middle" style="${borderCss} ${cellFont} width:135px; font-weight:bold; padding:4px 6px;">Khu vực</th>
+          <th width="220" align="center" valign="middle" style="${borderCss} ${cellFont} width:220px; font-weight:bold; padding:4px 6px;">Chi tiết</th>
+          <th width="100" align="center" valign="middle" style="${borderCss} ${cellFont} width:100px; font-weight:bold; padding:4px 6px;">Người thực hiện</th>
+          <th width="105" align="center" valign="middle" style="${borderCss} ${cellFont} width:105px; font-weight:bold; padding:4px 6px;">Ngày hoàn thành</th>
+          <th width="520" align="center" valign="middle" style="${borderCss} ${cellFont} width:520px; font-weight:bold; padding:4px 6px;">Hình ảnh</th>
         </tr>
       </thead>
       <tbody>
@@ -246,12 +261,12 @@ async function buildSheet1OutlookHtml(draft: InspectionReportDraft): Promise<{
   `;
 
   const html = `<!DOCTYPE html>
-<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40">
+<html xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40">
 <head>
 <meta charset="utf-8" />
 <style>
   table { border-collapse: collapse; mso-table-lspace: 0pt; mso-table-rspace: 0pt; }
-  td, th { border: 1px solid #000000; font-family: 'Times New Roman', Times, serif; }
+  td, th { border: 1px solid #000000; mso-border-alt: solid windowtext .5pt; font-family: 'Times New Roman', Times, serif; }
 </style>
 </head>
 <body><!--StartFragment-->${tableHtml}<!--EndFragment--></body>

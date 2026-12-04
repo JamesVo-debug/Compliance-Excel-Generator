@@ -12,27 +12,18 @@ export function isSupportedImageFile(file: File): boolean {
 }
 
 /**
- * Encodes a canvas into compact WebP when supported by the browser (including iOS 16+ Safari),
- * automatically falling back to compact JPEG if the browser doesn't support WebP encoding
- * (e.g. older WebKit returning PNG instead of WebP).
+ * Encodes a canvas into compact JPEG for universal compatibility across Zalo (Desktop/Web/Mobile),
+ * Classic Outlook, Microsoft Excel, and iOS/Android photo viewers while keeping payloads small.
  */
 export function encodeCanvasOptimized(
   canvas: HTMLCanvasElement,
   quality = 0.78,
 ): string {
-  try {
-    const webpUrl = canvas.toDataURL('image/webp', quality);
-    if (webpUrl.startsWith('data:image/webp')) {
-      return webpUrl;
-    }
-  } catch {
-    // fall through to JPEG
-  }
   return canvas.toDataURL('image/jpeg', Math.min(0.86, quality + 0.04));
 }
 
 /**
- * Converts a WebP (or any non-JPEG/PNG) dataUrl to JPEG for universal ExcelJS & Outlook Classic support.
+ * Converts any WebP/AVIF/BMP (or non-JPEG/PNG/GIF) dataUrl to JPEG for universal ExcelJS & Classic Outlook support.
  */
 export async function ensureExcelCompatibleDataUrl(dataUrl: string): Promise<{
   dataUrl: string;
@@ -57,7 +48,7 @@ export async function ensureExcelCompatibleDataUrl(dataUrl: string): Promise<{
   canvas.height = h;
   const ctx = canvas.getContext('2d');
   if (!ctx) {
-    return { dataUrl, extension: 'jpeg' };
+    throw new Error('Không thể chuyển đổi ảnh sang định dạng JPEG cho Excel');
   }
   ctx.fillStyle = '#FFFFFF';
   ctx.fillRect(0, 0, w, h);
@@ -66,6 +57,67 @@ export async function ensureExcelCompatibleDataUrl(dataUrl: string): Promise<{
     dataUrl: canvas.toDataURL('image/jpeg', 0.85),
     extension: 'jpeg',
   };
+}
+
+export async function convertDataUrlToJpegBlob(dataUrl: string, quality = 0.88): Promise<Blob> {
+  const safe = await ensureExcelCompatibleDataUrl(dataUrl);
+  const finalDataUrl =
+    safe.extension === 'jpeg'
+      ? safe.dataUrl
+      : await (async () => {
+          const img = await loadImageElement(safe.dataUrl);
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, img.naturalWidth || 800);
+          canvas.height = Math.max(1, img.naturalHeight || 600);
+          const ctx = canvas.getContext('2d');
+          if (!ctx) throw new Error('Không thể tạo ảnh JPEG');
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          return canvas.toDataURL('image/jpeg', quality);
+        })();
+
+  const res = await fetch(finalDataUrl);
+  return res.blob();
+}
+
+export async function shareOrDownloadImageAsJpg(
+  dataUrl: string,
+  filenameBase = 'anh_kiem_tra',
+): Promise<'shared' | 'downloaded'> {
+  const blob = await convertDataUrlToJpegBlob(dataUrl, 0.88);
+  const safeName = `${filenameBase.replace(/[^a-zA-Z0-9_-]+/g, '_')}.jpg`;
+  const file = new File([blob], safeName, { type: 'image/jpeg' });
+
+  if (
+    typeof navigator !== 'undefined' &&
+    typeof navigator.share === 'function' &&
+    typeof navigator.canShare === 'function' &&
+    navigator.canShare({ files: [file] })
+  ) {
+    try {
+      await navigator.share({
+        files: [file],
+        title: safeName,
+      });
+      return 'shared';
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') {
+        throw err;
+      }
+      // Fall through to direct download if Web Share fails
+    }
+  }
+
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = safeName;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return 'downloaded';
 }
 
 /**
@@ -106,12 +158,12 @@ export async function fileToStagingPhoto(
   ctx.fillRect(0, 0, targetW, targetH);
   ctx.drawImage(img, 0, 0, targetW, targetH);
 
-  // Compress as lightweight .webp (or JPEG fallback) so mobile RAM & IndexedDB stay fast
+  // Compress as lightweight .jpg so Zalo, Classic Outlook, Excel, and mobile RAM stay fast & compatible
   const compressedUrl = encodeCanvasOptimized(canvas, quality);
 
   return {
     id: createId('photo'),
-    name: file.name || 'anh_hien_truong.webp',
+    name: file.name || 'anh_hien_truong.jpg',
     dataUrl: compressedUrl,
     width: targetW,
     height: targetH,
@@ -121,7 +173,7 @@ export async function fileToStagingPhoto(
 }
 
 /**
- * Fast mobile camera capture compressor: converts phone photo directly to <=1000px WebP (~40-80KB)
+ * Fast mobile camera capture compressor: converts phone photo directly to <=1000px JPEG (~50-90KB)
  * and returns a ready-to-save CroppedImage + StagingPhoto pair.
  */
 export async function processCameraCaptureFile(file: File): Promise<{

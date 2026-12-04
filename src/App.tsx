@@ -32,7 +32,9 @@ import { FactoryTourView } from './components/FactoryTourView';
 import { FindingRowCard } from './components/FindingRowCard';
 import { ImageCropModal, ImageCropResult } from './components/ImageCropModal';
 import { ImagePreviewModal } from './components/ImagePreviewModal';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { PhotoStagingTray } from './components/PhotoStagingTray';
+import { PWAInstallButton } from './components/PWAInstallButton';
 import { SpreadsheetPreview } from './components/SpreadsheetPreview';
 import { createDefaultChecklist } from './data/checklistDefaults';
 import {
@@ -1689,6 +1691,8 @@ export default function App() {
               )}
             </button>
 
+            <PWAInstallButton />
+
             {/* Settings / Advanced Menu (hides .json backup, Từ điển & Saved Factory Drafts) */}
             <div className="relative ml-auto sm:ml-0">
               <button
@@ -2395,6 +2399,7 @@ export default function App() {
           )}
         </div>
       )}
+      <OfflineIndicator />
     </div>
   );
 }

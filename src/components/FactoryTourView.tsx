@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Camera,
   CheckCircle2,
@@ -7,11 +7,15 @@ import {
   Crop,
   ImagePlus,
   MapPin,
+  Mic,
   Plus,
   RotateCcw,
   ShieldCheck,
   Sparkles,
+  Square,
+  Sun,
   Trash2,
+  X,
 } from 'lucide-react';
 import { createId } from '../data/presets';
 import { ComplianceDictionary } from '../types/dictionary';
@@ -52,6 +56,67 @@ interface FactoryTourViewProps {
   onDeleteSavedRow: (sectionId: string, rowId: string) => void;
 }
 
+interface BrowserSpeechRecognitionAlternative {
+  transcript: string;
+  confidence: number;
+}
+
+interface BrowserSpeechRecognitionResult {
+  isFinal: boolean;
+  length: number;
+  [index: number]: BrowserSpeechRecognitionAlternative;
+}
+
+interface BrowserSpeechRecognitionEvent extends Event {
+  resultIndex: number;
+  results: {
+    length: number;
+    [index: number]: BrowserSpeechRecognitionResult;
+  };
+}
+
+interface BrowserSpeechRecognitionErrorEvent extends Event {
+  error: string;
+}
+
+interface BrowserSpeechRecognition extends EventTarget {
+  lang: string;
+  continuous: boolean;
+  interimResults: boolean;
+  maxAlternatives: number;
+  start: () => void;
+  stop: () => void;
+  abort: () => void;
+  onstart: ((ev: Event) => void) | null;
+  onresult: ((ev: BrowserSpeechRecognitionEvent) => void) | null;
+  onerror: ((ev: BrowserSpeechRecognitionErrorEvent) => void) | null;
+  onend: ((ev: Event) => void) | null;
+}
+
+type SpeechRecognitionCtor = new () => BrowserSpeechRecognition;
+
+function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
+  if (typeof window === 'undefined') return null;
+  const w = window as unknown as {
+    SpeechRecognition?: SpeechRecognitionCtor;
+    webkitSpeechRecognition?: SpeechRecognitionCtor;
+  };
+  return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
+}
+
+function appendSpeechTranscript(existing: string, spoken: string): string {
+  const cleanSpoken = spoken.trim();
+  if (!cleanSpoken) return existing;
+  const cleanExisting = existing.trim();
+  if (!cleanExisting) return cleanSpoken;
+  if (/[;,\n]$/.test(cleanExisting)) {
+    return cleanExisting.endsWith('\n')
+      ? `${cleanExisting}${cleanSpoken}`
+      : `${cleanExisting} ${cleanSpoken}`;
+  }
+  return `${cleanExisting}; ${cleanSpoken}`;
+}
+
 export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
   sections,
   dictionary,
@@ -74,6 +139,207 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
   const [customCategoryInput, setCustomCategoryInput] = useState('');
   const [showCustomCategoryBox, setShowCustomCategoryBox] = useState(false);
   const [showOptionalNotes, setShowOptionalNotes] = useState(false);
+
+  // Native Speech-to-Text state (default: Vietnamese)
+  const speechCtor = useMemo(() => getSpeechRecognitionCtor(), []);
+  const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
+  const isSpeechCancelledRef = useRef(false);
+  const sessionFinalRef = useRef('');
+  const sessionInterimRef = useRef('');
+  const [isListening, setIsListening] = useState(false);
+  const [speechLang, setSpeechLang] = useState<'vi-VN' | 'en-US'>('vi-VN');
+  const [liveTranscript, setLiveTranscript] = useState('');
+  const [speechError, setSpeechError] = useState<string | null>(null);
+
+  // Screen Wake Lock for factory walk
+  const supportsWakeLock =
+    typeof navigator !== 'undefined' && 'wakeLock' in navigator;
+  const [keepScreenAwake, setKeepScreenAwake] = useState(false);
+  const wakeLockSentinelRef = useRef<{ release: () => Promise<void> } | null>(null);
+
+  useEffect(() => {
+    if (!supportsWakeLock || !keepScreenAwake) {
+      if (wakeLockSentinelRef.current) {
+        void wakeLockSentinelRef.current.release().catch(() => {});
+        wakeLockSentinelRef.current = null;
+      }
+      return;
+    }
+
+    let cancelled = false;
+    const requestLock = async () => {
+      try {
+        const wl = (
+          navigator as unknown as {
+            wakeLock?: { request: (type: 'screen') => Promise<{ release: () => Promise<void> }> };
+          }
+        ).wakeLock;
+        if (!wl || cancelled) return;
+        const sentinel = await wl.request('screen');
+        if (cancelled) {
+          void sentinel.release().catch(() => {});
+          return;
+        }
+        wakeLockSentinelRef.current = sentinel;
+      } catch {
+        // Silently ignore if iOS/battery saver denies wake lock
+      }
+    };
+
+    void requestLock();
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible' && keepScreenAwake) {
+        void requestLock();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    return () => {
+      cancelled = true;
+      document.removeEventListener('visibilitychange', handleVisibility);
+      if (wakeLockSentinelRef.current) {
+        void wakeLockSentinelRef.current.release().catch(() => {});
+        wakeLockSentinelRef.current = null;
+      }
+    };
+  }, [keepScreenAwake, supportsWakeLock]);
+
+  useEffect(() => {
+    return () => {
+      if (recognitionRef.current) {
+        isSpeechCancelledRef.current = true;
+        try {
+          recognitionRef.current.abort();
+        } catch {
+          // ignore
+        }
+        recognitionRef.current = null;
+      }
+    };
+  }, []);
+
+  const handleStartListening = () => {
+    if (!speechCtor) {
+      setSpeechError(
+        'Trình duyệt này chưa hỗ trợ nhận diện giọng nói trực tiếp. Hãy mở bằng Chrome/Safari hoặc dùng nút mic trên bàn phím.',
+      );
+      return;
+    }
+    if (isListening) return;
+
+    setSpeechError(null);
+    isSpeechCancelledRef.current = false;
+    sessionFinalRef.current = '';
+    sessionInterimRef.current = '';
+    setLiveTranscript('');
+
+    try {
+      const recognition = new speechCtor();
+      recognition.lang = speechLang;
+      recognition.continuous = true;
+      recognition.interimResults = true;
+      recognition.maxAlternatives = 1;
+
+      recognition.onstart = () => {
+        setIsListening(true);
+      };
+
+      recognition.onresult = (event) => {
+        let finalText = '';
+        let interimText = '';
+        for (let i = 0; i < event.results.length; i += 1) {
+          const result = event.results[i];
+          const text = result[0]?.transcript?.trim() ?? '';
+          if (!text) continue;
+          if (result.isFinal) {
+            finalText += (finalText ? ' ' : '') + text;
+          } else {
+            interimText += (interimText ? ' ' : '') + text;
+          }
+        }
+        sessionFinalRef.current = finalText;
+        sessionInterimRef.current = interimText;
+        setLiveTranscript([finalText, interimText].filter(Boolean).join(' '));
+      };
+
+      recognition.onerror = (event) => {
+        if (event.error === 'aborted' && isSpeechCancelledRef.current) {
+          return;
+        }
+        if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
+          setSpeechError('Chưa cấp quyền Micro. Hãy cho phép quyền Micro trong cài đặt trình duyệt.');
+        } else if (event.error === 'no-speech') {
+          setSpeechError('Không nghe thấy giọng nói. Hãy thử bấm Đọc mic lại và nói gần micro hơn.');
+        } else if (event.error === 'network') {
+          setSpeechError('Nhận diện giọng nói cần kết nối mạng hoặc gói ngôn ngữ ngoại tuyến trên máy.');
+        } else {
+          setSpeechError(`Không thể nhận diện giọng nói (${event.error}).`);
+        }
+      };
+
+      recognition.onend = () => {
+        recognitionRef.current = null;
+        setIsListening(false);
+        if (!isSpeechCancelledRef.current) {
+          const captured = [sessionFinalRef.current.trim(), sessionInterimRef.current.trim()]
+            .filter(Boolean)
+            .join(' ')
+            .trim();
+          if (captured) {
+            onUpdateComposer(
+              (prev) => ({
+                ...prev,
+                details: appendSpeechTranscript(prev.details, captured),
+                updatedAt: Date.now(),
+              }),
+              true,
+            );
+          }
+        }
+        sessionFinalRef.current = '';
+        sessionInterimRef.current = '';
+        setLiveTranscript('');
+      };
+
+      recognitionRef.current = recognition;
+      setIsListening(true);
+      recognition.start();
+    } catch {
+      recognitionRef.current = null;
+      setIsListening(false);
+      setSpeechError('Không thể khởi động Micro trên thiết bị này.');
+    }
+  };
+
+  const handleStopListening = () => {
+    if (!recognitionRef.current) {
+      setIsListening(false);
+      return;
+    }
+    isSpeechCancelledRef.current = false;
+    try {
+      recognitionRef.current.stop();
+    } catch {
+      setIsListening(false);
+    }
+  };
+
+  const handleCancelListening = () => {
+    isSpeechCancelledRef.current = true;
+    sessionFinalRef.current = '';
+    sessionInterimRef.current = '';
+    setLiveTranscript('');
+    setSpeechError(null);
+    setIsListening(false);
+    if (recognitionRef.current) {
+      try {
+        recognitionRef.current.abort();
+      } catch {
+        // ignore
+      }
+      recognitionRef.current = null;
+    }
+  };
 
   const activeSection = useMemo(
     () => sections.find((s) => s.id === composer.sectionId) ?? sections[0],
@@ -256,19 +522,36 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
 
   return (
     <div className="mx-auto max-w-2xl space-y-4 pb-12">
-      {/* iOS Lock-Screen Survival & WebP Status Strip */}
+      {/* iOS Lock-Screen Survival, JPG Compatibility & Wake Lock Status Strip */}
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50/90 px-3.5 py-2.5 text-xs text-emerald-900 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-200">
         <div className="flex items-center gap-2">
           <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
           <span>
-            <strong>Chế độ Đi Xưởng</strong> · Ảnh tự nén <strong>.webp</strong> &amp; lưu ngay vào máy — an toàn khi khóa màn hình
+            <strong>Chế độ Đi Xưởng</strong> · Ảnh tự nén <strong>.jpg</strong> (chuẩn Zalo/Outlook) &amp; lưu ngay vào máy
           </span>
         </div>
-        {lastSavedAt && (
-          <span className="font-mono-tabular text-[11px] font-semibold text-emerald-800 dark:text-emerald-300">
-            Đã lưu {formatTimestampTime(lastSavedAt)}
-          </span>
-        )}
+        <div className="flex items-center gap-2">
+          {supportsWakeLock && (
+            <button
+              type="button"
+              onClick={() => setKeepScreenAwake((v) => !v)}
+              className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-semibold transition-colors ${
+                keepScreenAwake
+                  ? 'border-amber-400 bg-amber-100 text-amber-900 dark:border-amber-700 dark:bg-amber-900/60 dark:text-amber-200'
+                  : 'border-emerald-300 bg-white/80 text-emerald-800 hover:bg-white dark:border-emerald-800 dark:bg-slate-900 dark:text-emerald-300'
+              }`}
+              title="Giữ màn hình không tự tắt khi đi kiểm tra xưởng"
+            >
+              <Sun className="h-3 w-3" />
+              {keepScreenAwake ? 'Đang giữ sáng' : 'Giữ sáng màn hình'}
+            </button>
+          )}
+          {lastSavedAt && (
+            <span className="font-mono-tabular text-[11px] font-semibold text-emerald-800 dark:text-emerald-300">
+              Đã lưu {formatTimestampTime(lastSavedAt)}
+            </span>
+          )}
+        </div>
       </div>
 
       {/* Main One-Thumb Capture Card */}
@@ -479,7 +762,7 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
               <Camera className="h-5 w-5 shrink-0" />
               <span>
                 {isProcessingPhoto
-                  ? 'Đang nén ảnh .webp...'
+                  ? 'Đang nén ảnh .jpg...'
                   : composer.images.length >= 3
                     ? 'Đã đủ 3/3 ảnh cho lỗi này'
                     : `Chụp ảnh lỗi (${composer.images.length}/3)`}
@@ -537,14 +820,14 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
             </div>
           )}
 
-          {/* Details Input + Quick Phrases + Voice Cue */}
+          {/* Details Input + Native Speech-to-Text + Quick Phrases */}
           <div className="space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <label
                 htmlFor="tour-details"
                 className="text-xs font-semibold text-slate-800 dark:text-slate-200"
               >
-                Mô tả lỗi (nhập bàn phím, đọc mic 🎙️ hoặc chạm mẫu)
+                Mô tả lỗi (nhập phím, đọc mic hoặc chạm mẫu)
               </label>
               <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-slate-600 dark:text-slate-400">
                 <input
@@ -565,6 +848,94 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
                 <span>Tự chuẩn hóa câu</span>
               </label>
             </div>
+
+            {/* Speech-to-Text Controls Bar */}
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 dark:border-slate-800 dark:bg-slate-950/70">
+              <div className="flex flex-wrap items-center gap-2">
+                {!isListening ? (
+                  <button
+                    type="button"
+                    onClick={handleStartListening}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white shadow-2xs transition-colors hover:bg-slate-800 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
+                  >
+                    <Mic className="h-3.5 w-3.5" />
+                    <span>Đọc mic (Bắt đầu)</span>
+                  </button>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={handleStopListening}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white shadow-2xs transition-colors hover:bg-emerald-700"
+                    >
+                      <Square className="h-3 w-3 fill-current" />
+                      <span>Dừng &amp; Chèn</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleCancelListening}
+                      className="inline-flex items-center gap-1 rounded-lg border border-red-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-red-600 hover:bg-red-50 dark:border-red-900/60 dark:bg-slate-900 dark:text-red-400 dark:hover:bg-red-950/40"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                      <span>Hủy</span>
+                    </button>
+                  </>
+                )}
+
+                <select
+                  value={speechLang}
+                  disabled={isListening}
+                  onChange={(e) => setSpeechLang(e.target.value as 'vi-VN' | 'en-US')}
+                  aria-label="Ngôn ngữ nhận diện giọng nói"
+                  className="rounded-md border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                >
+                  <option value="vi-VN">Tiếng Việt (vi-VN)</option>
+                  <option value="en-US">English (en-US)</option>
+                </select>
+              </div>
+
+              <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                Đọc nhiều lần tự nối bằng dấu <strong>;</strong>
+              </span>
+            </div>
+
+            {isListening && (
+              <div
+                role="status"
+                aria-live="polite"
+                className="rounded-lg border border-red-200 bg-red-50/90 px-3 py-2.5 text-xs text-red-900 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-200"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 font-semibold">
+                    <span className="relative flex h-2.5 w-2.5">
+                      <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-red-500 opacity-75" />
+                      <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-red-600" />
+                    </span>
+                    <span>Đang nghe ({speechLang === 'vi-VN' ? 'Tiếng Việt' : 'English'})...</span>
+                  </div>
+                  <span className="text-[11px] opacity-80">
+                    Bấm Dừng &amp; Chèn để lưu hoặc Hủy để bỏ
+                  </span>
+                </div>
+                <p className="mt-1.5 min-h-[1.25rem] rounded bg-white/80 px-2.5 py-1.5 text-xs text-slate-800 dark:bg-slate-900/80 dark:text-slate-100">
+                  {liveTranscript || 'Hãy nói nội dung lỗi cần ghi nhận...'}
+                </p>
+              </div>
+            )}
+
+            {speechError && (
+              <div className="flex items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200">
+                <span>{speechError}</span>
+                <button
+                  type="button"
+                  onClick={() => setSpeechError(null)}
+                  className="rounded p-0.5 hover:bg-amber-100 dark:hover:bg-amber-900/60"
+                  aria-label="Đóng thông báo lỗi micro"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            )}
 
             <textarea
               id="tour-details"

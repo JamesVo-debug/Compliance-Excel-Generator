@@ -81,17 +81,23 @@ async function placeImagesInCellF(
       extension: safeImg.extension,
     });
 
-    // Use nativeColOff / nativeRowOff in EMUs for pixel-exact horizontal side-by-side placement
+    // Use twoCellAnchor (tl + br inside Col F) with native EMU offsets so Desktop Excel,
+    // Classic Outlook Attachment Previewer, WPS, and Zalo viewers all render exact dimensions
     ws.addImage(imageId, {
       tl: {
         nativeCol: 5, // 0-indexed Col F
         nativeColOff: Math.round(cursorX * EMU_PER_PX),
         nativeRow: rowIndex0,
         nativeRowOff: Math.round(yPx * EMU_PER_PX),
-      } as unknown as { col: number; row: number },
-      ext: { width: drawW, height: drawH },
+      },
+      br: {
+        nativeCol: 5, // 0-indexed Col F
+        nativeColOff: Math.round((cursorX + drawW) * EMU_PER_PX),
+        nativeRow: rowIndex0,
+        nativeRowOff: Math.round((yPx + drawH) * EMU_PER_PX),
+      },
       editAs: 'oneCell',
-    });
+    } as unknown as Parameters<ExcelJS.Worksheet['addImage']>[1]);
 
     cursorX += drawW + gap;
   }
@@ -100,7 +106,9 @@ async function placeImagesInCellF(
 export async function buildInspectionWorkbook(draft: InspectionReportDraft): Promise<ArrayBuffer> {
   const wb = new ExcelJS.Workbook();
   wb.creator = 'Báo Cáo Kiểm Tra Nhà Xưởng';
+  wb.lastModifiedBy = 'Báo Cáo Kiểm Tra Nhà Xưởng';
   wb.created = new Date();
+  wb.modified = new Date();
 
   // =========================================================================
   // SHEET 1: Dynamic tab named DD.MM (e.g., 09.11)
