@@ -1570,8 +1570,9 @@ export default function App() {
         </div>
       </header>
 
-      {/* Secondary Workspace Toolbar */}
-      <div className="border-b border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+      {/* Secondary Workspace Toolbar (hidden in minimal Factory Walk mode) */}
+      {activeTab !== 'tour' && (
+        <div className="border-b border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
         <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-3 px-3 py-2.5 sm:gap-4 sm:px-6">
           {/* Date, Factory & Sheet Info */}
           <div className="flex w-full flex-wrap items-center gap-2.5 sm:w-auto sm:gap-4">
@@ -1832,6 +1833,7 @@ export default function App() {
           </div>
         </div>
       </div>
+      )}
 
       {/* Main Workspace */}
       <main className="mx-auto max-w-[1440px] px-3 py-4 sm:px-6 sm:py-5">
@@ -2260,6 +2262,8 @@ export default function App() {
             dictionary={dictionary}
             composer={activeTourComposer}
             lastSavedAt={lastSavedAt}
+            isExporting={isExporting}
+            onExportExcel={() => void handleExportExcel()}
             onUpdateComposer={handleUpdateTourComposer}
             onCommitFinding={handleCommitTourFinding}
             onLearnCategory={handleLearnCategory}
