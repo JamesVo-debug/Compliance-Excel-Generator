@@ -2,9 +2,11 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowDown,
   ArrowUp,
+  ArrowUpDown,
   BookOpen,
   Building2,
   Camera,
+  Check,
   CheckCircle2,
   ChevronDown,
   ClipboardCheck,
@@ -19,6 +21,7 @@ import {
   Layers,
   Menu,
   Moon,
+  MoreVertical,
   Plus,
   RotateCcw,
   Save,
@@ -29,6 +32,7 @@ import {
   X,
 } from 'lucide-react';
 import { AlbumSaveReminderBanner } from './components/AlbumSaveReminderBanner';
+import { AppSplashScreen } from './components/AppSplashScreen';
 import { BulkNotepadImportModal } from './components/BulkNotepadImportModal';
 import { ChecklistView } from './components/ChecklistView';
 import { ClipboardBackupModal } from './components/ClipboardBackupModal';
@@ -177,6 +181,7 @@ export default function App() {
   const [isExporting, setIsExporting] = useState(false);
   const [isCopyingClipboard, setIsCopyingClipboard] = useState(false);
   const [showSettingsMenu, setShowSettingsMenu] = useState(false);
+  const [showMoreActionsMenu, setShowMoreActionsMenu] = useState(false);
   const [factorySummaries, setFactorySummaries] = useState<FactoryDraftSummary[]>([]);
   const [libraryItems, setLibraryItems] = useState<SavedExcelLibraryItem[]>([]);
   const [isLibraryLoading, setIsLibraryLoading] = useState(true);
@@ -1634,6 +1639,23 @@ export default function App() {
     [runWithCompletenessCheck, performCopyHtml],
   );
 
+  const handleToggleSmartRowSizing = useCallback(() => {
+    setDraft((prev) => {
+      const nextVal = !prev.smartRowSizing;
+      const nextDraft: InspectionReportDraft = {
+        ...prev,
+        smartRowSizing: nextVal,
+      };
+      flushDraftNow(nextDraft);
+      showToast(
+        nextVal
+          ? 'Đã bật Tự giãn cỡ dòng thông minh (áp dụng Xem trước & Excel)'
+          : 'Đã chuyển về Cỡ dòng chuẩn cố định (200pt)',
+      );
+      return nextDraft;
+    });
+  }, [flushDraftNow, showToast]);
+
   const sheet1TabName = formatIsoToSheetTabName(draft.inspectionDateIso);
   const formattedDdMmYyyy = formatIsoToDdMmYyyy(draft.inspectionDateIso);
   const selectedFactory = getFactoryOption(draft.factoryId);
@@ -1646,11 +1668,15 @@ export default function App() {
     library: 'Thư viện file Excel',
   };
 
+  const exportFilenamePreview = `${selectedFactory.filePrefix}_Factory Tour_${formattedDdMmYyyy}.xlsx`;
+
   return (
     <div className="min-h-dvh overflow-x-clip bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
-      {/* Compact Top Bar: Hamburger Menu Button + Brand/Active View + Primary Export CTA */}
+      <AppSplashScreen isDataReady={isLoaded} />
+
+      {/* Compact Top Bar: Hamburger Menu Button + Brand/Active View + Grouped Export Actions + More Menu */}
       <header className="sticky top-0 z-30 border-b border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
-        <div className="mx-auto flex h-14 max-w-[1440px] items-center justify-between gap-3 px-3 sm:px-6">
+        <div className="mx-auto flex h-14 max-w-[1440px] items-center justify-between gap-2 px-3 sm:gap-3 sm:px-6">
           <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
             <button
               type="button"
@@ -1667,26 +1693,115 @@ export default function App() {
                 <span className="truncate text-sm font-bold tracking-tight text-slate-900 sm:text-base dark:text-slate-100">
                   Kiểm Tra Nhà Xưởng
                 </span>
-                <span className="hidden rounded bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600 sm:inline-block dark:bg-slate-800 dark:text-slate-300">
+                <span className="hidden rounded bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600 md:inline-block dark:bg-slate-800 dark:text-slate-300">
                   {activeViewLabel[activeTab]}
                 </span>
               </div>
-              <div className="truncate text-[11px] font-medium text-slate-500 sm:hidden dark:text-slate-400">
+              <div className="truncate text-[11px] font-medium text-slate-500 md:hidden dark:text-slate-400">
                 {activeViewLabel[activeTab]}
               </div>
             </div>
           </div>
 
-          <div className="shrink-0">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+            {activeTab !== 'tour' && (
+              <button
+                type="button"
+                disabled={isCopyingClipboard}
+                onClick={() => void handleCopyHtml('sheet1')}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium whitespace-nowrap text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-60 sm:px-3 sm:py-2 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                title={`Copy bảng báo cáo (Sheet ${sheet1TabName}) để dán trực tiếp vào Email`}
+              >
+                <ClipboardCopy className="h-3.5 w-3.5" />
+                <span className="hidden lg:inline">
+                  {isCopyingClipboard ? 'Đang copy...' : 'Copy để paste vào Email'}
+                </span>
+                <span className="lg:hidden">
+                  {isCopyingClipboard ? 'Đang copy...' : 'Copy Email'}
+                </span>
+              </button>
+            )}
+
             <button
               type="button"
               disabled={isExporting}
               onClick={() => void handleExportExcel()}
               className="inline-flex shrink-0 items-center gap-1.5 rounded-md bg-slate-900 px-3 py-1.5 text-xs font-semibold whitespace-nowrap text-white transition-colors hover:bg-slate-800 disabled:opacity-60 sm:gap-2 sm:px-4 sm:py-2 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
+              title={`Xuất file ${exportFilenamePreview} (Tab Sheet 1: ${sheet1TabName})`}
             >
               <Download className="h-3.5 w-3.5" />
-              {isExporting ? 'Đang xuất...' : 'Xuất file Excel'}
+              <span className="hidden sm:inline">
+                {isExporting ? 'Đang xuất...' : 'Xuất file Excel'}
+              </span>
+              <span className="sm:hidden">
+                {isExporting ? 'Đang xuất...' : 'Xuất Excel'}
+              </span>
             </button>
+
+            {activeTab !== 'tour' && (
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowSettingsMenu(false);
+                    setShowMoreActionsMenu((prev) => !prev);
+                  }}
+                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 sm:h-9 sm:w-9 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700 dark:hover:text-slate-100"
+                  aria-label="Thao tác khác"
+                  title="Thao tác khác (Làm mới / Xóa)"
+                >
+                  <MoreVertical className="h-4 w-4" />
+                </button>
+                {showMoreActionsMenu && (
+                  <>
+                    <div
+                      className="fixed inset-0 z-20"
+                      onClick={() => setShowMoreActionsMenu(false)}
+                    />
+                    <div className="absolute right-0 z-30 mt-1.5 w-60 max-w-[calc(100vw-1.5rem)] rounded-md border border-slate-200 bg-white py-1 shadow-lg dark:border-slate-700 dark:bg-slate-900">
+                      <div className="border-b border-slate-100 px-3 py-1.5 text-[11px] font-semibold text-slate-400 dark:border-slate-800 dark:text-slate-500">
+                        Thông tin xuất file
+                      </div>
+                      <div className="border-b border-slate-100 px-3 py-2 text-[11px] text-slate-500 dark:border-slate-800 dark:text-slate-400">
+                        <div className="truncate font-medium text-slate-700 dark:text-slate-200">
+                          {exportFilenamePreview}
+                        </div>
+                        <div className="font-mono-tabular mt-0.5">
+                          Tab Sheet 1: {sheet1TabName}
+                        </div>
+                      </div>
+                      <div className="px-3 pt-2 pb-1 text-[11px] font-semibold text-slate-400 dark:text-slate-500">
+                        Thao tác đặt lại
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowMoreActionsMenu(false);
+                          handleResetNewReport();
+                        }}
+                        className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-medium text-red-700 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/40"
+                      >
+                        <FilePlus2 className="h-3.5 w-3.5 shrink-0" />
+                        <span>Biên bản trống</span>
+                      </button>
+                      {totalFindings > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowMoreActionsMenu(false);
+                            handleDeleteAllIssues();
+                          }}
+                          className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-medium text-red-700 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/40"
+                        >
+                          <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                          <span>Xóa tất cả lỗi ({totalFindings})</span>
+                        </button>
+                      )}
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
           </div>
         </div>
       </header>
@@ -1812,7 +1927,7 @@ export default function App() {
               className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
             >
               <FileSpreadsheet className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
-              <span>Nhập Lỗi Tồn Đọng (.xlsx)</span>
+              <span>Nhập từ Excel (.xlsx)</span>
             </button>
             <button
               type="button"
@@ -1872,293 +1987,308 @@ export default function App() {
       {/* Secondary Workspace Toolbar (hidden in minimal Factory Walk mode) */}
       {activeTab !== 'tour' && (
         <div className="border-b border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
-        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-3 px-3 py-2.5 sm:gap-4 sm:px-6">
-          {/* Date, Factory & Sheet Info */}
-          <div className="flex w-full flex-wrap items-center gap-2.5 sm:w-auto sm:gap-4">
-            <div className="flex min-w-0 flex-1 items-center gap-2 sm:flex-none">
-              <label
-                htmlFor="inspection-date"
-                className="text-xs font-semibold whitespace-nowrap text-slate-700 dark:text-slate-300"
-              >
-                Ngày:
-              </label>
-              <input
-                id="inspection-date"
-                type="date"
-                value={draft.inspectionDateIso}
-                onChange={(e) => {
-                  if (e.target.value) {
-                    setDraft((prev) => ({ ...prev, inspectionDateIso: e.target.value }));
+          <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-2.5 px-3 py-2.5 sm:gap-4 sm:px-6">
+            {/* Date, Factory & Calm Auto-Save Status */}
+            <div className="flex w-full flex-wrap items-center gap-2.5 sm:w-auto sm:gap-4">
+              <div className="flex min-w-0 flex-1 items-center gap-2 sm:flex-none">
+                <label
+                  htmlFor="inspection-date"
+                  className="text-xs font-semibold whitespace-nowrap text-slate-700 dark:text-slate-300"
+                >
+                  Ngày:
+                </label>
+                <input
+                  id="inspection-date"
+                  type="date"
+                  value={draft.inspectionDateIso}
+                  onChange={(e) => {
+                    if (e.target.value) {
+                      setDraft((prev) => ({ ...prev, inspectionDateIso: e.target.value }));
+                    }
+                  }}
+                  className="font-mono-tabular min-w-0 flex-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm font-medium text-slate-900 focus:border-slate-900 focus:outline-none sm:flex-none sm:py-1 sm:text-xs dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:border-slate-400"
+                />
+              </div>
+
+              <div className="flex min-w-0 flex-1 items-center gap-2 sm:flex-none">
+                <label
+                  htmlFor="factory-selector"
+                  className="text-xs font-semibold whitespace-nowrap text-slate-700 dark:text-slate-300"
+                >
+                  Nhà máy:
+                </label>
+                <select
+                  id="factory-selector"
+                  value={selectedFactory.id}
+                  onChange={(e) =>
+                    setDraft((prev) => ({ ...prev, factoryId: e.target.value }))
                   }
-                }}
-                className="font-mono-tabular min-w-0 flex-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm font-medium text-slate-900 focus:border-slate-900 focus:outline-none sm:flex-none sm:py-1 sm:text-xs dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:border-slate-400"
-              />
-            </div>
+                  className="min-w-0 flex-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm font-medium text-slate-900 focus:border-slate-900 focus:outline-none sm:flex-none sm:py-1 sm:text-xs dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:border-slate-400"
+                >
+                  {FACTORY_OPTIONS.map((fac) => (
+                    <option key={fac.id} value={fac.id}>
+                      {fac.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
 
-            <div className="flex min-w-0 flex-1 items-center gap-2 sm:flex-none">
-              <label
-                htmlFor="factory-selector"
-                className="text-xs font-semibold whitespace-nowrap text-slate-700 dark:text-slate-300"
-              >
-                Nhà máy:
-              </label>
-              <select
-                id="factory-selector"
-                value={selectedFactory.id}
-                onChange={(e) =>
-                  setDraft((prev) => ({ ...prev, factoryId: e.target.value }))
-                }
-                className="min-w-0 flex-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm font-medium text-slate-900 focus:border-slate-900 focus:outline-none sm:flex-none sm:py-1 sm:text-xs dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:border-slate-400"
-              >
-                {FACTORY_OPTIONS.map((fac) => (
-                  <option key={fac.id} value={fac.id}>
-                    {fac.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="flex w-full flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-500 sm:w-auto sm:text-xs dark:text-slate-400">
-              <span>
-                Tab Sheet 1: <strong className="font-mono-tabular text-slate-800 dark:text-slate-200">{sheet1TabName}</strong>
-              </span>
-              <span aria-hidden="true">·</span>
-              <span className="font-mono-tabular truncate">
-                {selectedFactory.filePrefix}_Factory Tour_{formattedDdMmYyyy}.xlsx
-              </span>
               {lastSavedAt && !saveError && (
-                <>
-                  <span aria-hidden="true">·</span>
-                  <span className="font-mono-tabular text-slate-500 dark:text-slate-400">
-                    Đã lưu {formatTimestampTime(lastSavedAt)}
+                <span
+                  className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 sm:text-xs dark:text-emerald-400"
+                  title={`File xuất: ${exportFilenamePreview} · Tab Sheet 1: ${sheet1TabName}`}
+                >
+                  <Check className="h-3.5 w-3.5 shrink-0" />
+                  <span className="font-mono-tabular">
+                    Đã lưu tự động ({formatTimestampTime(lastSavedAt).slice(0, 5)})
                   </span>
-                </>
+                </span>
               )}
               {saveError && (
-                <>
-                  <span aria-hidden="true">·</span>
-                  <span className="text-red-600 dark:text-red-400">{saveError}</span>
-                </>
+                <span className="text-[11px] font-medium text-red-600 sm:text-xs dark:text-red-400">
+                  {saveError}
+                </span>
               )}
             </div>
-          </div>
 
-          {/* Everyday Actions + Theme Switch + Advanced Settings Menu */}
-          <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
-            <input
-              ref={jsonInputRef}
-              type="file"
-              accept=".json,application/json"
-              className="hidden"
-              onChange={(e) => void handleImportJsonFile(e)}
-            />
-            <button
-              type="button"
-              disabled={isCopyingClipboard}
-              onClick={() => void handleCopyHtml('sheet1')}
-              className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-semibold whitespace-nowrap text-slate-800 hover:bg-slate-50 disabled:opacity-60 sm:py-1.5 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
-            >
-              <ClipboardCopy className="h-3.5 w-3.5" />
-              {isCopyingClipboard ? 'Đang copy...' : 'Copy để paste vào Email'}
-            </button>
-            <button
-              type="button"
-              onClick={handleResetNewReport}
-              className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-medium whitespace-nowrap text-slate-700 hover:bg-red-50 hover:text-red-700 sm:py-1.5 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-red-950/40 dark:hover:text-red-300"
-            >
-              <FilePlus2 className="h-3.5 w-3.5" />
-              Biên bản trống
-            </button>
+            {/* Compact Theme Icon + PWA Install + Settings Menu */}
+            <div className="flex w-full items-center justify-end gap-1.5 sm:w-auto sm:gap-2">
+              <input
+                ref={jsonInputRef}
+                type="file"
+                accept=".json,application/json"
+                className="hidden"
+                onChange={(e) => void handleImportJsonFile(e)}
+              />
 
-            {/* Light / Night Mode Switch (Light mode default) */}
-            <button
-              type="button"
-              onClick={() => setTheme((prev) => (prev === 'light' ? 'dark' : 'light'))}
-              className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 py-2 text-xs font-medium whitespace-nowrap text-slate-700 hover:bg-slate-50 sm:py-1.5 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-              title={theme === 'light' ? 'Chuyển sang giao diện tối' : 'Chuyển sang giao diện sáng'}
-              aria-label="Đổi giao diện sáng tối"
-            >
-              {theme === 'light' ? (
-                <>
-                  <Moon className="h-3.5 w-3.5" />
-                  <span>Tối</span>
-                </>
-              ) : (
-                <>
-                  <Sun className="h-3.5 w-3.5 text-amber-400" />
-                  <span>Sáng</span>
-                </>
-              )}
-            </button>
+              <PWAInstallButton />
 
-            <PWAInstallButton />
-
-            {/* Settings / Advanced Menu (hides .json backup, Từ điển & Saved Factory Drafts) */}
-            <div className="relative ml-auto sm:ml-0">
+              {/* Compact Theme Icon Button */}
               <button
                 type="button"
-                onClick={() => {
-                  setShowSettingsMenu((prev) => {
-                    const next = !prev;
-                    if (next) {
-                      void listFactoryDraftSummaries().then(setFactorySummaries);
-                    }
-                    return next;
-                  });
-                }}
-                className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 py-2 text-xs font-medium whitespace-nowrap text-slate-700 hover:bg-slate-50 sm:py-1.5 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-                title="Cài đặt nâng cao & Sao lưu dữ liệu"
+                onClick={() => setTheme((prev) => (prev === 'light' ? 'dark' : 'light'))}
+                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-slate-300 bg-white text-slate-700 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                title={theme === 'light' ? 'Chuyển sang giao diện tối' : 'Chuyển sang giao diện sáng'}
+                aria-label={theme === 'light' ? 'Chuyển sang giao diện tối' : 'Chuyển sang giao diện sáng'}
               >
-                <Settings className="h-3.5 w-3.5" />
-                <span>Cài đặt</span>
-                <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
+                {theme === 'light' ? (
+                  <Moon className="h-4 w-4" />
+                ) : (
+                  <Sun className="h-4 w-4 text-amber-400" />
+                )}
               </button>
-              {showSettingsMenu && (
-                <>
-                  <div
-                    className="fixed inset-0 z-20"
-                    onClick={() => setShowSettingsMenu(false)}
-                  />
-                  <div className="absolute right-0 z-30 mt-1 max-h-[75vh] w-72 max-w-[calc(100vw-1.5rem)] overflow-y-auto rounded-md border border-slate-200 bg-white py-1 shadow-lg dark:border-slate-700 dark:bg-slate-900">
-                    {factorySummaries.length > 0 && (
+
+              {/* Settings / Advanced Menu */}
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowMoreActionsMenu(false);
+                    setShowSettingsMenu((prev) => {
+                      const next = !prev;
+                      if (next) {
+                        void listFactoryDraftSummaries().then(setFactorySummaries);
+                      }
+                      return next;
+                    });
+                  }}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 text-xs font-medium whitespace-nowrap text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                  title="Cài đặt soạn thảo, Từ điển & Sao lưu dữ liệu"
+                >
+                  <Settings className="h-3.5 w-3.5" />
+                  <span>Cài đặt</span>
+                  <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
+                </button>
+                {showSettingsMenu && (
+                  <>
+                    <div
+                      className="fixed inset-0 z-20"
+                      onClick={() => setShowSettingsMenu(false)}
+                    />
+                    <div className="absolute right-0 z-30 mt-1 max-h-[75vh] w-76 max-w-[calc(100vw-1.5rem)] overflow-y-auto rounded-md border border-slate-200 bg-white py-1 shadow-lg dark:border-slate-700 dark:bg-slate-900">
                       <div className="border-b border-slate-200 pb-1 dark:border-slate-800">
                         <div className="px-3 py-1.5 text-[11px] font-semibold text-slate-400 dark:text-slate-500">
-                          Hồ sơ các nhà máy đã lưu
+                          Tùy chọn soạn thảo &amp; xuất file
                         </div>
-                        {factorySummaries.map((fac) => (
-                          <button
-                            key={fac.factoryId}
-                            type="button"
-                            onClick={() => void handleSwitchFactoryDraft(fac.factoryId)}
-                            className={`flex w-full items-start gap-2.5 px-3 py-2 text-left hover:bg-slate-50 dark:hover:bg-slate-800 ${
-                              fac.factoryId === selectedFactory.id
-                                ? 'bg-slate-50 dark:bg-slate-800/70'
-                                : ''
-                            }`}
-                          >
-                            <Building2 className="mt-0.5 h-4 w-4 shrink-0 text-slate-500 dark:text-slate-400" />
-                            <div className="min-w-0 flex-1">
-                              <div className="truncate text-xs font-semibold text-slate-900 dark:text-slate-100">
-                                {fac.label}
-                              </div>
-                              <div className="font-mono-tabular text-[11px] text-slate-500 dark:text-slate-400">
-                                {formatIsoToDdMmYyyy(fac.inspectionDateIso)} · {fac.findingCount} lỗi · {fac.photoCount} ảnh
-                              </div>
+                        <label
+                          className="flex cursor-pointer items-start gap-2.5 px-3 py-2 hover:bg-slate-50 dark:hover:bg-slate-800"
+                          title="Khi chọn Phân loại ở một dòng, tự động áp dụng xuống các dòng bên dưới cho đến khi đổi sang Phân loại khác"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={autoCascadeCategory}
+                            onChange={(e) => setAutoCascadeCategory(e.target.checked)}
+                            className="mt-0.5 rounded accent-slate-900 dark:accent-slate-200"
+                          />
+                          <div>
+                            <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                              Nối tiếp Phân loại xuống dưới
                             </div>
-                          </button>
-                        ))}
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                              Tự điền Phân loại xuống các dòng kế tiếp
+                            </div>
+                          </div>
+                        </label>
+                        <label
+                          className="flex cursor-pointer items-start gap-2.5 border-t border-slate-100 px-3 py-2 hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-800"
+                          title="Tự thu gọn dòng không có ảnh và co giãn vừa khít nội dung khi Xem trước & xuất Excel"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={Boolean(draft.smartRowSizing)}
+                            onChange={handleToggleSmartRowSizing}
+                            className="mt-0.5 rounded accent-emerald-600 dark:accent-emerald-400"
+                          />
+                          <div>
+                            <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                              Tự giãn cỡ dòng thông minh
+                            </div>
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                              Tự chỉnh chiều cao dòng vừa nội dung &amp; ảnh
+                            </div>
+                          </div>
+                        </label>
                       </div>
-                    )}
 
-                    <div className="border-b border-slate-100 px-3 py-1.5 text-[11px] font-semibold text-slate-400 dark:border-slate-800 dark:text-slate-500">
-                      Nâng cao &amp; Sao lưu
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowSettingsMenu(false);
-                        setIsCarryOverOpen(true);
-                      }}
-                      className="flex w-full items-start gap-2.5 px-3 py-2 text-left hover:bg-slate-50 dark:hover:bg-slate-800"
-                    >
-                      <FileSpreadsheet className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
-                      <div>
-                        <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                          Nhập Lỗi Tồn Đọng (.xlsx)
+                      {factorySummaries.length > 0 && (
+                        <div className="border-b border-slate-200 pb-1 dark:border-slate-800">
+                          <div className="px-3 py-1.5 text-[11px] font-semibold text-slate-400 dark:text-slate-500">
+                            Hồ sơ các nhà máy đã lưu
+                          </div>
+                          {factorySummaries.map((fac) => (
+                            <button
+                              key={fac.factoryId}
+                              type="button"
+                              onClick={() => void handleSwitchFactoryDraft(fac.factoryId)}
+                              className={`flex w-full items-start gap-2.5 px-3 py-2 text-left hover:bg-slate-50 dark:hover:bg-slate-800 ${
+                                fac.factoryId === selectedFactory.id
+                                  ? 'bg-slate-50 dark:bg-slate-800/70'
+                                  : ''
+                              }`}
+                            >
+                              <Building2 className="mt-0.5 h-4 w-4 shrink-0 text-slate-500 dark:text-slate-400" />
+                              <div className="min-w-0 flex-1">
+                                <div className="truncate text-xs font-semibold text-slate-900 dark:text-slate-100">
+                                  {fac.label}
+                                </div>
+                                <div className="font-mono-tabular text-[11px] text-slate-500 dark:text-slate-400">
+                                  {formatIsoToDdMmYyyy(fac.inspectionDateIso)} · {fac.findingCount} lỗi · {fac.photoCount} ảnh
+                                </div>
+                              </div>
+                            </button>
+                          ))}
                         </div>
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                          Lấy lỗi &amp; ảnh từ báo cáo tuần trước
-                        </div>
+                      )}
+
+                      <div className="border-b border-slate-100 px-3 py-1.5 text-[11px] font-semibold text-slate-400 dark:border-slate-800 dark:text-slate-500">
+                        Nâng cao &amp; Sao lưu
                       </div>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowSettingsMenu(false);
-                        setIsDictionaryOpen(true);
-                      }}
-                      className="flex w-full items-start gap-2.5 border-t border-slate-100 px-3 py-2 text-left hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-800"
-                    >
-                      <BookOpen className="mt-0.5 h-4 w-4 shrink-0 text-slate-600 dark:text-slate-300" />
-                      <div>
-                        <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                          Từ điển chuẩn hóa
-                        </div>
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                          Tùy chỉnh từ khóa tự động điền
-                        </div>
-                      </div>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowSettingsMenu(false);
-                        setIsClipboardBackupOpen(true);
-                      }}
-                      className="flex w-full items-start gap-2.5 border-t border-slate-100 px-3 py-2 text-left hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-800"
-                    >
-                      <Save className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
-                      <div>
-                        <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                          Save / Load nhanh (Memory Card)
-                        </div>
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                          Quick Save vào Clipboard hoặc Tệp chống mất bài
-                        </div>
-                      </div>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowSettingsMenu(false);
-                        handleExportJsonDraft();
-                      }}
-                      className="flex w-full items-start gap-2.5 border-t border-slate-100 px-3 py-2 text-left hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-800"
-                    >
-                      <Save className="mt-0.5 h-4 w-4 shrink-0 text-slate-600 dark:text-slate-300" />
-                      <div>
-                        <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                          Save ra File lưu trữ
-                        </div>
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                          Tải File Save chứa toàn bộ ảnh &amp; biên bản
-                        </div>
-                      </div>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowSettingsMenu(false);
-                        jsonInputRef.current?.click();
-                      }}
-                      className="flex w-full items-start gap-2.5 border-t border-slate-100 px-3 py-2 text-left hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-800"
-                    >
-                      <FolderOpen className="mt-0.5 h-4 w-4 shrink-0 text-slate-600 dark:text-slate-300" />
-                      <div>
-                        <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                          Load từ File Save
-                        </div>
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                          Mở lại tiến độ từ File Save đã tải
-                        </div>
-                      </div>
-                    </button>
-                    <div className="border-t border-slate-100 px-3 py-2 text-[11px] text-slate-400 dark:border-slate-800 dark:text-slate-500">
-                      <div>Phát triển bởi <span className="font-medium text-slate-600 dark:text-slate-300">Tân Võ</span></div>
-                      <a
-                        href="mailto:James.vo@dtuniforms.com"
-                        className="hover:text-slate-700 hover:underline dark:hover:text-slate-300"
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowSettingsMenu(false);
+                          setIsCarryOverOpen(true);
+                        }}
+                        className="flex w-full items-start gap-2.5 px-3 py-2 text-left hover:bg-slate-50 dark:hover:bg-slate-800"
                       >
-                        James.vo@dtuniforms.com
-                      </a>
+                        <FileSpreadsheet className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                        <div>
+                          <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                            Nhập từ Excel (.xlsx)
+                          </div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                            Lấy lỗi &amp; ảnh từ báo cáo tuần trước
+                          </div>
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowSettingsMenu(false);
+                          setIsDictionaryOpen(true);
+                        }}
+                        className="flex w-full items-start gap-2.5 border-t border-slate-100 px-3 py-2 text-left hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-800"
+                      >
+                        <BookOpen className="mt-0.5 h-4 w-4 shrink-0 text-slate-600 dark:text-slate-300" />
+                        <div>
+                          <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                            Từ điển chuẩn hóa
+                          </div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                            Tùy chỉnh từ khóa tự động điền
+                          </div>
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowSettingsMenu(false);
+                          setIsClipboardBackupOpen(true);
+                        }}
+                        className="flex w-full items-start gap-2.5 border-t border-slate-100 px-3 py-2 text-left hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-800"
+                      >
+                        <Save className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                        <div>
+                          <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                            Save / Load nhanh (Memory Card)
+                          </div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                            Quick Save vào Clipboard hoặc Tệp chống mất bài
+                          </div>
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowSettingsMenu(false);
+                          handleExportJsonDraft();
+                        }}
+                        className="flex w-full items-start gap-2.5 border-t border-slate-100 px-3 py-2 text-left hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-800"
+                      >
+                        <Save className="mt-0.5 h-4 w-4 shrink-0 text-slate-600 dark:text-slate-300" />
+                        <div>
+                          <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                            Save ra File lưu trữ
+                          </div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                            Tải File Save chứa toàn bộ ảnh &amp; biên bản
+                          </div>
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowSettingsMenu(false);
+                          jsonInputRef.current?.click();
+                        }}
+                        className="flex w-full items-start gap-2.5 border-t border-slate-100 px-3 py-2 text-left hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-800"
+                      >
+                        <FolderOpen className="mt-0.5 h-4 w-4 shrink-0 text-slate-600 dark:text-slate-300" />
+                        <div>
+                          <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                            Load từ File Save
+                          </div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                            Mở lại tiến độ từ File Save đã tải
+                          </div>
+                        </div>
+                      </button>
+                      <div className="border-t border-slate-100 px-3 py-2 text-[11px] text-slate-400 dark:border-slate-800 dark:text-slate-500">
+                        <div>Phát triển bởi <span className="font-medium text-slate-600 dark:text-slate-300">Tân Võ</span></div>
+                        <a
+                          href="mailto:James.vo@dtuniforms.com"
+                          className="hover:text-slate-700 hover:underline dark:hover:text-slate-300"
+                        >
+                          James.vo@dtuniforms.com
+                        </a>
+                      </div>
                     </div>
-                  </div>
-                </>
-              )}
+                  </>
+                )}
+              </div>
             </div>
           </div>
         </div>
-      </div>
       )}
 
       {/* Main Workspace */}
@@ -2215,66 +2345,46 @@ export default function App() {
 
             {/* Right Main Composer */}
             <div className="w-full min-w-0 flex-1 space-y-4">
-              {/* Composer Top Summary + Bulk Import + Add Section */}
+              {/* Composer Top Summary + Calm Outline Utility Buttons */}
               <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-slate-200 bg-white px-3 py-2.5 sm:gap-3 sm:px-4 dark:border-slate-800 dark:bg-slate-900">
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-600 dark:text-slate-400">
                   <span className="font-semibold text-slate-900 dark:text-slate-100">BÁO CÁO KIỂM TRA NHÀ XƯỞNG</span>
                   <span aria-hidden="true">·</span>
-                  <span className="font-mono-tabular">{draft.sections.length} mục</span>
+                  <span className="font-mono-tabular">{draft.sections.length} nhóm</span>
                   <span aria-hidden="true">·</span>
                   <span className="font-mono-tabular">{totalFindings} dòng lỗi</span>
                   <span aria-hidden="true">·</span>
                   <span className="font-mono-tabular">{totalPhotosAttached} ảnh minh chứng</span>
                 </div>
 
-                <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:gap-3">
-                  <label
-                    className="flex cursor-pointer items-center gap-1.5 text-xs text-slate-700 dark:text-slate-300"
-                    title="Khi chọn Phân loại ở một dòng, tự động áp dụng xuống tất cả các dòng phía dưới cho đến khi đổi sang Phân loại khác"
-                  >
-                    <input
-                      type="checkbox"
-                      checked={autoCascadeCategory}
-                      onChange={(e) => setAutoCascadeCategory(e.target.checked)}
-                      className="rounded accent-slate-900 dark:accent-slate-200"
-                    />
-                    <span>Nối tiếp Phân loại xuống dưới</span>
-                  </label>
+                <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
                   <button
                     type="button"
                     onClick={() => setIsBulkImportOpen(true)}
-                    className="inline-flex items-center gap-1.5 rounded-md bg-slate-900 px-3 py-2 text-xs font-semibold whitespace-nowrap text-white hover:bg-slate-800 sm:py-1.5 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
+                    className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-medium whitespace-nowrap text-slate-800 transition-colors hover:bg-slate-50 sm:py-1.5 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
+                    title="Dán ghi chú từ Zalo/Notepad hoặc thả tệp .txt & ảnh để tự động tách thành từng dòng lỗi"
                   >
-                    <FileText className="h-3.5 w-3.5" />
-                    Nhập nhanh (.txt + ảnh)
+                    <FileText className="h-3.5 w-3.5 text-slate-600 dark:text-slate-300" />
+                    Nhập từ ghi chú / Zalo
                   </button>
                   <button
                     type="button"
                     onClick={() => setIsCarryOverOpen(true)}
-                    className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-semibold whitespace-nowrap text-slate-800 hover:bg-slate-50 sm:py-1.5 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
-                    title="Lấy lỗi tồn đọng từ file báo cáo Excel (.xlsx) tuần trước"
+                    className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-medium whitespace-nowrap text-slate-800 transition-colors hover:bg-slate-50 sm:py-1.5 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
+                    title="Mở hoặc lấy lỗi tồn đọng từ file báo cáo Excel (.xlsx) tuần trước"
                   >
                     <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-                    Lấy từ Excel (.xlsx)
+                    Nhập từ Excel
                   </button>
                   <button
                     type="button"
                     onClick={handleAddSection}
-                    className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-semibold whitespace-nowrap text-slate-800 hover:bg-slate-50 sm:py-1.5 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
+                    className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-medium whitespace-nowrap text-slate-800 transition-colors hover:bg-slate-50 sm:py-1.5 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
+                    title="Tạo thêm nhóm khu vực mới (VD: LỖI TỒN ĐỌNG, KHO VẢI...)"
                   >
                     <Plus className="h-3.5 w-3.5" />
-                    Thêm mục (Section)
+                    Thêm nhóm khu vực
                   </button>
-                  {totalFindings > 0 && (
-                    <button
-                      type="button"
-                      onClick={handleDeleteAllIssues}
-                      className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-medium whitespace-nowrap text-slate-600 hover:border-red-200 hover:bg-red-50 hover:text-red-700 sm:py-1.5 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:border-red-900 dark:hover:bg-red-950/40 dark:hover:text-red-300"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                      Xóa tất cả lỗi
-                    </button>
-                  )}
                 </div>
               </div>
 
@@ -2282,7 +2392,7 @@ export default function App() {
               {draft.sections.length === 0 ? (
                 <div className="flex flex-col items-center justify-center rounded-lg border border-dashed border-slate-300 bg-white py-14 text-center dark:border-slate-700 dark:bg-slate-900">
                   <p className="text-sm font-medium text-slate-700 dark:text-slate-300">
-                    Biên bản hiện chưa có mục nào.
+                    Biên bản hiện chưa có nhóm khu vực nào.
                   </p>
                   <button
                     type="button"
@@ -2290,7 +2400,7 @@ export default function App() {
                     className="mt-3 inline-flex items-center gap-1.5 rounded-md bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
                   >
                     <Plus className="h-3.5 w-3.5" />
-                    Thêm mục LỖI MỚI
+                    Thêm nhóm khu vực LỖI MỚI
                   </button>
                 </div>
               ) : (
@@ -2307,7 +2417,7 @@ export default function App() {
                             onChange={(e) =>
                               handleUpdateSectionTitle(section.id, e.target.value)
                             }
-                            placeholder="Tên mục (VD: LỖI MỚI)"
+                            placeholder="Tên nhóm khu vực (VD: LỖI MỚI)"
                             className="min-w-0 flex-1 rounded border border-transparent bg-transparent px-2 py-1 text-base font-bold text-slate-900 hover:border-slate-300 focus:border-slate-500 focus:bg-white focus:outline-none sm:max-w-sm sm:text-sm dark:text-slate-100 dark:hover:border-slate-700 dark:focus:border-slate-500 dark:focus:bg-slate-800"
                           />
                           <span className="font-mono-tabular shrink-0 text-xs text-slate-500 dark:text-slate-400">
@@ -2332,7 +2442,7 @@ export default function App() {
                                   ? 'border-slate-900 bg-slate-900 text-white dark:border-slate-100 dark:bg-slate-100 dark:text-slate-900'
                                   : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700'
                               }`}
-                              title="Điền hàng loạt Người thực hiện & Ngày hoàn thành cho mục này"
+                              title="Điền hàng loạt Người thực hiện & Ngày hoàn thành cho nhóm này"
                             >
                               <Users className="h-3.5 w-3.5" />
                               Điền PIC / Hạn
@@ -2343,16 +2453,16 @@ export default function App() {
                             type="button"
                             onClick={() => handleGroupSectionRows(section.id)}
                             className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium whitespace-nowrap text-slate-700 hover:bg-slate-50 sm:py-1 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-                            title="Sắp xếp các dòng cùng Phân loại & Khu vực đứng cạnh nhau để Excel tự động gộp ô"
+                            title="Sắp xếp các dòng cùng Phân loại và Khu vực đứng cạnh nhau để tự động gộp ô khi xuất Excel"
                           >
                             <Layers className="h-3.5 w-3.5" />
-                            Gom nhóm gộp ô
+                            Gộp dòng trùng loại
                           </button>
 
                           <button
                             type="button"
                             onClick={() => handleAddRowToSection(section.id)}
-                            className="inline-flex items-center gap-1 rounded bg-slate-900 px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap text-white hover:bg-slate-800 sm:py-1 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
+                            className="inline-flex items-center gap-1 rounded bg-slate-900 px-3 py-1.5 text-xs font-semibold whitespace-nowrap text-white shadow-2xs hover:bg-slate-800 sm:py-1 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
                           >
                             <Plus className="h-3.5 w-3.5" />
                             Thêm dòng lỗi
@@ -2619,6 +2729,7 @@ export default function App() {
             draft={draft}
             isCopyingClipboard={isCopyingClipboard}
             onCopyHtml={(sheet) => handleCopyHtml(sheet)}
+            onToggleSmartRowSizing={handleToggleSmartRowSizing}
           />
         )}
 

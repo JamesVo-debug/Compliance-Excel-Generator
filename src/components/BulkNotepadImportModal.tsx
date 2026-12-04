@@ -254,10 +254,10 @@ export const BulkNotepadImportModal: React.FC<BulkNotepadImportModalProps> = ({
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2.5 border-b border-slate-200 px-3.5 py-2.5 sm:gap-3 sm:px-5 sm:py-3.5 dark:border-slate-800">
           <div className="min-w-0 flex-1">
             <h2 className="text-sm font-semibold text-slate-900 sm:text-base dark:text-slate-100">
-              Nhập thông minh từ Ghi chú tốc ký (.txt) &amp; Ảnh hiện trường
+              Nhập từ ghi chú / Zalo &amp; Ảnh hiện trường
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Tự chuẩn hóa câu văn báo cáo, suy luận Phân loại/Khu vực, bỏ qua dòng &quot;bỏ&quot; và gộp ảnh trùng liên tiếp
+              Dán ghi chú từ Zalo/điện thoại hoặc tải file .txt — tự chuẩn hóa câu văn báo cáo và ghép ảnh theo thứ tự
             </p>
           </div>
           <div className="flex shrink-0 items-center gap-2">

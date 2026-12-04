@@ -4,6 +4,7 @@ import { CroppedImage, InspectionReportDraft } from '../types/report';
 import { formatIsoToDdMmYyyy } from './dateHelpers';
 import { loadImageElement } from './imageHelpers';
 import { computeSectionMergeSpans } from './mergeHelpers';
+import { computeSmartRowMetrics } from './rowSizing';
 
 function escapeHtml(text: string): string {
   return text
@@ -139,10 +140,12 @@ async function buildSheet1OutlookHtml(draft: InspectionReportDraft): Promise<{
     }
 
     const mergeSpans = computeSectionMergeSpans(section.rows);
+    const useSmartSizing = Boolean(draft.smartRowSizing);
 
     for (let idx = 0; idx < section.rows.length; idx += 1) {
       const finding = section.rows[idx];
       const meta = mergeSpans[idx];
+      const metrics = computeSmartRowMetrics(finding, meta, useSmartSizing);
 
       plainLines.push(
         [
@@ -163,7 +166,11 @@ async function buildSheet1OutlookHtml(draft: InspectionReportDraft): Promise<{
         const slotMaxW = Math.floor((colFInnerWidth - gap * (imgs.length - 1)) / imgs.length);
         const prepared = (
           await Promise.all(
-            imgs.map((im) => prepareEmailImage(im, slotMaxW, maxImgHeight).catch(() => null)),
+            imgs.map((im) =>
+              prepareEmailImage(im, slotMaxW, Math.min(maxImgHeight, metrics.emailMaxImgH)).catch(
+                () => null,
+              ),
+            ),
           )
         ).filter((im): im is SizedEmailImage => Boolean(im && im.dataUrl));
         // Nested borderless table is required by Outlook Classic (Word engine) for side-by-side images
@@ -198,7 +205,7 @@ async function buildSheet1OutlookHtml(draft: InspectionReportDraft): Promise<{
           : '';
 
       rowsHtml.push(`
-        <tr style="height:190px;">
+        <tr style="height:${metrics.emailHeightPx}px;">
           ${categoryTd}
           ${areaTd}
           <td align="left" valign="top" style="${borderCss} ${cellFont} padding:6px;">${

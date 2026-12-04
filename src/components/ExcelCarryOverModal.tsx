@@ -162,7 +162,7 @@ export const ExcelCarryOverModal: React.FC<ExcelCarryOverModalProps> = ({
           <div className="min-w-0">
             <h2 className="flex items-center gap-2 text-sm font-semibold text-slate-900 sm:text-base dark:text-slate-100">
               <FileSpreadsheet className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
-              <span className="truncate">Nhập Lỗi Tồn Đọng từ file Excel tuần trước (.xlsx)</span>
+              <span className="truncate">Nhập từ Excel — Chuyển tiếp lỗi tồn đọng (.xlsx)</span>
             </h2>
             <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
               Tự động tách Phân loại, Khu vực, Chi tiết, Người thực hiện và ảnh nhúng trong báo cáo cũ để chuyển tiếp

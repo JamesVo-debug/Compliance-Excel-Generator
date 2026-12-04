@@ -63,6 +63,7 @@ export interface InspectionReportDraft {
   checklist: ChecklistItem[];
   stagingPhotos: StagingPhoto[];
   tourComposer?: TourPendingComposer;
+  smartRowSizing?: boolean;
   updatedAt: number;
 }
 

@@ -8,6 +8,7 @@ import {
   Maximize2,
   Minimize2,
   Paperclip,
+  Plus,
   Trash2,
   Upload,
   X,
@@ -182,20 +183,27 @@ export const PhotoStagingTray: React.FC<PhotoStagingTrayProps> = ({
                     fileInputRef.current?.click();
                   }
                 }}
-                className={`flex cursor-pointer flex-col items-center justify-center rounded-md border border-dashed px-3 py-3.5 text-center transition-colors sm:py-3 ${
+                className={`flex cursor-pointer flex-col items-center justify-center rounded-md border border-dashed px-3 py-3 text-center transition-colors ${
                   isDragOverFiles
                     ? 'border-slate-900 bg-slate-100 dark:border-slate-300 dark:bg-slate-800'
                     : 'border-slate-300 bg-slate-50 hover:border-slate-400 hover:bg-slate-100/70 dark:border-slate-700 dark:bg-slate-800/60 dark:hover:border-slate-500 dark:hover:bg-slate-800'
                 }`}
               >
-                <Upload className="mb-1 h-4 w-4 text-slate-500 dark:text-slate-400" />
-                <p className="text-xs font-medium text-slate-700 dark:text-slate-200">
+                <span className="mb-1.5 inline-flex items-center gap-1.5 rounded-md bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white shadow-2xs dark:bg-slate-100 dark:text-slate-900">
+                  {uploadProgress ? (
+                    <Upload className="h-3.5 w-3.5 animate-pulse" />
+                  ) : (
+                    <Plus className="h-3.5 w-3.5" />
+                  )}
                   {uploadProgress
                     ? `Đang nạp ${uploadProgress.done}/${uploadProgress.total} ảnh...`
-                    : 'Chạm chọn ảnh hoặc kéo thả hàng loạt (.webp, .jpg, .png)'}
+                    : 'Tải ảnh hiện trường lên trước'}
+                </span>
+                <p className="text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                  Chạm để chọn hoặc kéo thả hàng loạt ảnh vào đây
                 </p>
-                <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                  Chọn từ thư viện / máy ảnh · Ctrl+V · Đổi thứ tự bằng nút mũi tên hoặc kéo thả
+                <p className="mt-0.5 text-[10px] text-slate-500 dark:text-slate-400">
+                  Hỗ trợ Ctrl+V dán ảnh · Sắp xếp thứ tự trước khi gắn vào lỗi
                 </p>
                 <input
                   ref={fileInputRef}
@@ -277,7 +285,7 @@ export const PhotoStagingTray: React.FC<PhotoStagingTrayProps> = ({
                 <div className="flex flex-col items-center justify-center py-8 text-center">
                   <ImagePlus className="mb-2 h-7 w-7 text-slate-300 dark:text-slate-600" />
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Kéo thả hàng loạt ảnh lên đây, sắp xếp đúng thứ tự bằng cách kéo thả, rồi bấm Nhập nhanh (.txt + ảnh).
+                    Nạp toàn bộ ảnh đi kiểm tra lên đây trước, kéo thả sắp xếp thứ tự rồi gắn vào từng dòng hoặc dùng Nhập từ ghi chú / Zalo.
                   </p>
                 </div>
               ) : (

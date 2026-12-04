@@ -5,6 +5,11 @@ import { CroppedImage, InspectionReportDraft } from '../types/report';
 import { formatIsoToDdMmYyyy, formatIsoToSheetTabName } from './dateHelpers';
 import { ensureExcelCompatibleDataUrl } from './imageHelpers';
 import { computeSectionMergeSpans } from './mergeHelpers';
+import {
+  CLASSIC_EXCEL_ROW_HEIGHT_PX,
+  computeSmartRowMetrics,
+  EXCEL_COL_F_SAFE_WIDTH_PX,
+} from './rowSizing';
 
 const THIN_BORDER: Partial<ExcelJS.Borders> = {
   top: { style: 'thin', color: { argb: 'FF000000' } },
@@ -25,11 +30,6 @@ const BOLD_FONT: Partial<ExcelJS.Font> = {
 };
 
 const EMU_PER_PX = 9525;
-// Row height 200pt ≈ 266.67px at 96 DPI
-const FINDING_ROW_HEIGHT_PT = 200;
-const FINDING_ROW_HEIGHT_PX = (FINDING_ROW_HEIGHT_PT * 96) / 72; // ~266.67
-// Col F width 101.0 characters ≈ 712–762px depending on Excel default font; use 700px safe inner width
-const COL_F_SAFE_WIDTH_PX = 700;
 
 function applyColumnWidths(ws: ExcelJS.Worksheet) {
   ws.getColumn(1).width = 17.5; // A: Phân loại
@@ -46,6 +46,8 @@ async function placeImagesInCellF(
   ws: ExcelJS.Worksheet,
   excelRowNumber: number,
   images: CroppedImage[],
+  rowHeightPx: number = CLASSIC_EXCEL_ROW_HEIGHT_PX,
+  maxImgHeightPx: number = CLASSIC_EXCEL_ROW_HEIGHT_PX - 16,
 ): Promise<void> {
   const count = Math.min(images.length, 3);
   if (count === 0) return;
@@ -53,8 +55,8 @@ async function placeImagesInCellF(
   const padX = 8;
   const padY = 8;
   const gap = 8;
-  const maxH = FINDING_ROW_HEIGHT_PX - padY * 2; // ~250px
-  const usableW = COL_F_SAFE_WIDTH_PX - padX * 2; // 684px
+  const maxH = Math.max(24, Math.min(maxImgHeightPx, rowHeightPx - padY * 2));
+  const usableW = EXCEL_COL_F_SAFE_WIDTH_PX - padX * 2; // 684px
   const slotMaxW = (usableW - gap * (count - 1)) / count;
 
   const compatibleImages = await Promise.all(
@@ -74,7 +76,7 @@ async function placeImagesInCellF(
     const drawW = Math.max(24, Math.round(naturalW * scale));
     const drawH = Math.max(24, Math.round(naturalH * scale));
 
-    const yPx = Math.max(padY, Math.round((FINDING_ROW_HEIGHT_PX - drawH) / 2));
+    const yPx = Math.max(padY, Math.round((rowHeightPx - drawH) / 2));
 
     const imageId = wb.addImage({
       base64: safeImg.dataUrl,
@@ -198,12 +200,14 @@ export async function buildInspectionWorkbook(draft: InspectionReportDraft): Pro
 
     const sectionStartRow = currentRowNum;
     const mergeSpans = computeSectionMergeSpans(section.rows);
+    const useSmartSizing = Boolean(draft.smartRowSizing);
 
     for (let idx = 0; idx < section.rows.length; idx += 1) {
       const finding = section.rows[idx];
       const meta = mergeSpans[idx];
+      const metrics = computeSmartRowMetrics(finding, meta, useSmartSizing);
       const excelRow = ws1.getRow(currentRowNum);
-      excelRow.height = FINDING_ROW_HEIGHT_PT;
+      excelRow.height = metrics.excelHeightPt;
 
       // Populate text values (only set merged top cell value if span >= 1)
       excelRow.getCell(1).value = meta.categorySpan > 0 ? finding.category : null;
@@ -228,7 +232,14 @@ export async function buildInspectionWorkbook(draft: InspectionReportDraft): Pro
 
       // Place 1..3 images side-by-side inside Col F
       if (finding.images.length > 0) {
-        await placeImagesInCellF(wb, ws1, currentRowNum, finding.images);
+        await placeImagesInCellF(
+          wb,
+          ws1,
+          currentRowNum,
+          finding.images,
+          metrics.excelHeightPx,
+          metrics.excelMaxImgH,
+        );
       }
 
       currentRowNum += 1;

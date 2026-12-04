@@ -451,14 +451,17 @@ export const FindingRowCard: React.FC<FindingRowCardProps> = ({
             )}
           </div>
 
+          <span className="mx-1 h-4 w-px bg-slate-200 dark:bg-slate-700" aria-hidden="true" />
+
           <button
             type="button"
             onClick={(e) => {
               e.stopPropagation();
               onDelete();
             }}
-            className="rounded p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600 sm:p-1 dark:text-slate-400 dark:hover:bg-red-950/50 dark:hover:text-red-400"
-            title="Xóa dòng"
+            className="rounded p-1.5 text-slate-400 transition-colors hover:bg-red-50 hover:text-red-600 sm:p-1 dark:text-slate-500 dark:hover:bg-red-950/50 dark:hover:text-red-400"
+            title="Xóa dòng lỗi này"
+            aria-label="Xóa dòng lỗi này"
           >
             <Trash2 className="h-3.5 w-3.5" />
           </button>
@@ -472,6 +475,9 @@ export const FindingRowCard: React.FC<FindingRowCardProps> = ({
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             {/* Phân loại with Dropdown Arrow, Typeahead & Cascade */}
             <div className="relative">
+              <label className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                Phân loại
+              </label>
               <div className="relative flex items-center">
                 <input
                   ref={categoryInputRef}
@@ -572,6 +578,9 @@ export const FindingRowCard: React.FC<FindingRowCardProps> = ({
 
             {/* Khu vực with Dropdown Arrow, Typeahead & New Area Auto-Detect */}
             <div className="relative">
+              <label className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                Khu vực
+              </label>
               <div className="relative flex items-center">
                 <input
                   ref={areaInputRef}
@@ -685,6 +694,9 @@ export const FindingRowCard: React.FC<FindingRowCardProps> = ({
 
           {/* Chi tiết with Typeahead Autofill & Rule Match */}
           <div className="relative">
+            <label className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+              Chi tiết lỗi
+            </label>
             <div className="flex items-start gap-1.5">
               <textarea
                 rows={2}

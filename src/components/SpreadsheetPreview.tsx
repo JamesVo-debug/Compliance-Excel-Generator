@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowUpDown,
+  Check,
   ClipboardCopy,
   Maximize2,
   Minimize2,
@@ -12,11 +14,13 @@ import { InspectionReportDraft } from '../types/report';
 import { computeEmailImageBoxDimensions } from '../utils/clipboardExport';
 import { formatIsoToDdMmYyyy, formatIsoToSheetTabName } from '../utils/dateHelpers';
 import { computeSectionMergeSpans } from '../utils/mergeHelpers';
+import { computeSmartRowMetrics } from '../utils/rowSizing';
 
 interface SpreadsheetPreviewProps {
   draft: InspectionReportDraft;
   isCopyingClipboard?: boolean;
   onCopyHtml?: (sheet: 'sheet1' | 'sheet2') => void;
+  onToggleSmartRowSizing?: () => void;
 }
 
 const SHEET1_NATURAL_WIDTH = 1585; // sum of colgroup widths (125+160+280+130+135+580+175)
@@ -42,7 +46,9 @@ export const SpreadsheetPreview: React.FC<SpreadsheetPreviewProps> = ({
   draft,
   isCopyingClipboard = false,
   onCopyHtml,
+  onToggleSmartRowSizing,
 }) => {
+  const smartRowSizing = Boolean(draft.smartRowSizing);
   const [previewSheet, setPreviewSheet] = useState<'sheet1' | 'sheet2'>('sheet1');
   const [zoomMode, setZoomMode] = useState<'fit' | number>('fit');
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -333,8 +339,30 @@ export const SpreadsheetPreview: React.FC<SpreadsheetPreviewProps> = ({
           </span>
         </div>
 
-        {/* Right Actions: Fullscreen + Copy for Email */}
+        {/* Right Actions: Smart Resize + Fullscreen + Copy for Email */}
         <div className="flex items-center gap-1.5 sm:gap-2">
+          {onToggleSmartRowSizing && previewSheet === 'sheet1' && (
+            <button
+              type="button"
+              onClick={onToggleSmartRowSizing}
+              aria-pressed={smartRowSizing}
+              className={`inline-flex items-center gap-1.5 rounded border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                smartRowSizing
+                  ? 'border-emerald-600 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 dark:border-emerald-500/70 dark:bg-emerald-950/60 dark:text-emerald-300 dark:hover:bg-emerald-900/60'
+                  : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800'
+              }`}
+              title="Tự động thu gọn dòng không có ảnh và giãn vừa khít với nội dung/ảnh (áp dụng cho cả Xem trước và file Excel xuất ra)"
+            >
+              {smartRowSizing ? (
+                <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+              ) : (
+                <ArrowUpDown className="h-3.5 w-3.5" />
+              )}
+              <span className="hidden sm:inline">Tự giãn cỡ dòng</span>
+              <span className="sm:hidden">Giãn dòng</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => setIsFullscreen((prev) => !prev)}
@@ -360,7 +388,7 @@ export const SpreadsheetPreview: React.FC<SpreadsheetPreviewProps> = ({
               type="button"
               disabled={isCopyingClipboard}
               onClick={() => onCopyHtml(previewSheet)}
-              className="inline-flex items-center gap-1.5 rounded bg-slate-900 px-3 py-1.5 text-xs font-semibold whitespace-nowrap text-white hover:bg-slate-800 disabled:opacity-60 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
+              className="inline-flex items-center gap-1.5 rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold whitespace-nowrap text-slate-800 hover:bg-slate-100 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800"
             >
               <ClipboardCopy className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">
@@ -488,8 +516,12 @@ export const SpreadsheetPreview: React.FC<SpreadsheetPreviewProps> = ({
                         ) : (
                           section.rows.map((row, idx) => {
                             const meta = mergeSpans[idx];
+                            const metrics = computeSmartRowMetrics(row, meta, smartRowSizing);
                             return (
-                              <tr key={row.id} style={{ height: '215px' }}>
+                              <tr
+                                key={row.id}
+                                style={{ height: `${metrics.previewHeightPx}px` }}
+                              >
                                 {meta.categorySpan > 0 && (
                                   <td
                                     rowSpan={meta.categorySpan}
@@ -527,7 +559,7 @@ export const SpreadsheetPreview: React.FC<SpreadsheetPreviewProps> = ({
                                             const box = computeEmailImageBoxDimensions(
                                               img,
                                               slotMaxW,
-                                              190,
+                                              metrics.previewMaxImgH,
                                             );
                                             return (
                                               <td
