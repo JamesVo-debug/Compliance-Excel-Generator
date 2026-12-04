@@ -28,6 +28,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { AlbumSaveReminderBanner } from './components/AlbumSaveReminderBanner';
 import { BulkNotepadImportModal } from './components/BulkNotepadImportModal';
 import { ChecklistView } from './components/ChecklistView';
 import { ClipboardBackupModal } from './components/ClipboardBackupModal';
@@ -2781,6 +2782,20 @@ export default function App() {
           )}
         </div>
       )}
+      <AlbumSaveReminderBanner
+        draft={draft}
+        activeTab={activeTab}
+        isBlockedByModal={Boolean(
+          cropSession ||
+            inspectSession ||
+            isBulkImportOpen ||
+            isDictionaryOpen ||
+            isCarryOverOpen ||
+            isClipboardBackupOpen ||
+            confirmState.isOpen,
+        )}
+        onNotify={(msg) => showToast(msg)}
+      />
       <OfflineIndicator />
     </div>
   );

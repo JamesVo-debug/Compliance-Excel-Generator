@@ -31,7 +31,10 @@ import {
 } from '../types/report';
 import { formatTimestampTime } from '../utils/dateHelpers';
 import {
-  downloadOriginalPhotoToDevice,
+  markPhotosSavedToAlbum,
+  recordPhotosCapturedForReminder,
+} from '../utils/albumReminder';
+import {
   processCameraCaptureFile,
   saveImagesBatchToAlbum,
 } from '../utils/imageHelpers';
@@ -160,15 +163,6 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
   const [customCategoryInput, setCustomCategoryInput] = useState('');
   const [showCustomCategoryBox, setShowCustomCategoryBox] = useState(false);
 
-  // Auto-save original captured camera photo to device Downloads / Files
-  const [autoSaveCameraPhoto, setAutoSaveCameraPhoto] = useState<boolean>(() => {
-    try {
-      const saved = localStorage.getItem('tour_auto_save_camera_v1');
-      return saved === null ? true : saved === 'true';
-    } catch {
-      return true;
-    }
-  });
   const [photoBackupNotice, setPhotoBackupNotice] = useState<string | null>(null);
   const [isSavingAlbum, setIsSavingAlbum] = useState(false);
 
@@ -491,15 +485,6 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
     return ruleHit ? ruleHit.rule.rewriteDetails : null;
   }, [activeArea, activeDetails, composer.autoRewrite, editingRow, dictionary]);
 
-  const toggleAutoSaveCameraPhoto = (checked: boolean) => {
-    setAutoSaveCameraPhoto(checked);
-    try {
-      localStorage.setItem('tour_auto_save_camera_v1', String(checked));
-    } catch {
-      // ignore storage failure
-    }
-  };
-
   const handleCaptureFiles = async (
     files: FileList | null,
     source: 'camera' | 'gallery',
@@ -510,20 +495,6 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
 
     const picked = Array.from(files).slice(0, remainingSlots);
     setPhotoBackupNotice(null);
-
-    // Immediately save raw camera photos outside browser cache before async compression
-    let savedOriginalCount = 0;
-    if (source === 'camera' && autoSaveCameraPhoto) {
-      picked.forEach((file, idx) => {
-        try {
-          downloadOriginalPhotoToDevice(file, activeArea, idx);
-          savedOriginalCount += 1;
-        } catch {
-          // ignore if browser blocks download
-        }
-      });
-    }
-
     setIsProcessingPhoto(true);
     try {
       const addedCropped: CroppedImage[] = [];
@@ -548,10 +519,8 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
           true,
         );
       }
-      if (savedOriginalCount > 0) {
-        setPhotoBackupNotice(
-          `Đã lưu ${savedOriginalCount} ảnh gốc về máy (Tải về / Tệp). Trên iPhone, chạm "Lưu Album" nếu muốn cất thêm vào Apple Photos.`,
-        );
+      if (source === 'camera' && addedCropped.length > 0) {
+        recordPhotosCapturedForReminder(addedCropped.length);
       }
     } finally {
       setIsProcessingPhoto(false);
@@ -566,6 +535,7 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
     setPhotoBackupNotice(null);
     try {
       const result = await saveImagesBatchToAlbum(items);
+      markPhotosSavedToAlbum();
       setPhotoBackupNotice(
         result.mode === 'shared'
           ? `Đã mở menu Chia sẻ cho ${result.count} ảnh — chọn "Lưu hình ảnh" để cất thẳng vào Album.`
@@ -1561,23 +1531,6 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
                   )
                 }
                 className="h-4 w-4 rounded accent-slate-900 dark:accent-slate-100"
-              />
-            </label>
-
-            <label className="flex cursor-pointer items-start justify-between gap-3 rounded-xl border border-slate-200 px-3 py-2.5 text-xs dark:border-slate-800">
-              <div>
-                <div className="font-medium text-slate-700 dark:text-slate-300">
-                  Tự lưu ảnh gốc về máy khi bấm Chụp
-                </div>
-                <div className="mt-0.5 text-[11px] text-slate-400 dark:text-slate-500">
-                  Lưu ảnh vào Tải về / Tệp ngay lúc chụp để chống mất ảnh nếu sập nguồn. Mẹo: chụp bằng Camera gốc rồi bấm &ldquo;Thư viện&rdquo; cũng lưu thẳng vào Album.
-                </div>
-              </div>
-              <input
-                type="checkbox"
-                checked={autoSaveCameraPhoto}
-                onChange={(e) => toggleAutoSaveCameraPhoto(e.target.checked)}
-                className="mt-0.5 h-4 w-4 shrink-0 rounded accent-slate-900 dark:accent-slate-100"
               />
             </label>
 
