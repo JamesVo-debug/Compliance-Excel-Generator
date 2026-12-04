@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ClipboardCopy,
   Maximize2,
@@ -21,6 +21,22 @@ interface SpreadsheetPreviewProps {
 
 const SHEET1_NATURAL_WIDTH = 1585; // sum of colgroup widths (125+160+280+130+135+580+175)
 const SHEET2_NATURAL_WIDTH = 1285; // sum of colgroup widths (140+165+360+130+130+210+150)
+const MIN_ZOOM = 0.2;
+const MAX_ZOOM = 2.0;
+
+function clampZoom(value: number): number {
+  return Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Math.round(value * 100) / 100));
+}
+
+function getTouchPairMetrics(t1: Touch, t2: Touch) {
+  const dx = t2.clientX - t1.clientX;
+  const dy = t2.clientY - t1.clientY;
+  return {
+    distance: Math.hypot(dx, dy),
+    midX: (t1.clientX + t2.clientX) / 2,
+    midY: (t1.clientY + t2.clientY) / 2,
+  };
+}
 
 export const SpreadsheetPreview: React.FC<SpreadsheetPreviewProps> = ({
   draft,
@@ -33,6 +49,18 @@ export const SpreadsheetPreview: React.FC<SpreadsheetPreviewProps> = ({
 
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const tableMeasureRef = useRef<HTMLDivElement | null>(null);
+  const effectiveScaleRef = useRef<number>(1);
+  const pinchStateRef = useRef<{
+    startDist: number;
+    startScale: number;
+  } | null>(null);
+  const pendingScrollAnchorRef = useRef<{
+    contentX: number;
+    contentY: number;
+    offsetX: number;
+    offsetY: number;
+  } | null>(null);
+
   const [viewportWidth, setViewportWidth] = useState<number>(800);
   const [contentSize, setContentSize] = useState<{ width: number; height: number }>({
     width: SHEET1_NATURAL_WIDTH,
@@ -74,32 +102,160 @@ export const SpreadsheetPreview: React.FC<SpreadsheetPreviewProps> = ({
     return () => ro.disconnect();
   }, [naturalTableWidth, previewSheet, draft]);
 
+  const effectiveScale = useMemo(() => {
+    if (zoomMode === 'fit') {
+      const fitScale = viewportWidth / naturalTableWidth;
+      return Math.max(MIN_ZOOM, Math.min(1, fitScale));
+    }
+    return clampZoom(zoomMode);
+  }, [zoomMode, viewportWidth, naturalTableWidth]);
+
+  effectiveScaleRef.current = effectiveScale;
+
+  const zoomPercent = Math.round(effectiveScale * 100);
+
+  const applyAnchoredZoom = useCallback(
+    (nextScale: number, clientX?: number, clientY?: number) => {
+      const clamped = clampZoom(nextScale);
+      const vp = viewportRef.current;
+      const oldScale = effectiveScaleRef.current;
+
+      if (vp && oldScale > 0 && clamped !== oldScale) {
+        const rect = vp.getBoundingClientRect();
+        const offsetX =
+          clientX !== undefined ? clientX - rect.left : vp.clientWidth / 2;
+        const offsetY =
+          clientY !== undefined ? clientY - rect.top : vp.clientHeight / 2;
+
+        pendingScrollAnchorRef.current = {
+          contentX: (vp.scrollLeft + offsetX) / oldScale,
+          contentY: (vp.scrollTop + offsetY) / oldScale,
+          offsetX,
+          offsetY,
+        };
+      }
+
+      setZoomMode(clamped);
+    },
+    [],
+  );
+
+  useLayoutEffect(() => {
+    const anchor = pendingScrollAnchorRef.current;
+    const vp = viewportRef.current;
+    if (!anchor || !vp) return;
+    pendingScrollAnchorRef.current = null;
+    vp.scrollLeft = Math.max(0, anchor.contentX * effectiveScale - anchor.offsetX);
+    vp.scrollTop = Math.max(0, anchor.contentY * effectiveScale - anchor.offsetY);
+  }, [effectiveScale]);
+
+  const handleStepZoom = useCallback(
+    (delta: number) => {
+      const base = effectiveScaleRef.current;
+      const next = clampZoom(Math.round((base + delta) * 20) / 20);
+      applyAnchoredZoom(next);
+    },
+    [applyAnchoredZoom],
+  );
+
+  // Two-finger pinch-to-zoom (touch) + Desktop Ctrl/Cmd + Wheel & Trackpad pinch zoom
   useEffect(() => {
-    if (!isFullscreen) return;
+    const vp = viewportRef.current;
+    if (!vp) return;
+
+    const handleTouchStart = (e: TouchEvent) => {
+      if (e.touches.length === 2) {
+        e.preventDefault();
+        const { distance } = getTouchPairMetrics(e.touches[0], e.touches[1]);
+        if (distance > 10) {
+          pinchStateRef.current = {
+            startDist: distance,
+            startScale: effectiveScaleRef.current,
+          };
+        }
+      } else if (e.touches.length > 2) {
+        pinchStateRef.current = null;
+      }
+    };
+
+    const handleTouchMove = (e: TouchEvent) => {
+      if (e.touches.length === 2 && pinchStateRef.current) {
+        e.preventDefault();
+        const { distance, midX, midY } = getTouchPairMetrics(
+          e.touches[0],
+          e.touches[1],
+        );
+        const { startDist, startScale } = pinchStateRef.current;
+        if (startDist > 10) {
+          const nextScale = startScale * (distance / startDist);
+          applyAnchoredZoom(nextScale, midX, midY);
+        }
+      }
+    };
+
+    const handleTouchEndOrCancel = (e: TouchEvent) => {
+      if (e.touches.length < 2) {
+        pinchStateRef.current = null;
+      }
+    };
+
+    const handleWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      const deltaUnit = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+      const factor = Math.exp(-deltaUnit * 0.0045);
+      const nextScale = effectiveScaleRef.current * factor;
+      applyAnchoredZoom(nextScale, e.clientX, e.clientY);
+    };
+
+    vp.addEventListener('touchstart', handleTouchStart, { passive: false });
+    vp.addEventListener('touchmove', handleTouchMove, { passive: false });
+    vp.addEventListener('touchend', handleTouchEndOrCancel);
+    vp.addEventListener('touchcancel', handleTouchEndOrCancel);
+    vp.addEventListener('wheel', handleWheel, { passive: false });
+
+    return () => {
+      vp.removeEventListener('touchstart', handleTouchStart);
+      vp.removeEventListener('touchmove', handleTouchMove);
+      vp.removeEventListener('touchend', handleTouchEndOrCancel);
+      vp.removeEventListener('touchcancel', handleTouchEndOrCancel);
+      vp.removeEventListener('wheel', handleWheel);
+    };
+  }, [applyAnchoredZoom]);
+
+  // Desktop keyboard shortcuts (Escape fullscreen, Ctrl/Cmd + +/-/0 zoom)
+  useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && isFullscreen) {
         setIsFullscreen(false);
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (e.ctrlKey || e.metaKey) {
+        if (e.key === '=' || e.key === '+') {
+          e.preventDefault();
+          handleStepZoom(0.15);
+        } else if (e.key === '-' || e.key === '_') {
+          e.preventDefault();
+          handleStepZoom(-0.15);
+        } else if (e.key === '0') {
+          e.preventDefault();
+          setZoomMode('fit');
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isFullscreen]);
-
-  const effectiveScale = useMemo(() => {
-    if (zoomMode === 'fit') {
-      const fitScale = viewportWidth / naturalTableWidth;
-      return Math.max(0.2, Math.min(1, fitScale));
-    }
-    return zoomMode;
-  }, [zoomMode, viewportWidth, naturalTableWidth]);
-
-  const zoomPercent = Math.round(effectiveScale * 100);
-
-  const handleStepZoom = (delta: number) => {
-    const base = zoomMode === 'fit' ? effectiveScale : zoomMode;
-    const next = Math.max(0.25, Math.min(1.5, Math.round((base + delta) * 20) / 20));
-    setZoomMode(next);
-  };
+  }, [isFullscreen, handleStepZoom]);
 
   const scaledW = Math.ceil(contentSize.width * effectiveScale);
   const scaledH = Math.ceil(contentSize.height * effectiveScale);
@@ -129,12 +285,14 @@ export const SpreadsheetPreview: React.FC<SpreadsheetPreviewProps> = ({
             Vừa khung
           </button>
 
-          {[0.5, 0.75, 1].map((preset) => (
+          {[0.5, 0.75, 1, 1.25, 1.5].map((preset) => (
             <button
               key={preset}
               type="button"
-              onClick={() => setZoomMode(preset)}
+              onClick={() => applyAnchoredZoom(preset)}
               className={`font-mono-tabular rounded border px-2 py-1 text-xs font-medium transition-colors ${
+                preset > 1 ? 'hidden sm:inline-block' : ''
+              } ${
                 zoomMode === preset
                   ? 'border-slate-900 bg-slate-900 text-white dark:border-slate-100 dark:bg-slate-100 dark:text-slate-900'
                   : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800'
@@ -147,9 +305,10 @@ export const SpreadsheetPreview: React.FC<SpreadsheetPreviewProps> = ({
           <div className="flex items-center rounded border border-slate-300 bg-white dark:border-slate-700 dark:bg-slate-900">
             <button
               type="button"
+              disabled={effectiveScale <= MIN_ZOOM + 0.001}
               onClick={() => handleStepZoom(-0.1)}
-              className="p-1 text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
-              title="Thu nhỏ"
+              className="p-1 text-slate-600 hover:bg-slate-100 disabled:opacity-35 dark:text-slate-300 dark:hover:bg-slate-800"
+              title="Thu nhỏ (Ctrl + -)"
               aria-label="Thu nhỏ"
             >
               <ZoomOut className="h-3.5 w-3.5" />
@@ -159,14 +318,19 @@ export const SpreadsheetPreview: React.FC<SpreadsheetPreviewProps> = ({
             </span>
             <button
               type="button"
+              disabled={effectiveScale >= MAX_ZOOM - 0.001}
               onClick={() => handleStepZoom(0.1)}
-              className="p-1 text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
-              title="Phóng to"
+              className="p-1 text-slate-600 hover:bg-slate-100 disabled:opacity-35 dark:text-slate-300 dark:hover:bg-slate-800"
+              title="Phóng to (Ctrl + +)"
               aria-label="Phóng to"
             >
               <ZoomIn className="h-3.5 w-3.5" />
             </button>
           </div>
+
+          <span className="hidden text-[11px] text-slate-500 xl:inline dark:text-slate-400">
+            Ctrl + lăn chuột / chụm 2 ngón để thu phóng
+          </span>
         </div>
 
         {/* Right Actions: Fullscreen + Copy for Email */}
@@ -213,6 +377,7 @@ export const SpreadsheetPreview: React.FC<SpreadsheetPreviewProps> = ({
       {/* Large Excel Preview Viewport */}
       <div
         ref={viewportRef}
+        style={{ touchAction: 'pan-x pan-y' }}
         className={`overflow-auto bg-white p-2 sm:p-4 ${
           isFullscreen
             ? 'flex-1'
@@ -484,29 +649,35 @@ export const SpreadsheetPreview: React.FC<SpreadsheetPreviewProps> = ({
       </div>
 
       {/* Bottom Excel-style Worksheet Tabs */}
-      <div className="no-scrollbar flex shrink-0 items-center gap-1 overflow-x-auto border-t border-slate-300 bg-slate-100 px-3 pt-1.5 pb-0 sm:px-4 dark:border-slate-800 dark:bg-slate-950">
-        <button
-          type="button"
-          onClick={() => setPreviewSheet('sheet1')}
-          className={`shrink-0 rounded-t border border-b-0 px-3.5 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors sm:px-4 ${
-            previewSheet === 'sheet1'
-              ? 'border-slate-300 bg-white text-emerald-700 dark:border-slate-700 dark:bg-slate-900 dark:text-emerald-400'
-              : 'border-transparent bg-slate-200/70 text-slate-600 hover:bg-slate-200 dark:bg-slate-900/50 dark:text-slate-400 dark:hover:bg-slate-800'
-          }`}
-        >
-          {sheet1TabName}
-        </button>
-        <button
-          type="button"
-          onClick={() => setPreviewSheet('sheet2')}
-          className={`shrink-0 rounded-t border border-b-0 px-3.5 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors sm:px-4 ${
-            previewSheet === 'sheet2'
-              ? 'border-slate-300 bg-white text-emerald-700 dark:border-slate-700 dark:bg-slate-900 dark:text-emerald-400'
-              : 'border-transparent bg-slate-200/70 text-slate-600 hover:bg-slate-200 dark:bg-slate-900/50 dark:text-slate-400 dark:hover:bg-slate-800'
-          }`}
-        >
-          Lỗi khắc phục khi kiểm tra
-        </button>
+      <div className="no-scrollbar flex shrink-0 items-center justify-between gap-2 overflow-x-auto border-t border-slate-300 bg-slate-100 px-3 pt-1.5 pb-0 sm:px-4 dark:border-slate-800 dark:bg-slate-950">
+        <div className="flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            onClick={() => setPreviewSheet('sheet1')}
+            className={`shrink-0 rounded-t border border-b-0 px-3.5 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors sm:px-4 ${
+              previewSheet === 'sheet1'
+                ? 'border-slate-300 bg-white text-emerald-700 dark:border-slate-700 dark:bg-slate-900 dark:text-emerald-400'
+                : 'border-transparent bg-slate-200/70 text-slate-600 hover:bg-slate-200 dark:bg-slate-900/50 dark:text-slate-400 dark:hover:bg-slate-800'
+            }`}
+          >
+            {sheet1TabName}
+          </button>
+          <button
+            type="button"
+            onClick={() => setPreviewSheet('sheet2')}
+            className={`shrink-0 rounded-t border border-b-0 px-3.5 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors sm:px-4 ${
+              previewSheet === 'sheet2'
+                ? 'border-slate-300 bg-white text-emerald-700 dark:border-slate-700 dark:bg-slate-900 dark:text-emerald-400'
+                : 'border-transparent bg-slate-200/70 text-slate-600 hover:bg-slate-200 dark:bg-slate-900/50 dark:text-slate-400 dark:hover:bg-slate-800'
+            }`}
+          >
+            Lỗi khắc phục khi kiểm tra
+          </button>
+        </div>
+
+        <span className="hidden pb-1 text-[11px] text-slate-500 sm:inline xl:hidden dark:text-slate-400">
+          Ctrl + lăn chuột / chụm 2 ngón để thu phóng
+        </span>
       </div>
     </div>
   );

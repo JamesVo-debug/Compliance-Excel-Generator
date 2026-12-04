@@ -30,6 +30,7 @@ import {
 } from 'lucide-react';
 import { BulkNotepadImportModal } from './components/BulkNotepadImportModal';
 import { ChecklistView } from './components/ChecklistView';
+import { ClipboardBackupModal } from './components/ClipboardBackupModal';
 import { ConfirmModal } from './components/ConfirmModal';
 import { DictionaryModal } from './components/DictionaryModal';
 import { ExcelCarryOverModal } from './components/ExcelCarryOverModal';
@@ -102,6 +103,7 @@ import {
   loadFactoryDraftFromIndexedDB,
   saveDraftToIndexedDB,
   validateImportedDraft,
+  writeEmergencyDraftSync,
 } from './utils/storage';
 
 interface CropSession {
@@ -194,6 +196,7 @@ export default function App() {
   const [isBulkImportOpen, setIsBulkImportOpen] = useState(false);
   const [isCarryOverOpen, setIsCarryOverOpen] = useState(false);
   const [isDictionaryOpen, setIsDictionaryOpen] = useState(false);
+  const [isClipboardBackupOpen, setIsClipboardBackupOpen] = useState(false);
   const [undoStack, setUndoStack] = useState<UndoEntry[]>([]);
   const [toastCanUndo, setToastCanUndo] = useState(false);
   const [bulkFillSectionId, setBulkFillSectionId] = useState<string | null>(null);
@@ -262,13 +265,14 @@ export default function App() {
       ...targetDraft,
       updatedAt: Date.now(),
     };
+    writeEmergencyDraftSync(payload);
     saveDraftToIndexedDB(payload)
       .then(() => {
         setLastSavedAt(payload.updatedAt);
         setSaveError(null);
       })
       .catch(() => {
-        setSaveError('Không thể lưu vào IndexedDB');
+        setSaveError('Lưu vào bộ nhớ dự phòng (IndexedDB lỗi)');
       });
   }, []);
 
@@ -423,18 +427,22 @@ export default function App() {
     };
   }, []);
 
-  // Debounced auto-save to IndexedDB + immediate flush when iOS Safari backgrounds/locks screen
+  // Fast debounced auto-save + synchronous localStorage mirror when iOS Safari backgrounds/locks screen
   useEffect(() => {
     if (!isLoaded) return;
     const timer = window.setTimeout(() => {
       flushDraftNow(draft);
-    }, 450);
+    }, 200);
     return () => window.clearTimeout(timer);
   }, [draft, isLoaded, flushDraftNow]);
 
   useEffect(() => {
     if (!isLoaded) return;
     const flushOnHide = () => {
+      writeEmergencyDraftSync({
+        ...latestDraftRef.current,
+        updatedAt: Date.now(),
+      });
       flushDraftNow(latestDraftRef.current);
     };
     const onVisibilityChange = () => {
@@ -462,6 +470,7 @@ export default function App() {
         isBulkImportOpen ||
         isCarryOverOpen ||
         isDictionaryOpen ||
+        isClipboardBackupOpen ||
         confirmState.isOpen
       ) {
         return;
@@ -1373,15 +1382,15 @@ export default function App() {
       const text = await file.text();
       const parsed = JSON.parse(text) as unknown;
       if (!validateImportedDraft(parsed)) {
-        showToast('Tệp JSON không đúng định dạng báo cáo kiểm tra');
+        showToast('File Save không đúng định dạng báo cáo kiểm tra');
         return;
       }
       setDraft(parsed);
       const firstRow = parsed.sections[0]?.rows[0];
       setSelectedRowId(firstRow ? firstRow.id : null);
-      showToast('Đã nhập bản nháp thành công');
+      showToast('Đã Load lại tiến độ từ File Save');
     } catch {
-      showToast('Không thể đọc tệp JSON bản nháp');
+      showToast('Không thể đọc File Save đã chọn');
     }
   };
 
@@ -1808,6 +1817,17 @@ export default function App() {
               type="button"
               onClick={() => {
                 setIsNavDrawerOpen(false);
+                setIsClipboardBackupOpen(true);
+              }}
+              className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
+            >
+              <Save className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+              <span>Save / Load (Memory Card)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setIsNavDrawerOpen(false);
                 setIsDictionaryOpen(true);
               }}
               className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
@@ -2072,6 +2092,24 @@ export default function App() {
                       type="button"
                       onClick={() => {
                         setShowSettingsMenu(false);
+                        setIsClipboardBackupOpen(true);
+                      }}
+                      className="flex w-full items-start gap-2.5 border-t border-slate-100 px-3 py-2 text-left hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-800"
+                    >
+                      <Save className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                      <div>
+                        <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                          Save / Load nhanh (Memory Card)
+                        </div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                          Quick Save vào Clipboard hoặc Tệp chống mất bài
+                        </div>
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowSettingsMenu(false);
                         handleExportJsonDraft();
                       }}
                       className="flex w-full items-start gap-2.5 border-t border-slate-100 px-3 py-2 text-left hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-800"
@@ -2079,10 +2117,10 @@ export default function App() {
                       <Save className="mt-0.5 h-4 w-4 shrink-0 text-slate-600 dark:text-slate-300" />
                       <div>
                         <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                          Lưu bản nháp (.json)
+                          Save ra File lưu trữ
                         </div>
                         <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                          Tải tệp sao lưu toàn bộ biên bản
+                          Tải File Save chứa toàn bộ ảnh &amp; biên bản
                         </div>
                       </div>
                     </button>
@@ -2097,10 +2135,10 @@ export default function App() {
                       <FolderOpen className="mt-0.5 h-4 w-4 shrink-0 text-slate-600 dark:text-slate-300" />
                       <div>
                         <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                          Mở bản nháp (.json)
+                          Load từ File Save
                         </div>
                         <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                          Khôi phục từ tệp sao lưu .json
+                          Mở lại tiến độ từ File Save đã tải
                         </div>
                       </div>
                     </button>
@@ -2127,7 +2165,9 @@ export default function App() {
         className={
           activeTab === 'preview'
             ? 'mx-auto max-w-[1640px] px-1.5 py-2 sm:px-4 sm:py-3'
-            : 'mx-auto max-w-[1440px] px-3 py-4 sm:px-6 sm:py-5'
+            : activeTab === 'tour'
+              ? 'mx-auto max-w-[1440px] px-3 pt-2.5 pb-0 sm:px-6 sm:pt-4'
+              : 'mx-auto max-w-[1440px] px-3 py-4 sm:px-6 sm:py-5'
         }
       >
         {activeTab === 'editor' && (
@@ -2539,9 +2579,28 @@ export default function App() {
             dictionary={dictionary}
             composer={activeTourComposer}
             lastSavedAt={lastSavedAt}
+            saveError={saveError}
             isExporting={isExporting}
             onExportExcel={() => void handleExportExcel()}
+            onOpenClipboardBackup={() => setIsClipboardBackupOpen(true)}
             onUpdateComposer={handleUpdateTourComposer}
+            onUpdateSavedRow={(sectionId, rowId, patch) => {
+              setDraft((prev) => {
+                const next: InspectionReportDraft = {
+                  ...prev,
+                  sections: prev.sections.map((s) =>
+                    s.id === sectionId
+                      ? {
+                          ...s,
+                          rows: s.rows.map((r) => (r.id === rowId ? { ...r, ...patch } : r)),
+                        }
+                      : s,
+                  ),
+                };
+                flushDraftNow(next);
+                return next;
+              });
+            }}
             onCommitFinding={handleCommitTourFinding}
             onLearnCategory={handleLearnCategory}
             onLearnArea={handleLearnArea}
@@ -2600,6 +2659,20 @@ export default function App() {
           </footer>
         )}
       </main>
+
+      {/* Clipboard / File JSON Quick Backup & Restore Modal */}
+      <ClipboardBackupModal
+        isOpen={isClipboardBackupOpen}
+        draft={draft}
+        onRestoreDraft={(restored) => {
+          pushUndo('Load lại từ bản Save', latestDraftRef.current);
+          setDraft(restored);
+          flushDraftNow(restored);
+          setSelectedRowId(restored.sections[0]?.rows[0]?.id ?? null);
+          showToast('Đã Load lại toàn bộ tiến độ thành công', { canUndo: true });
+        }}
+        onClose={() => setIsClipboardBackupOpen(false)}
+      />
 
       {/* Excel Carry-Over Import Modal */}
       <ExcelCarryOverModal

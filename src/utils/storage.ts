@@ -1,10 +1,12 @@
 import { FACTORY_OPTIONS } from '../data/presets';
 import { InspectionReportDraft } from '../types/report';
+import { formatIsoToDdMmYyyy } from './dateHelpers';
 
 const DB_NAME = 'factory_compliance_report_db';
 const DB_VERSION = 1;
 const STORE_NAME = 'drafts';
 const ACTIVE_KEY = 'active_draft';
+const EMERGENCY_LS_KEY = 'factory_compliance_emergency_draft_v1';
 
 function factoryDraftKey(factoryId: string): string {
   return `factory_draft_${factoryId}`;
@@ -19,8 +21,11 @@ export interface FactoryDraftSummary {
   updatedAt: number;
 }
 
+let cachedDbPromise: Promise<IDBDatabase> | null = null;
+
 function openDatabase(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
+  if (cachedDbPromise) return cachedDbPromise;
+  cachedDbPromise = new Promise((resolve, reject) => {
     const request = indexedDB.open(DB_NAME, DB_VERSION);
     request.onupgradeneeded = () => {
       const db = request.result;
@@ -28,15 +33,96 @@ function openDatabase(): Promise<IDBDatabase> {
         db.createObjectStore(STORE_NAME);
       }
     };
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error ?? new Error('Không thể mở IndexedDB'));
+    request.onsuccess = () => {
+      const db = request.result;
+      db.onclose = () => {
+        cachedDbPromise = null;
+      };
+      db.onversionchange = () => {
+        db.close();
+        cachedDbPromise = null;
+      };
+      resolve(db);
+    };
+    request.onerror = () => {
+      cachedDbPromise = null;
+      reject(request.error ?? new Error('Không thể mở IndexedDB'));
+    };
   });
+  return cachedDbPromise;
+}
+
+/**
+ * Synchronous localStorage mirror so iOS Safari / Low Power Mode screen locks
+ * cannot drop the latest edits if the process freezes before async IndexedDB finishes.
+ */
+export function writeEmergencyDraftSync(draft: InspectionReportDraft): void {
+  try {
+    // 1. Try saving full draft first
+    localStorage.setItem(EMERGENCY_LS_KEY, JSON.stringify(draft));
+    return;
+  } catch {
+    // Likely QuotaExceededError (~5MB localStorage limit on iOS)
+  }
+
+  try {
+    // 2. Retry without redundant stagingPhotos (keep all section finding images)
+    const compact: InspectionReportDraft = {
+      ...draft,
+      stagingPhotos: [],
+    };
+    localStorage.setItem(EMERGENCY_LS_KEY, JSON.stringify(compact));
+    return;
+  } catch {
+    // Still over 5MB quota
+  }
+
+  try {
+    // 3. Last-resort text-only mirror so descriptions, areas, notes never vanish
+    const textOnly: InspectionReportDraft = {
+      ...draft,
+      stagingPhotos: [],
+      sections: draft.sections.map((s) => ({
+        ...s,
+        rows: s.rows.map((r) => ({ ...r, images: [] })),
+      })),
+      tourComposer: draft.tourComposer
+        ? { ...draft.tourComposer, images: [] }
+        : undefined,
+    };
+    localStorage.setItem(EMERGENCY_LS_KEY, JSON.stringify(textOnly));
+  } catch {
+    // Ignore storage lock in restricted contexts
+  }
+}
+
+function readEmergencyDraftSync(): InspectionReportDraft | null {
+  try {
+    const raw = localStorage.getItem(EMERGENCY_LS_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as unknown;
+    return validateImportedDraft(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function countDraftImages(d: InspectionReportDraft): number {
+  return (
+    d.sections.reduce(
+      (acc, s) => acc + s.rows.reduce((ra, r) => ra + r.images.length, 0),
+      0,
+    ) + (d.tourComposer?.images.length ?? 0)
+  );
 }
 
 export async function loadDraftFromIndexedDB(): Promise<InspectionReportDraft | null> {
+  const emergency = readEmergencyDraftSync();
+  let idbDraft: InspectionReportDraft | null = null;
+
   try {
     const db = await openDatabase();
-    return await new Promise((resolve, reject) => {
+    idbDraft = await new Promise((resolve, reject) => {
       const tx = db.transaction(STORE_NAME, 'readonly');
       const store = tx.objectStore(STORE_NAME);
       const req = store.get(ACTIVE_KEY);
@@ -45,14 +131,49 @@ export async function loadDraftFromIndexedDB(): Promise<InspectionReportDraft | 
         resolve(value ?? null);
       };
       req.onerror = () => reject(req.error ?? new Error('Lỗi đọc bản nháp'));
-      tx.oncomplete = () => db.close();
     });
   } catch {
-    return null;
+    idbDraft = null;
   }
+
+  if (!idbDraft) return emergency;
+  if (!emergency) return idbDraft;
+
+  // Prefer whichever snapshot has the newer updatedAt; if emergency was text-only fallback,
+  // avoid throwing away IndexedDB images if findings count didn't change
+  if ((emergency.updatedAt || 0) > (idbDraft.updatedAt || 0)) {
+    const emergencyImgs = countDraftImages(emergency);
+    const idbImgs = countDraftImages(idbDraft);
+    if (emergencyImgs === 0 && idbImgs > 0) {
+      const idbRowImageMap = new Map<string, typeof idbDraft.sections[0]['rows'][0]['images']>();
+      for (const s of idbDraft.sections) {
+        for (const r of s.rows) {
+          if (r.images.length > 0) idbRowImageMap.set(r.id, r.images);
+        }
+      }
+      return {
+        ...emergency,
+        stagingPhotos:
+          emergency.stagingPhotos.length > 0
+            ? emergency.stagingPhotos
+            : idbDraft.stagingPhotos,
+        sections: emergency.sections.map((s) => ({
+          ...s,
+          rows: s.rows.map((r) => ({
+            ...r,
+            images: r.images.length > 0 ? r.images : (idbRowImageMap.get(r.id) ?? []),
+          })),
+        })),
+      };
+    }
+    return emergency;
+  }
+
+  return idbDraft;
 }
 
 export async function saveDraftToIndexedDB(draft: InspectionReportDraft): Promise<void> {
+  writeEmergencyDraftSync(draft);
   const db = await openDatabase();
   const facId = draft.factoryId || FACTORY_OPTIONS[0].id;
   return new Promise((resolve, reject) => {
@@ -62,11 +183,9 @@ export async function saveDraftToIndexedDB(draft: InspectionReportDraft): Promis
     // Also persist a dedicated per-factory snapshot
     store.put(draft, factoryDraftKey(facId));
     tx.oncomplete = () => {
-      db.close();
       resolve();
     };
     tx.onerror = () => {
-      db.close();
       reject(tx.error ?? new Error('Lỗi lưu bản nháp'));
     };
   });
@@ -86,7 +205,6 @@ export async function loadFactoryDraftFromIndexedDB(
         resolve(value ?? null);
       };
       req.onerror = () => reject(req.error ?? new Error('Lỗi đọc bản nháp nhà máy'));
-      tx.oncomplete = () => db.close();
     });
   } catch {
     return null;
@@ -135,7 +253,6 @@ export async function listFactoryDraftSummaries(): Promise<FactoryDraftSummary[]
           }
         };
       }
-      tx.oncomplete = () => db.close();
     });
   } catch {
     return [];
@@ -143,6 +260,11 @@ export async function listFactoryDraftSummaries(): Promise<FactoryDraftSummary[]
 }
 
 export async function clearDraftFromIndexedDB(): Promise<void> {
+  try {
+    localStorage.removeItem(EMERGENCY_LS_KEY);
+  } catch {
+    // ignore
+  }
   const db = await openDatabase();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readwrite');
@@ -150,7 +272,6 @@ export async function clearDraftFromIndexedDB(): Promise<void> {
     const req = store.delete(ACTIVE_KEY);
     req.onsuccess = () => resolve();
     req.onerror = () => reject(req.error ?? new Error('Lỗi xóa bản nháp'));
-    tx.oncomplete = () => db.close();
   });
 }
 
@@ -161,4 +282,139 @@ export function validateImportedDraft(raw: unknown): raw is InspectionReportDraf
   if (!Array.isArray(candidate.sections)) return false;
   if (!Array.isArray(candidate.checklist)) return false;
   return true;
+}
+
+/**
+ * Serializes the active draft into a compact JSON string for Clipboard backup.
+ * Deduplicates staging photos whose dataUrl is already stored inside finding rows
+ * to cut clipboard payload size roughly in half without losing any report photos.
+ */
+export function buildClipboardBackupJson(
+  draft: InspectionReportDraft,
+  options?: { textOnly?: boolean },
+): {
+  json: string;
+  sizeBytes: number;
+  issueCount: number;
+  imageCount: number;
+} {
+  const issueCount = draft.sections.reduce((acc, s) => acc + s.rows.length, 0);
+
+  if (options?.textOnly) {
+    const lite: InspectionReportDraft = {
+      ...draft,
+      stagingPhotos: [],
+      sections: draft.sections.map((s) => ({
+        ...s,
+        rows: s.rows.map((r) => ({ ...r, images: [] })),
+      })),
+      tourComposer: draft.tourComposer
+        ? { ...draft.tourComposer, images: [] }
+        : undefined,
+    };
+    const json = JSON.stringify(lite);
+    return {
+      json,
+      sizeBytes: new Blob([json]).size,
+      issueCount,
+      imageCount: 0,
+    };
+  }
+
+  const usedSourceIds = new Set<string>();
+  let imageCount = 0;
+  for (const s of draft.sections) {
+    for (const r of s.rows) {
+      imageCount += r.images.length;
+      for (const im of r.images) {
+        if (im.sourceId) usedSourceIds.add(im.sourceId);
+      }
+    }
+  }
+  if (draft.tourComposer) {
+    imageCount += draft.tourComposer.images.length;
+    for (const im of draft.tourComposer.images) {
+      if (im.sourceId) usedSourceIds.add(im.sourceId);
+    }
+  }
+
+  // Keep only staging photos that aren't already duplicated inside rows/composer
+  const unattachedStaging = draft.stagingPhotos.filter(
+    (st) => !usedSourceIds.has(st.id),
+  );
+
+  const payload: InspectionReportDraft = {
+    ...draft,
+    stagingPhotos: unattachedStaging,
+  };
+  const json = JSON.stringify(payload);
+  return {
+    json,
+    sizeBytes: new Blob([json]).size,
+    issueCount,
+    imageCount,
+  };
+}
+
+export function parseClipboardBackupJson(rawText: string): {
+  draft: InspectionReportDraft;
+  issueCount: number;
+  imageCount: number;
+} | null {
+  const trimmed = rawText.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = JSON.parse(trimmed) as unknown;
+    if (!validateImportedDraft(parsed)) return null;
+    const cleaned = {
+      ...parsed,
+      stagingPhotos: Array.isArray(parsed.stagingPhotos) ? parsed.stagingPhotos : [],
+      updatedAt: Date.now(),
+    } as InspectionReportDraft & { isSample?: boolean };
+    delete cleaned.isSample;
+
+    const issueCount = cleaned.sections.reduce((acc, s) => acc + s.rows.length, 0);
+    const imageCount = countDraftImages(cleaned);
+    return { draft: cleaned, issueCount, imageCount };
+  } catch {
+    return null;
+  }
+}
+
+export async function shareOrDownloadJsonDraft(
+  draft: InspectionReportDraft,
+): Promise<'shared' | 'downloaded'> {
+  const json = JSON.stringify(draft, null, 2);
+  const filename = `Factory_tour_${formatIsoToDdMmYyyy(draft.inspectionDateIso)}_backup.json`;
+  const blob = new Blob([json], { type: 'application/json' });
+  const file = new File([blob], filename, { type: 'application/json' });
+
+  if (
+    typeof navigator !== 'undefined' &&
+    typeof navigator.share === 'function' &&
+    typeof navigator.canShare === 'function' &&
+    navigator.canShare({ files: [file] })
+  ) {
+    try {
+      await navigator.share({
+        files: [file],
+        title: filename,
+      });
+      return 'shared';
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') {
+        throw err;
+      }
+    }
+  }
+
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return 'downloaded';
 }

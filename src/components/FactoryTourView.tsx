@@ -3,11 +3,14 @@ import {
   Camera,
   CheckCircle2,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ChevronUp,
   Crop,
   MapPin,
   Mic,
   Plus,
+  Save,
   Share,
   SlidersHorizontal,
   Sparkles,
@@ -38,12 +41,15 @@ interface FactoryTourViewProps {
   dictionary: ComplianceDictionary;
   composer: TourPendingComposer;
   lastSavedAt: number | null;
+  saveError?: string | null;
   isExporting?: boolean;
   onExportExcel: () => void;
+  onOpenClipboardBackup: () => void;
   onUpdateComposer: (
     updater: (prev: TourPendingComposer) => TourPendingComposer,
     immediateSave?: boolean,
   ) => void;
+  onUpdateSavedRow: (sectionId: string, rowId: string, patch: Partial<FindingRow>) => void;
   onCommitFinding: (
     sectionId: string,
     row: FindingRow,
@@ -123,9 +129,12 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
   dictionary,
   composer,
   lastSavedAt,
+  saveError = null,
   isExporting = false,
   onExportExcel,
+  onOpenClipboardBackup,
   onUpdateComposer,
+  onUpdateSavedRow,
   onCommitFinding,
   onLearnCategory,
   onLearnArea,
@@ -138,12 +147,27 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
   const galleryInputRef = useRef<HTMLInputElement | null>(null);
   const stagedBatchRef = useRef<StagingPhoto[]>([]);
 
+  const [editingRowId, setEditingRowId] = useState<string | null>(null);
   const [isProcessingPhoto, setIsProcessingPhoto] = useState(false);
   const [showAreaPicker, setShowAreaPicker] = useState(false);
   const [showOptionsDrawer, setShowOptionsDrawer] = useState(false);
   const [showSavedDrawer, setShowSavedDrawer] = useState(false);
   const [customCategoryInput, setCustomCategoryInput] = useState('');
   const [showCustomCategoryBox, setShowCustomCategoryBox] = useState(false);
+
+  // Strict deliberate swipe navigation state (anti-sweaty-hand / anti-scroll)
+  const swipeTouchRef = useRef<{
+    startX: number;
+    startY: number;
+    lastX: number;
+    maxYDrift: number;
+    startTime: number;
+    isCancelled: boolean;
+  } | null>(null);
+  const [swipeHint, setSwipeHint] = useState<{
+    direction: 'prev' | 'next';
+    ready: boolean;
+  } | null>(null);
 
   // Native Speech-to-Text state (default: Vietnamese)
   const speechCtor = useMemo(() => getSpeechRecognitionCtor(), []);
@@ -291,14 +315,22 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
             .join(' ')
             .trim();
           if (captured) {
-            onUpdateComposer(
-              (prev) => ({
-                ...prev,
-                details: appendSpeechTranscript(prev.details, captured),
-                updatedAt: Date.now(),
-              }),
-              true,
-            );
+            const targetRow = editingRowRef.current;
+            const targetSec = activeSectionRef.current;
+            if (targetRow && targetSec) {
+              onUpdateSavedRow(targetSec.id, targetRow.id, {
+                details: appendSpeechTranscript(targetRow.details, captured),
+              });
+            } else {
+              onUpdateComposer(
+                (prev) => ({
+                  ...prev,
+                  details: appendSpeechTranscript(prev.details, captured),
+                  updatedAt: Date.now(),
+                }),
+                true,
+              );
+            }
           }
         }
         sessionFinalRef.current = '';
@@ -351,6 +383,51 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
     [sections, composer.sectionId],
   );
 
+  const savedRows = activeSection?.rows ?? [];
+  const savedRowsCount = savedRows.length;
+  const editingIdx = useMemo(() => {
+    if (!editingRowId) return -1;
+    return savedRows.findIndex((r) => r.id === editingRowId);
+  }, [editingRowId, savedRows]);
+
+  const editingRow = editingIdx >= 0 ? savedRows[editingIdx] : null;
+
+  useEffect(() => {
+    if (editingRowId && editingIdx === -1) {
+      setEditingRowId(null);
+    }
+  }, [editingRowId, editingIdx]);
+
+  // Refs so SpeechRecognition onend callback always sees the latest target row/section
+  const activeSectionRef = useRef(activeSection);
+  activeSectionRef.current = activeSection;
+  const editingRowRef = useRef(editingRow);
+  editingRowRef.current = editingRow;
+
+  const activeCategory = editingRow ? editingRow.category : composer.category;
+  const activeArea = editingRow ? editingRow.area : composer.area;
+  const activeDetails = editingRow ? editingRow.details : composer.details;
+  const activeNotes = editingRow ? editingRow.notes : composer.notes;
+  const activeImages = editingRow ? editingRow.images : composer.images;
+
+  const updateActiveIssueFields = (
+    patch: Partial<Pick<FindingRow, 'category' | 'area' | 'details' | 'notes' | 'images'>>,
+    immediateSave = true,
+  ) => {
+    if (editingRow && activeSection) {
+      onUpdateSavedRow(activeSection.id, editingRow.id, patch);
+    } else {
+      onUpdateComposer(
+        (prev) => ({
+          ...prev,
+          ...patch,
+          updatedAt: Date.now(),
+        }),
+        immediateSave,
+      );
+    }
+  };
+
   const quickAreaOptions = useMemo(() => {
     const seen = new Set<string>();
     const list: string[] = [];
@@ -379,7 +456,7 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
       const clean = tpl.trim();
       if (!clean || seen.has(clean.toLowerCase())) continue;
       seen.add(clean.toLowerCase());
-      const inferred = inferCategoryWithReason(composer.area, clean, dictionary);
+      const inferred = inferCategoryWithReason(activeArea, clean, dictionary);
       items.push({
         label: clean.length > 36 ? `${clean.slice(0, 34)}…` : clean,
         text: clean,
@@ -388,18 +465,18 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
       if (items.length >= 8) break;
     }
     return items;
-  }, [dictionary, composer.area]);
+  }, [dictionary, activeArea]);
 
   const liveRewritePreview = useMemo(() => {
-    const clean = composer.details.trim();
-    if (!clean || !composer.autoRewrite) return null;
-    const ruleHit = matchPhraseRewriteRule(composer.area, clean, dictionary);
+    const clean = activeDetails.trim();
+    if (!clean || !composer.autoRewrite || editingRow) return null;
+    const ruleHit = matchPhraseRewriteRule(activeArea, clean, dictionary);
     return ruleHit ? ruleHit.rule.rewriteDetails : null;
-  }, [composer.area, composer.details, composer.autoRewrite, dictionary]);
+  }, [activeArea, activeDetails, composer.autoRewrite, editingRow, dictionary]);
 
   const handleCaptureFiles = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
-    const remainingSlots = Math.max(0, 3 - composer.images.length);
+    const remainingSlots = Math.max(0, 3 - activeImages.length);
     if (remainingSlots === 0) return;
 
     const picked = Array.from(files).slice(0, remainingSlots);
@@ -412,28 +489,29 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
         addedCropped.push(pair.croppedImage);
         addedStaged.push(pair.stagingPhoto);
       }
-      stagedBatchRef.current = [...stagedBatchRef.current, ...addedStaged];
-
-      onUpdateComposer(
-        (prev) => ({
-          ...prev,
-          images: [...prev.images, ...addedCropped].slice(0, 3),
-          updatedAt: Date.now(),
-        }),
-        true,
-      );
+      if (editingRow && activeSection) {
+        onUpdateSavedRow(activeSection.id, editingRow.id, {
+          images: [...editingRow.images, ...addedCropped].slice(0, 3),
+        });
+      } else {
+        stagedBatchRef.current = [...stagedBatchRef.current, ...addedStaged];
+        onUpdateComposer(
+          (prev) => ({
+            ...prev,
+            images: [...prev.images, ...addedCropped].slice(0, 3),
+            updatedAt: Date.now(),
+          }),
+          true,
+        );
+      }
     } finally {
       setIsProcessingPhoto(false);
     }
   };
 
-  const handleRemoveComposerImage = (imgId: string) => {
-    onUpdateComposer(
-      (prev) => ({
-        ...prev,
-        images: prev.images.filter((im) => im.id !== imgId),
-        updatedAt: Date.now(),
-      }),
+  const handleRemoveActiveImage = (imgId: string) => {
+    updateActiveIssueFields(
+      { images: activeImages.filter((im) => im.id !== imgId) },
       true,
     );
   };
@@ -442,6 +520,20 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
     if (!activeSection) return;
     if (isListening) {
       handleStopListening();
+    }
+
+    if (editingRow) {
+      // Finalize normalization/category if needed and switch to a fresh Lỗi mới
+      const normalizedArea = editingRow.area.trim()
+        ? normalizeAreaName(editingRow.area.trim(), dictionary)
+        : '';
+      if (normalizedArea && normalizedArea !== editingRow.area) {
+        onLearnArea(normalizedArea);
+        onUpdateSavedRow(activeSection.id, editingRow.id, { area: normalizedArea });
+      }
+      setEditingRowId(null);
+      setShowAreaPicker(false);
+      return;
     }
 
     const normalizedArea = composer.area.trim()
@@ -496,9 +588,14 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
     setShowAreaPicker(false);
   };
 
-  const handleClearComposer = () => {
+  const handleClearOrExitEdit = () => {
     if (isListening) {
       handleCancelListening();
+    }
+    if (editingRow) {
+      setEditingRowId(null);
+      setShowAreaPicker(false);
+      return;
     }
     stagedBatchRef.current = [];
     onUpdateComposer(
@@ -513,6 +610,37 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
     );
   };
 
+  const canGoPrev = editingRow ? editingIdx > 0 : savedRowsCount > 0;
+  const canGoNext = editingRow !== null;
+
+  const handleGoPrevIssue = () => {
+    if (!canGoPrev || savedRowsCount === 0) return;
+    if (isListening) handleStopListening();
+    setShowAreaPicker(false);
+    if (!editingRow) {
+      setEditingRowId(savedRows[savedRowsCount - 1].id);
+    } else if (editingIdx > 0) {
+      setEditingRowId(savedRows[editingIdx - 1].id);
+    }
+  };
+
+  const handleGoNextIssue = () => {
+    if (!canGoNext) return;
+    if (isListening) handleStopListening();
+    setShowAreaPicker(false);
+    if (editingIdx >= 0 && editingIdx < savedRowsCount - 1) {
+      setEditingRowId(savedRows[editingIdx + 1].id);
+    } else {
+      setEditingRowId(null);
+    }
+  };
+
+  const handleSwitchToNewComposer = () => {
+    if (isListening) handleStopListening();
+    setShowAreaPicker(false);
+    setEditingRowId(null);
+  };
+
   const recentRows = useMemo(() => {
     if (!activeSection) return [];
     return activeSection.rows
@@ -520,13 +648,189 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
       .reverse();
   }, [activeSection]);
 
-  const canSave = Boolean(
-    composer.details.trim() || composer.images.length > 0,
-  );
-  const canClear = canSave || isListening;
+  const canSave = editingRow
+    ? true
+    : Boolean(composer.details.trim() || composer.images.length > 0);
+  const canClear = editingRow ? true : canSave || isListening;
+
+  const isSwipeBlockedTarget = (target: EventTarget | null): boolean => {
+    if (!(target instanceof Element)) return false;
+    return Boolean(
+      target.closest(
+        'textarea, input, select, button, a, label, [contenteditable="true"], [data-no-swipe="true"]',
+      ),
+    );
+  };
+
+  const resetSwipeTracking = () => {
+    swipeTouchRef.current = null;
+    setSwipeHint(null);
+  };
+
+  const handleContainerTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (e.touches.length !== 1) {
+      resetSwipeTracking();
+      return;
+    }
+    if (
+      isListening ||
+      showOptionsDrawer ||
+      showSavedDrawer ||
+      showAreaPicker ||
+      isProcessingPhoto
+    ) {
+      resetSwipeTracking();
+      return;
+    }
+    if (isSwipeBlockedTarget(e.target)) {
+      resetSwipeTracking();
+      return;
+    }
+    const touch = e.touches[0];
+    // Avoid fighting iOS Safari system edge back/forward swipe
+    if (touch.clientX < 18 || touch.clientX > window.innerWidth - 18) {
+      resetSwipeTracking();
+      return;
+    }
+    swipeTouchRef.current = {
+      startX: touch.clientX,
+      startY: touch.clientY,
+      lastX: touch.clientX,
+      maxYDrift: 0,
+      startTime: performance.now(),
+      isCancelled: false,
+    };
+    setSwipeHint(null);
+  };
+
+  const handleContainerTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
+    const tracker = swipeTouchRef.current;
+    if (!tracker || tracker.isCancelled) return;
+    if (e.touches.length !== 1) {
+      tracker.isCancelled = true;
+      setSwipeHint(null);
+      return;
+    }
+    const touch = e.touches[0];
+    const dy = Math.abs(touch.clientY - tracker.startY);
+    if (dy > tracker.maxYDrift) {
+      tracker.maxYDrift = dy;
+    }
+    // Cancel immediately if vertical drift suggests scrolling or clumsy hand tilt
+    if (tracker.maxYDrift > 44) {
+      tracker.isCancelled = true;
+      setSwipeHint(null);
+      return;
+    }
+
+    tracker.lastX = touch.clientX;
+    const dx = touch.clientX - tracker.startX;
+    const absDx = Math.abs(dx);
+    const minSwipeDistance = Math.max(110, Math.round(window.innerWidth * 0.28));
+
+    if (absDx >= 56 && absDx >= tracker.maxYDrift * 2.2) {
+      const direction: 'prev' | 'next' = dx > 0 ? 'prev' : 'next';
+      const allowed = direction === 'prev' ? canGoPrev : canGoNext;
+      if (!allowed) {
+        setSwipeHint(null);
+        return;
+      }
+      const ready =
+        absDx >= minSwipeDistance && absDx >= tracker.maxYDrift * 2.4;
+      setSwipeHint((prev) =>
+        prev && prev.direction === direction && prev.ready === ready
+          ? prev
+          : { direction, ready },
+      );
+    } else if (swipeHint) {
+      setSwipeHint(null);
+    }
+  };
+
+  const handleContainerTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+    const tracker = swipeTouchRef.current;
+    swipeTouchRef.current = null;
+    setSwipeHint(null);
+
+    if (!tracker || tracker.isCancelled) return;
+    if (
+      isListening ||
+      showOptionsDrawer ||
+      showSavedDrawer ||
+      showAreaPicker ||
+      isProcessingPhoto
+    ) {
+      return;
+    }
+
+    const endTouch = e.changedTouches[0];
+    const finalX = endTouch ? endTouch.clientX : tracker.lastX;
+    const finalY = endTouch ? endTouch.clientY : tracker.startY;
+    const maxY = Math.max(tracker.maxYDrift, Math.abs(finalY - tracker.startY));
+    const dx = finalX - tracker.startX;
+    const absDx = Math.abs(dx);
+    const elapsedMs = performance.now() - tracker.startTime;
+    const velocityPxPerMs = elapsedMs > 0 ? absDx / elapsedMs : 0;
+    const minSwipeDistance = Math.max(110, Math.round(window.innerWidth * 0.28));
+
+    const isDeliberateSwipe =
+      elapsedMs >= 80 &&
+      elapsedMs <= 680 &&
+      maxY <= 44 &&
+      absDx >= minSwipeDistance &&
+      absDx >= maxY * 2.4 &&
+      velocityPxPerMs >= 0.28;
+
+    if (!isDeliberateSwipe) return;
+
+    if (dx > 0 && canGoPrev) {
+      handleGoPrevIssue();
+    } else if (dx < 0 && canGoNext) {
+      handleGoNextIssue();
+    }
+  };
 
   return (
-    <div className="mx-auto flex min-h-[calc(100dvh-7.5rem)] max-w-lg flex-col justify-between gap-3 pb-2">
+    <div
+      onTouchStart={handleContainerTouchStart}
+      onTouchMove={handleContainerTouchMove}
+      onTouchEnd={handleContainerTouchEnd}
+      onTouchCancel={resetSwipeTracking}
+      className="mx-auto flex max-w-lg flex-col gap-3 pb-20"
+    >
+      {swipeHint && (
+        <div className="pointer-events-none fixed inset-x-0 top-16 z-40 flex justify-center px-4">
+          <div
+            className={`inline-flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs font-semibold shadow-md backdrop-blur-sm transition-colors ${
+              swipeHint.ready
+                ? 'border-emerald-500 bg-emerald-600/95 text-white'
+                : 'border-slate-300 bg-white/95 text-slate-700 dark:border-slate-700 dark:bg-slate-900/95 dark:text-slate-200'
+            }`}
+          >
+            {swipeHint.direction === 'prev' ? (
+              <>
+                <ChevronLeft className="h-3.5 w-3.5" />
+                <span>
+                  {swipeHint.ready
+                    ? 'Thả tay để quay lại lỗi trước'
+                    : 'Vuốt mạnh hơn để quay lại lỗi trước'}
+                </span>
+              </>
+            ) : (
+              <>
+                <span>
+                  {swipeHint.ready
+                    ? editingRow && editingIdx === savedRowsCount - 1
+                      ? 'Thả tay để sang tạo lỗi mới'
+                      : 'Thả tay để sang lỗi tiếp theo'
+                    : 'Vuốt mạnh hơn để sang lỗi tiếp theo'}
+                </span>
+                <ChevronRight className="h-3.5 w-3.5" />
+              </>
+            )}
+          </div>
+        </div>
+      )}
       {/* Hidden native camera & gallery pickers */}
       <input
         ref={cameraInputRef}
@@ -558,22 +862,28 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
           <button
             type="button"
             disabled={!canClear}
-            onClick={handleClearComposer}
+            onClick={handleClearOrExitEdit}
             className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-600 transition-colors hover:bg-slate-100 disabled:opacity-35 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
-            aria-label="Xóa nháp đang nhập"
-            title="Xóa nháp hiện tại"
+            aria-label={editingRow ? 'Quay lại tạo lỗi mới' : 'Xóa nháp đang nhập'}
+            title={editingRow ? 'Quay lại tạo lỗi mới' : 'Xóa nháp hiện tại'}
           >
             <X className="h-4 w-4" />
           </button>
 
           <div className="min-w-0 text-center">
             <h2 className="text-base font-bold tracking-tight text-slate-900 dark:text-slate-100">
-              Ghi nhận lỗi
+              {editingRow ? `Bổ sung lỗi #${editingIdx + 1}` : 'Ghi nhận lỗi'}
             </h2>
-            {lastSavedAt && (
-              <p className="font-mono-tabular text-[11px] text-slate-400 dark:text-slate-500">
-                Đã lưu {formatTimestampTime(lastSavedAt)}
+            {saveError ? (
+              <p className="text-[11px] font-medium text-red-600 dark:text-red-400">
+                {saveError}
               </p>
+            ) : (
+              lastSavedAt && (
+                <p className="font-mono-tabular text-[11px] text-slate-400 dark:text-slate-500">
+                  Đã lưu {formatTimestampTime(lastSavedAt)}
+                </p>
+              )
             )}
           </div>
 
@@ -586,7 +896,7 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
               title="Phân loại, Ghi chú, Giữ sáng màn hình"
             >
               <SlidersHorizontal className="h-4 w-4" />
-              {(composer.category || composer.notes.trim() || keepScreenAwake) && (
+              {(activeCategory || activeNotes.trim() || keepScreenAwake) && (
                 <span className="absolute top-2 right-2 h-2 w-2 rounded-full bg-emerald-500" />
               )}
             </button>
@@ -601,9 +911,63 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
                   : 'bg-slate-200 text-slate-400 dark:bg-slate-800 dark:text-slate-500'
               }`}
             >
-              Lưu
+              {editingRow ? 'Xong' : 'Lưu'}
             </button>
           </div>
+        </div>
+
+        {/* 1.5. Round Arrow Navigation Bar between Saved Issues & New Composer */}
+        <div className="flex items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white px-2.5 py-1.5 shadow-2xs dark:border-slate-800 dark:bg-slate-900">
+          <button
+            type="button"
+            disabled={!canGoPrev}
+            onClick={handleGoPrevIssue}
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-slate-200 bg-slate-50 text-slate-700 transition-colors hover:bg-slate-100 disabled:opacity-30 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+            aria-label="Xem lại lỗi trước"
+            title="Quay lại lỗi trước để bổ sung"
+          >
+            <ChevronLeft className="h-4 w-4" />
+          </button>
+
+          <div className="flex min-w-0 flex-1 items-center justify-center gap-2 text-center">
+            {editingRow ? (
+              <>
+                <span className="font-mono-tabular truncate rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-bold text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
+                  Lỗi #{editingIdx + 1} / {savedRowsCount}
+                </span>
+                <button
+                  type="button"
+                  onClick={handleSwitchToNewComposer}
+                  className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-emerald-600 px-2.5 py-0.5 text-[11px] font-bold text-white hover:bg-emerald-700"
+                >
+                  <Plus className="h-3 w-3" />
+                  Mới
+                </button>
+              </>
+            ) : (
+              <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+                Lỗi mới{' '}
+                <span className="font-mono-tabular font-normal text-slate-400 dark:text-slate-500">
+                  ({savedRowsCount > 0 ? `đã lưu ${savedRowsCount}` : 'chưa có lỗi'})
+                </span>
+              </span>
+            )}
+          </div>
+
+          <button
+            type="button"
+            disabled={!canGoNext}
+            onClick={handleGoNextIssue}
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-slate-200 bg-slate-50 text-slate-700 transition-colors hover:bg-slate-100 disabled:opacity-30 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+            aria-label="Lỗi tiếp theo"
+            title={
+              editingRow && editingIdx === savedRowsCount - 1
+                ? 'Sang tạo lỗi mới'
+                : 'Lỗi tiếp theo'
+            }
+          >
+            <ChevronRight className="h-4 w-4" />
+          </button>
         </div>
 
         {/* 2. Compact Photo Capture Strip */}
@@ -618,16 +982,19 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
               </span>
             ) : (
               <span className="font-mono-tabular text-xs text-slate-400 dark:text-slate-500">
-                {composer.images.length}/3
+                {activeImages.length}/3
               </span>
             )}
           </div>
 
-          <div className="flex items-center gap-2.5 overflow-x-auto pb-0.5 no-scrollbar">
+          <div
+            data-no-swipe="true"
+            className="flex items-center gap-2.5 overflow-x-auto pb-0.5 no-scrollbar"
+          >
             {/* Primary 1-Tap Camera Button */}
             <button
               type="button"
-              disabled={isProcessingPhoto || composer.images.length >= 3}
+              disabled={isProcessingPhoto || activeImages.length >= 3}
               onClick={() => cameraInputRef.current?.click()}
               className="flex h-20 w-20 shrink-0 flex-col items-center justify-center gap-1 rounded-xl border border-slate-200 bg-slate-100 text-slate-700 transition-colors hover:bg-slate-200 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
               aria-label="Chụp ảnh lỗi"
@@ -638,7 +1005,7 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
             </button>
 
             {/* Attached Thumbnails (tap to Khoanh đỏ, X to remove) */}
-            {composer.images.map((img, idx) => (
+            {activeImages.map((img, idx) => (
               <div
                 key={img.id}
                 className="relative h-20 w-20 shrink-0 overflow-hidden rounded-xl border border-slate-200 bg-slate-100 dark:border-slate-700 dark:bg-slate-950"
@@ -646,13 +1013,19 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
                 <img
                   src={img.dataUrl}
                   alt={`Ảnh ${idx + 1}`}
-                  onClick={() => onEditComposerImage(img)}
+                  onClick={() => {
+                    if (editingRow && activeSection) {
+                      onEditSavedRowImage(activeSection.id, editingRow.id, img);
+                    } else {
+                      onEditComposerImage(img);
+                    }
+                  }}
                   className="h-full w-full cursor-pointer object-cover"
                   title="Chạm để khoanh đỏ / cắt ảnh"
                 />
                 <button
                   type="button"
-                  onClick={() => handleRemoveComposerImage(img.id)}
+                  onClick={() => handleRemoveActiveImage(img.id)}
                   className="absolute top-1 right-1 flex h-5 w-5 items-center justify-center rounded-full bg-slate-950/75 text-white hover:bg-red-600"
                   aria-label="Xóa ảnh"
                 >
@@ -660,7 +1033,13 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => onEditComposerImage(img)}
+                  onClick={() => {
+                    if (editingRow && activeSection) {
+                      onEditSavedRowImage(activeSection.id, editingRow.id, img);
+                    } else {
+                      onEditComposerImage(img);
+                    }
+                  }}
                   className="absolute right-1 bottom-1 flex h-5 w-5 items-center justify-center rounded bg-slate-950/70 text-white"
                   aria-label="Khoanh đỏ ảnh"
                 >
@@ -670,7 +1049,7 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
             ))}
 
             {/* Secondary Gallery "+" Tile */}
-            {composer.images.length < 3 && (
+            {activeImages.length < 3 && (
               <button
                 type="button"
                 disabled={isProcessingPhoto}
@@ -696,7 +1075,7 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
             <div className="flex min-w-0 items-center gap-2.5">
               <MapPin className="h-4 w-4 shrink-0 text-slate-400 dark:text-slate-500" />
               <span className="truncate text-sm font-semibold text-slate-900 dark:text-slate-100">
-                {composer.area.trim() ? `Khu vực: ${composer.area}` : 'Chọn khu vực...'}
+                {activeArea.trim() ? `Khu vực: ${activeArea}` : 'Chọn khu vực...'}
               </span>
             </div>
             {showAreaPicker ? (
@@ -710,42 +1089,29 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
             <div className="space-y-2.5 border-t border-slate-100 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-950/50">
               <input
                 type="text"
-                value={composer.area}
+                value={activeArea}
                 onChange={(e) =>
-                  onUpdateComposer(
-                    (prev) => ({
-                      ...prev,
-                      area: e.target.value,
-                      updatedAt: Date.now(),
-                    }),
-                    false,
-                  )
+                  updateActiveIssueFields({ area: e.target.value }, false)
                 }
                 onBlur={() => {
-                  const clean = composer.area.trim();
+                  const clean = activeArea.trim();
                   if (!clean) return;
                   const normalized = normalizeAreaName(clean, dictionary);
                   onLearnArea(normalized);
-                  onUpdateComposer(
-                    (prev) => ({ ...prev, area: normalized, updatedAt: Date.now() }),
-                    true,
-                  );
+                  updateActiveIssueFields({ area: normalized }, true);
                 }}
                 placeholder="Nhập tên khu vực (VD: Tổ cắt, Xưởng may...)"
                 className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-base text-slate-900 placeholder:text-slate-400 focus:border-slate-900 focus:outline-none sm:text-sm dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
               />
               <div className="flex flex-wrap gap-1.5">
                 {quickAreaOptions.map((area) => {
-                  const active = composer.area.trim().toLowerCase() === area.toLowerCase();
+                  const active = activeArea.trim().toLowerCase() === area.toLowerCase();
                   return (
                     <button
                       key={area}
                       type="button"
                       onClick={() => {
-                        onUpdateComposer(
-                          (prev) => ({ ...prev, area, updatedAt: Date.now() }),
-                          true,
-                        );
+                        updateActiveIssueFields({ area }, true);
                         setShowAreaPicker(false);
                       }}
                       className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors ${
@@ -820,21 +1186,20 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
           <textarea
             id="tour-details"
             rows={5}
-            value={composer.details}
+            value={activeDetails}
             onChange={(e) =>
-              onUpdateComposer(
-                (prev) => ({
-                  ...prev,
-                  details: e.target.value,
-                  updatedAt: Date.now(),
-                }),
-                false,
-              )
+              updateActiveIssueFields({ details: e.target.value }, false)
             }
-            onBlur={() =>
-              onUpdateComposer((prev) => ({ ...prev, updatedAt: Date.now() }), true)
+            onBlur={() => {
+              if (!editingRow) {
+                onUpdateComposer((prev) => ({ ...prev, updatedAt: Date.now() }), true);
+              }
+            }}
+            placeholder={
+              editingRow
+                ? 'Nhập hoặc bấm Mic để bổ sung thêm thông tin cho lỗi này...'
+                : 'Mô tả chi tiết lỗi...'
             }
-            placeholder="Mô tả chi tiết lỗi..."
             className="min-h-[168px] w-full resize-none bg-transparent px-4 pt-3.5 pr-16 pb-14 text-base leading-relaxed text-slate-900 placeholder:text-slate-400 focus:outline-none dark:text-slate-100 dark:placeholder:text-slate-500"
           />
 
@@ -867,26 +1232,44 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
         </div>
       </div>
 
-      {/* 5. Clean Bottom Utility Bar */}
-      <div className="flex items-center justify-between border-t border-slate-200 pt-3 dark:border-slate-800">
-        <button
-          type="button"
-          onClick={() => setShowSavedDrawer(true)}
-          className="inline-flex items-center gap-2 rounded-xl px-2 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
-        >
-          <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
-          <span>Đã lưu: {recentRows.length} lỗi</span>
-        </button>
+      {/* 5. Slim Docked Bottom Utility Bar with Oversized Raised Round Save Button */}
+      <div
+        data-no-swipe="true"
+        className="fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md dark:border-slate-800 dark:bg-slate-900/95"
+      >
+        <div className="relative mx-auto flex h-11 max-w-lg items-center justify-between px-4">
+          <button
+            type="button"
+            onClick={() => setShowSavedDrawer(true)}
+            className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 sm:text-sm dark:text-slate-300 dark:hover:bg-slate-800"
+          >
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+            <span>Đã lưu: {recentRows.length}</span>
+          </button>
 
-        <button
-          type="button"
-          disabled={isExporting}
-          onClick={onExportExcel}
-          className="inline-flex items-center gap-2 rounded-xl px-3 py-2 text-sm font-semibold text-slate-900 transition-colors hover:bg-slate-100 disabled:opacity-50 dark:text-slate-100 dark:hover:bg-slate-800"
-        >
-          <Share className="h-4 w-4" />
-          <span>{isExporting ? 'Đang xuất...' : 'Xuất dữ liệu'}</span>
-        </button>
+          <button
+            type="button"
+            onClick={onOpenClipboardBackup}
+            className="absolute -top-9 left-1/2 flex h-[72px] w-[72px] -translate-x-1/2 flex-col items-center justify-center gap-0.5 rounded-full border-2 border-slate-900 bg-slate-900 text-white shadow-lg ring-4 ring-slate-50 transition-transform hover:scale-105 active:scale-95 dark:border-emerald-400/80 dark:bg-emerald-600 dark:text-white dark:ring-slate-950"
+            title="Quick Save / Load tiến độ (chống mất dữ liệu khi tắt app)"
+            aria-label="Save tiến độ (Quick Save / Load)"
+          >
+            <Save className="h-6 w-6" />
+            <span className="text-[11px] leading-none font-bold tracking-wide">
+              Save
+            </span>
+          </button>
+
+          <button
+            type="button"
+            disabled={isExporting}
+            onClick={onExportExcel}
+            className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-semibold text-slate-900 transition-colors hover:bg-slate-100 disabled:opacity-50 sm:text-sm dark:text-slate-100 dark:hover:bg-slate-800"
+          >
+            <Share className="h-4 w-4 shrink-0" />
+            <span>{isExporting ? 'Đang xuất...' : 'Xuất Excel'}</span>
+          </button>
+        </div>
       </div>
 
       {/* Options Sheet (Category, Section, Notes, Mic Lang, Wake Lock, Quick Phrases) */}
@@ -950,9 +1333,9 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
               </label>
               <select
                 value={
-                  dictionary.categories.includes(composer.category)
-                    ? composer.category
-                    : composer.category
+                  dictionary.categories.includes(activeCategory)
+                    ? activeCategory
+                    : activeCategory
                       ? '__custom__'
                       : ''
                 }
@@ -961,21 +1344,14 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
                     setShowCustomCategoryBox(true);
                     return;
                   }
-                  onUpdateComposer(
-                    (prev) => ({
-                      ...prev,
-                      category: e.target.value,
-                      updatedAt: Date.now(),
-                    }),
-                    true,
-                  );
+                  updateActiveIssueFields({ category: e.target.value }, true);
                 }}
                 className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
               >
                 <option value="">Tự đoán theo mô tả</option>
-                {composer.category &&
-                  !dictionary.categories.includes(composer.category) && (
-                    <option value="__custom__">{composer.category}</option>
+                {activeCategory &&
+                  !dictionary.categories.includes(activeCategory) && (
+                    <option value="__custom__">{activeCategory}</option>
                   )}
                 {dictionary.categories.map((cat) => (
                   <option key={cat} value={cat}>
@@ -1000,10 +1376,7 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
                       const val = customCategoryInput.trim();
                       if (val) {
                         onLearnCategory(val);
-                        onUpdateComposer(
-                          (prev) => ({ ...prev, category: val, updatedAt: Date.now() }),
-                          true,
-                        );
+                        updateActiveIssueFields({ category: val }, true);
                       }
                       setCustomCategoryInput('');
                       setShowCustomCategoryBox(false);
@@ -1022,16 +1395,9 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
               </label>
               <input
                 type="text"
-                value={composer.notes}
+                value={activeNotes}
                 onChange={(e) =>
-                  onUpdateComposer(
-                    (prev) => ({
-                      ...prev,
-                      notes: e.target.value,
-                      updatedAt: Date.now(),
-                    }),
-                    false,
-                  )
+                  updateActiveIssueFields({ notes: e.target.value }, false)
                 }
                 placeholder="Ghi chú nhắc việc hoặc trao đổi với tổ trưởng..."
                 className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
@@ -1104,13 +1470,11 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
                       key={`${chip.text}_${idx}`}
                       type="button"
                       onClick={() => {
-                        onUpdateComposer(
-                          (prev) => ({
-                            ...prev,
-                            details: appendSpeechTranscript(prev.details, chip.text),
-                            category: prev.category || chip.category || '',
-                            updatedAt: Date.now(),
-                          }),
+                        updateActiveIssueFields(
+                          {
+                            details: appendSpeechTranscript(activeDetails, chip.text),
+                            category: activeCategory || chip.category || '',
+                          },
                           true,
                         );
                         setShowOptionsDrawer(false);
@@ -1178,10 +1542,22 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
                 recentRows.map(({ row, number }) => (
                   <div
                     key={row.id}
-                    className="rounded-xl border border-slate-200 bg-slate-50/60 p-3 dark:border-slate-800 dark:bg-slate-950/50"
+                    className={`rounded-xl border p-3 ${
+                      editingRowId === row.id
+                        ? 'border-amber-400 bg-amber-50/70 dark:border-amber-700 dark:bg-amber-950/30'
+                        : 'border-slate-200 bg-slate-50/60 dark:border-slate-800 dark:bg-slate-950/50'
+                    }`}
                   >
                     <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0 flex-1 space-y-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingRowId(row.id);
+                          setShowSavedDrawer(false);
+                        }}
+                        className="min-w-0 flex-1 space-y-1 text-left"
+                        title="Chạm để quay lại xem và bổ sung lỗi này"
+                      >
                         <div className="flex flex-wrap items-center gap-1.5 text-xs">
                           <span className="font-mono-tabular font-bold text-slate-900 dark:text-slate-100">
                             #{number}
@@ -1196,6 +1572,9 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
                               · {row.area}
                             </span>
                           )}
+                          <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+                            Chạm để sửa/bổ sung
+                          </span>
                         </div>
                         <p className="text-sm leading-snug text-slate-900 dark:text-slate-100">
                           {row.details}
@@ -1205,7 +1584,7 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
                             Ghi chú: {row.notes}
                           </p>
                         )}
-                      </div>
+                      </button>
 
                       <button
                         type="button"
