@@ -1123,6 +1123,16 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
                 </div>
               </div>
             )}
+
+            <div className="border-t border-slate-100 pt-3 text-center text-[11px] text-slate-400 dark:border-slate-800 dark:text-slate-500">
+              Phát triển bởi <span className="font-medium text-slate-600 dark:text-slate-300">Tân Võ</span> ·{' '}
+              <a
+                href="mailto:James.vo@dtuniforms.com"
+                className="hover:text-slate-700 hover:underline dark:hover:text-slate-300"
+              >
+                James.vo@dtuniforms.com
+              </a>
+            </div>
           </div>
         </div>
       )}

@@ -105,8 +105,8 @@ async function placeImagesInCellF(
 
 export async function buildInspectionWorkbook(draft: InspectionReportDraft): Promise<ArrayBuffer> {
   const wb = new ExcelJS.Workbook();
-  wb.creator = 'Báo Cáo Kiểm Tra Nhà Xưởng';
-  wb.lastModifiedBy = 'Báo Cáo Kiểm Tra Nhà Xưởng';
+  wb.creator = 'Tân Võ (James.vo@dtuniforms.com)';
+  wb.lastModifiedBy = 'Tân Võ (James.vo@dtuniforms.com)';
   wb.created = new Date();
   wb.modified = new Date();
 
@@ -325,14 +325,15 @@ export async function buildInspectionWorkbook(draft: InspectionReportDraft): Pro
   return buffer as ArrayBuffer;
 }
 
-export async function downloadInspectionExcel(draft: InspectionReportDraft): Promise<string> {
-  const buffer = await buildInspectionWorkbook(draft);
+export function getInspectionExcelFilename(draft: InspectionReportDraft): string {
+  const factoryPrefix = getFactoryOption(draft.factoryId).filePrefix;
+  return `${factoryPrefix}_Factory Tour_${formatIsoToDdMmYyyy(draft.inspectionDateIso)}.xlsx`;
+}
+
+export function triggerExcelDownload(buffer: ArrayBuffer, filename: string): void {
   const blob = new Blob([buffer], {
     type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   });
-
-  const factoryPrefix = getFactoryOption(draft.factoryId).filePrefix;
-  const filename = `${factoryPrefix}_Factory Tour_${formatIsoToDdMmYyyy(draft.inspectionDateIso)}.xlsx`;
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
   anchor.href = url;
@@ -341,5 +342,18 @@ export async function downloadInspectionExcel(draft: InspectionReportDraft): Pro
   anchor.click();
   document.body.removeChild(anchor);
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export async function downloadInspectionExcelWithResult(
+  draft: InspectionReportDraft,
+): Promise<{ filename: string; buffer: ArrayBuffer }> {
+  const buffer = await buildInspectionWorkbook(draft);
+  const filename = getInspectionExcelFilename(draft);
+  triggerExcelDownload(buffer, filename);
+  return { filename, buffer };
+}
+
+export async function downloadInspectionExcel(draft: InspectionReportDraft): Promise<string> {
+  const { filename } = await downloadInspectionExcelWithResult(draft);
   return filename;
 }

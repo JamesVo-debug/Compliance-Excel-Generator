@@ -59,7 +59,6 @@ export interface InspectionReportDraft {
   version: 1;
   inspectionDateIso: string; // YYYY-MM-DD
   factoryId?: string; // e.g. 'TI' | 'KL_A' | 'KL_B' | 'EB'
-  isSample?: boolean;
   sections: ReportSection[];
   checklist: ChecklistItem[];
   stagingPhotos: StagingPhoto[];
@@ -67,4 +66,4 @@ export interface InspectionReportDraft {
   updatedAt: number;
 }
 
-export type ActiveViewTab = 'editor' | 'tour' | 'preview' | 'checklist';
+export type ActiveViewTab = 'editor' | 'tour' | 'preview' | 'checklist' | 'library';

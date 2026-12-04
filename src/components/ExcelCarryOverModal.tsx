@@ -1,8 +1,9 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   CheckSquare,
   FileSpreadsheet,
+  FolderArchive,
   Square,
   Upload,
   X,
@@ -13,6 +14,11 @@ import {
   ParsedExcelWorkbookResult,
   parseFindingsFromExcelFile,
 } from '../utils/excelImport';
+import {
+  listExcelLibraryItems,
+  SavedExcelLibraryItem,
+  saveExcelFileToLibrary,
+} from '../utils/libraryStorage';
 
 interface ExcelCarryOverModalProps {
   isOpen: boolean;
@@ -21,6 +27,7 @@ interface ExcelCarryOverModalProps {
     targetMode: { type: 'existing'; sectionId: string } | { type: 'new_carryover' },
     rows: ParsedExcelFinding['row'][],
   ) => void;
+  onLibraryUpdated?: () => void;
   onClose: () => void;
 }
 
@@ -28,12 +35,14 @@ export const ExcelCarryOverModal: React.FC<ExcelCarryOverModalProps> = ({
   isOpen,
   sections,
   onImportCarryOver,
+  onLibraryUpdated,
   onClose,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [fileName, setFileName] = useState<string>('');
   const [parsedResult, setParsedResult] = useState<ParsedExcelWorkbookResult | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [libraryItems, setLibraryItems] = useState<SavedExcelLibraryItem[]>([]);
   const [targetChoice, setTargetChoice] = useState<string>(() => {
     const existingCarryOver = sections.find((s) =>
       s.title.toLowerCase().includes('tồn đọng'),
@@ -42,6 +51,21 @@ export const ExcelCarryOverModal: React.FC<ExcelCarryOverModalProps> = ({
   });
   const [isParsing, setIsParsing] = useState(false);
   const [parseError, setParseError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    void listExcelLibraryItems().then(setLibraryItems);
+  }, [isOpen]);
+
+  const applyParsedResult = (name: string, res: ParsedExcelWorkbookResult) => {
+    setFileName(name);
+    setParsedResult(res);
+    setSelectedIds(new Set(res.findings.map((f) => f.id)));
+    const existingCarryOver = sections.find((s) =>
+      s.title.toLowerCase().includes('tồn đọng'),
+    );
+    setTargetChoice(existingCarryOver ? existingCarryOver.id : '__new_carryover__');
+  };
 
   const handleSelectFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -53,12 +77,12 @@ export const ExcelCarryOverModal: React.FC<ExcelCarryOverModalProps> = ({
 
     try {
       const res = await parseFindingsFromExcelFile(file);
-      setParsedResult(res);
-      setSelectedIds(new Set(res.findings.map((f) => f.id)));
-      const existingCarryOver = sections.find((s) =>
-        s.title.toLowerCase().includes('tồn đọng'),
-      );
-      setTargetChoice(existingCarryOver ? existingCarryOver.id : '__new_carryover__');
+      applyParsedResult(file.name, res);
+      // Automatically persist imported Excel file into the Library
+      void saveExcelFileToLibrary(file, res).then(() => {
+        void listExcelLibraryItems().then(setLibraryItems);
+        onLibraryUpdated?.();
+      });
     } catch (err) {
       setParsedResult(null);
       setSelectedIds(new Set());
@@ -70,6 +94,19 @@ export const ExcelCarryOverModal: React.FC<ExcelCarryOverModalProps> = ({
     } finally {
       setIsParsing(false);
     }
+  };
+
+  const handlePickLibraryItem = (item: SavedExcelLibraryItem) => {
+    setParseError(null);
+    applyParsedResult(item.fileName, {
+      sheetName: item.sheetName,
+      factoryId: item.factoryId,
+      factoryLabel: item.factoryLabel,
+      inspectionDateText: item.inspectionDateText,
+      inspectionDateIso: item.inspectionDateIso,
+      findings: item.findings,
+      totalImagesImported: item.imageCount,
+    });
   };
 
   const selectedCount = useMemo(() => {
@@ -198,14 +235,47 @@ export const ExcelCarryOverModal: React.FC<ExcelCarryOverModalProps> = ({
           )}
 
           {!parsedResult && !parseError && (
-            <div className="flex flex-col items-center justify-center rounded-lg border border-dashed border-slate-300 px-4 py-12 text-center dark:border-slate-700">
-              <FileSpreadsheet className="mb-2 h-8 w-8 text-slate-400 dark:text-slate-500" />
-              <p className="text-sm font-medium text-slate-700 dark:text-slate-300">
-                Chọn file Excel báo cáo tuần trước (.xlsx) để lấy nhanh các lỗi chưa khắc phục
-              </p>
-              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                Hệ thống đọc trực tiếp trên máy bạn (không tải lên mạng) và tự nén ảnh sang WebP nhẹ gọn.
-              </p>
+            <div className="space-y-4">
+              <div className="flex flex-col items-center justify-center rounded-lg border border-dashed border-slate-300 px-4 py-10 text-center dark:border-slate-700">
+                <FileSpreadsheet className="mb-2 h-8 w-8 text-slate-400 dark:text-slate-500" />
+                <p className="text-sm font-medium text-slate-700 dark:text-slate-300">
+                  Chọn file Excel báo cáo tuần trước (.xlsx) để lấy nhanh các lỗi chưa khắc phục
+                </p>
+                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                  Hệ thống đọc trực tiếp trên máy bạn, tự lưu vào Thư viện và nén ảnh JPEG tương thích Outlook/Zalo.
+                </p>
+              </div>
+
+              {libraryItems.length > 0 && (
+                <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-950/50">
+                  <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    <FolderArchive className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                    <span>Hoặc mở nhanh từ Thư viện đã lưu ({libraryItems.length})</span>
+                  </div>
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    {libraryItems.slice(0, 6).map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => handlePickLibraryItem(item)}
+                        className="flex items-start justify-between gap-2 rounded-md border border-slate-200 bg-white px-3 py-2 text-left transition-colors hover:border-slate-400 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:hover:border-slate-600 dark:hover:bg-slate-800"
+                      >
+                        <div className="min-w-0">
+                          <div className="truncate text-xs font-semibold text-slate-900 dark:text-slate-100">
+                            {item.fileName}
+                          </div>
+                          <div className="font-mono-tabular mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                            {item.findingCount} lỗi · {item.imageCount} ảnh · Sheet {item.sheetName}
+                          </div>
+                        </div>
+                        <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                          Chọn
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           )}
 

@@ -59,10 +59,8 @@ export async function saveDraftToIndexedDB(draft: InspectionReportDraft): Promis
     const tx = db.transaction(STORE_NAME, 'readwrite');
     const store = tx.objectStore(STORE_NAME);
     store.put(draft, ACTIVE_KEY);
-    // Also persist a dedicated per-factory snapshot unless it's untouched sample data
-    if (!draft.isSample) {
-      store.put(draft, factoryDraftKey(facId));
-    }
+    // Also persist a dedicated per-factory snapshot
+    store.put(draft, factoryDraftKey(facId));
     tx.oncomplete = () => {
       db.close();
       resolve();

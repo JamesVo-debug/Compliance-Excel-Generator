@@ -108,83 +108,18 @@ export function createId(prefix = 'id'): string {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
 }
 
-export function createSampleSections(): ReportSection[] {
-  return [
-    {
-      id: createId('sec'),
-      title: 'LỖI MỚI',
-      rows: [
-        {
-          id: createId('row'),
-          category: 'Hành Chánh',
-          area: 'Nhà xe',
-          details: 'Bình PCCC 21 kiểm tra định kỳ trước ngày',
-          owner: '',
-          dueDate: '',
-          images: [],
-          notes: '',
-        },
-        {
-          id: createId('row'),
-          category: 'Hành Chánh',
-          area: 'Nhà xe',
-          details: 'Bình PCCC 20 không có phiếu kiểm tra định kỳ',
-          owner: '',
-          dueDate: '',
-          images: [],
-          notes: '',
-        },
-        {
-          id: createId('row'),
-          category: 'Hành Chánh',
-          area: 'Kho rác nguy hại',
-          details: 'Vệ sinh và dọn dẹp lại kho rác',
-          owner: '',
-          dueDate: '',
-          images: [],
-          notes: '',
-        },
-        {
-          id: createId('row'),
-          category: 'Hành Chánh',
-          area: 'Xưởng 2',
-          details: 'Bổ sung thông tin người vận hành cho thang nâng hàng',
-          owner: '',
-          dueDate: '',
-          images: [],
-          notes: '',
-        },
-      ],
-    },
-  ];
-}
-
-export function createInitialDraft(todayIso: string, withSampleRows = true): InspectionReportDraft {
+export function createInitialDraft(todayIso: string): InspectionReportDraft {
   return {
     version: 1,
     inspectionDateIso: todayIso,
     factoryId: FACTORY_OPTIONS[0].id,
-    isSample: withSampleRows,
-    sections: withSampleRows
-      ? createSampleSections()
-      : [
-          {
-            id: createId('sec'),
-            title: 'LỖI MỚI',
-            rows: [
-              {
-                id: createId('row'),
-                category: '',
-                area: '',
-                details: '',
-                owner: '',
-                dueDate: '',
-                images: [],
-                notes: '',
-              },
-            ],
-          },
-        ],
+    sections: [
+      {
+        id: createId('sec'),
+        title: 'LỖI MỚI',
+        rows: [],
+      },
+    ],
     checklist: createDefaultChecklist(),
     stagingPhotos: [],
     updatedAt: Date.now(),

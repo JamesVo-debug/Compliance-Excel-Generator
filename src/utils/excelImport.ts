@@ -1,5 +1,5 @@
 import ExcelJS from 'exceljs';
-import { createId } from '../data/presets';
+import { createId, FACTORY_OPTIONS } from '../data/presets';
 import { CroppedImage, FindingRow } from '../types/report';
 import { encodeCanvasOptimized, loadImageElement } from './imageHelpers';
 
@@ -12,6 +12,10 @@ export interface ParsedExcelFinding {
 
 export interface ParsedExcelWorkbookResult {
   sheetName: string;
+  factoryId?: string;
+  factoryLabel?: string;
+  inspectionDateText?: string;
+  inspectionDateIso?: string;
   findings: ParsedExcelFinding[];
   totalImagesImported: number;
 }
@@ -119,10 +123,18 @@ async function excelImageBufferToCroppedWebp(
   }
 }
 
-export async function parseFindingsFromExcelFile(
-  file: File,
+function parseDdMmYyyyToIso(text: string): string | undefined {
+  const m = text.match(/(\d{1,2})[./-](\d{1,2})[./-](\d{4})/);
+  if (!m) return undefined;
+  const dd = m[1].padStart(2, '0');
+  const mm = m[2].padStart(2, '0');
+  const yyyy = m[3];
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+export async function parseFindingsFromExcelBuffer(
+  arrayBuffer: ArrayBuffer,
 ): Promise<ParsedExcelWorkbookResult> {
-  const arrayBuffer = await file.arrayBuffer();
   const wb = new ExcelJS.Workbook();
   await wb.xlsx.load(arrayBuffer);
 
@@ -134,6 +146,39 @@ export async function parseFindingsFromExcelFile(
 
   if (!ws) {
     throw new Error('Không tìm thấy trang tính nào trong file Excel.');
+  }
+
+  let inspectionDateText: string | undefined;
+  let inspectionDateIso: string | undefined;
+  let factoryLabel: string | undefined;
+  let factoryId: string | undefined;
+
+  // Inspect top 4 rows for Ngày / Nhà máy metadata
+  for (let r = 1; r <= Math.min(4, ws.rowCount); r += 1) {
+    const metaRow = ws.getRow(r);
+    metaRow.eachCell({ includeEmpty: false }, (cell) => {
+      const txt = extractCellString(cell.value);
+      if (!txt) return;
+      if (!inspectionDateIso) {
+        const parsedIso = parseDdMmYyyyToIso(txt);
+        if (parsedIso) {
+          inspectionDateText = txt;
+          inspectionDateIso = parsedIso;
+        }
+      }
+      if (!factoryLabel && txt.toLowerCase().includes('nhà máy')) {
+        const cleaned = txt.replace(/^nhà máy\s*:\s*/i, '').trim();
+        if (cleaned) {
+          factoryLabel = cleaned;
+          const matched = FACTORY_OPTIONS.find(
+            (f) =>
+              f.label.toLowerCase() === cleaned.toLowerCase() ||
+              cleaned.toLowerCase().includes(f.filePrefix.toLowerCase()),
+          );
+          if (matched) factoryId = matched.id;
+        }
+      }
+    });
   }
 
   // Locate header row (Phân loại / Chi tiết)
@@ -310,7 +355,18 @@ export async function parseFindingsFromExcelFile(
 
   return {
     sheetName: ws.name,
+    factoryId,
+    factoryLabel,
+    inspectionDateText,
+    inspectionDateIso,
     findings,
     totalImagesImported,
   };
+}
+
+export async function parseFindingsFromExcelFile(
+  file: File,
+): Promise<ParsedExcelWorkbookResult> {
+  const arrayBuffer = await file.arrayBuffer();
+  return parseFindingsFromExcelBuffer(arrayBuffer);
 }

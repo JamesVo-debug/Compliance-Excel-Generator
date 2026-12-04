@@ -7,13 +7,17 @@ import {
   Camera,
   CheckCircle2,
   ChevronDown,
+  ClipboardCheck,
   ClipboardCopy,
   Download,
+  Eye,
   FilePlus2,
   FileSpreadsheet,
   FileText,
+  FolderArchive,
   FolderOpen,
   Layers,
+  Menu,
   Moon,
   Plus,
   RotateCcw,
@@ -22,12 +26,14 @@ import {
   Sun,
   Trash2,
   Users,
+  X,
 } from 'lucide-react';
 import { BulkNotepadImportModal } from './components/BulkNotepadImportModal';
 import { ChecklistView } from './components/ChecklistView';
 import { ConfirmModal } from './components/ConfirmModal';
 import { DictionaryModal } from './components/DictionaryModal';
 import { ExcelCarryOverModal } from './components/ExcelCarryOverModal';
+import { ExcelLibraryView } from './components/ExcelLibraryView';
 import { FactoryTourView } from './components/FactoryTourView';
 import { FindingRowCard } from './components/FindingRowCard';
 import { ImageCropModal, ImageCropResult } from './components/ImageCropModal';
@@ -63,7 +69,8 @@ import {
   incrementTrailingNumberInText,
 } from './utils/dateHelpers';
 import { copyReportHtmlToClipboard } from './utils/clipboardExport';
-import { downloadInspectionExcel } from './utils/excelExport';
+import { downloadInspectionExcelWithResult } from './utils/excelExport';
+import { ParsedExcelFinding, parseFindingsFromExcelFile } from './utils/excelImport';
 import {
   PhotoSortMode,
   processImageBatch,
@@ -80,6 +87,14 @@ import {
   loadDictionaryFromStorage,
   saveDictionaryToStorage,
 } from './utils/dictionaryStorage';
+import {
+  convertLibraryFindingsToSections,
+  deleteExcelLibraryItem,
+  listExcelLibraryItems,
+  SavedExcelLibraryItem,
+  saveCurrentDraftToLibrary,
+  saveExcelFileToLibrary,
+} from './utils/libraryStorage';
 import {
   FactoryDraftSummary,
   listFactoryDraftSummaries,
@@ -109,7 +124,13 @@ const ACTIVE_TAB_STORAGE_KEY = 'factory_report_active_tab_v1';
 function readStoredActiveTab(): ActiveViewTab {
   try {
     const val = localStorage.getItem(ACTIVE_TAB_STORAGE_KEY);
-    if (val === 'editor' || val === 'tour' || val === 'preview' || val === 'checklist') {
+    if (
+      val === 'editor' ||
+      val === 'tour' ||
+      val === 'preview' ||
+      val === 'checklist' ||
+      val === 'library'
+    ) {
       return val;
     }
   } catch {
@@ -142,10 +163,11 @@ interface ConfirmState {
 
 export default function App() {
   const [draft, setDraft] = useState<InspectionReportDraft>(() =>
-    createInitialDraft(getTodayIsoDate(), true),
+    createInitialDraft(getTodayIsoDate()),
   );
   const [isLoaded, setIsLoaded] = useState(false);
   const [activeTab, setActiveTab] = useState<ActiveViewTab>(() => readStoredActiveTab());
+  const [isNavDrawerOpen, setIsNavDrawerOpen] = useState(false);
   const [selectedRowId, setSelectedRowId] = useState<string | null>(null);
   const [lastSavedAt, setLastSavedAt] = useState<number | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -153,6 +175,9 @@ export default function App() {
   const [isCopyingClipboard, setIsCopyingClipboard] = useState(false);
   const [showSettingsMenu, setShowSettingsMenu] = useState(false);
   const [factorySummaries, setFactorySummaries] = useState<FactoryDraftSummary[]>([]);
+  const [libraryItems, setLibraryItems] = useState<SavedExcelLibraryItem[]>([]);
+  const [isLibraryLoading, setIsLibraryLoading] = useState(true);
+  const [isSavingLibrary, setIsSavingLibrary] = useState(false);
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     try {
       return localStorage.getItem('factory_report_theme_v1') === 'dark' ? 'dark' : 'light';
@@ -339,15 +364,42 @@ export default function App() {
     [showToast],
   );
 
+  const refreshLibrary = useCallback(async () => {
+    try {
+      const items = await listExcelLibraryItems();
+      setLibraryItems(items);
+    } finally {
+      setIsLibraryLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshLibrary();
+  }, [refreshLibrary]);
+
+  // Close navigation drawer on Escape key
+  useEffect(() => {
+    if (!isNavDrawerOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setIsNavDrawerOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isNavDrawerOpen]);
+
   // Load persisted draft from IndexedDB on mount
   useEffect(() => {
     let active = true;
     loadDraftFromIndexedDB().then((saved) => {
       if (!active) return;
-      if (saved) {
+      const legacySaved = saved as (InspectionReportDraft & { isSample?: boolean }) | null;
+      if (legacySaved && !legacySaved.isSample) {
+        const { isSample: _removedSampleFlag, ...cleanSaved } = legacySaved;
         const normalizedSaved: InspectionReportDraft = {
-          ...saved,
-          sections: saved.sections.map((sec) => ({
+          ...cleanSaved,
+          sections: cleanSaved.sections.map((sec) => ({
             ...sec,
             rows: sec.rows.map((r) => ({
               ...r,
@@ -356,14 +408,13 @@ export default function App() {
           })),
         };
         setDraft(normalizedSaved);
-        setLastSavedAt(saved.updatedAt);
+        setLastSavedAt(cleanSaved.updatedAt);
         const firstRow = normalizedSaved.sections[0]?.rows[0];
         if (firstRow) setSelectedRowId(firstRow.id);
       } else {
-        const initial = createInitialDraft(getTodayIsoDate(), true);
+        const initial = createInitialDraft(getTodayIsoDate());
         setDraft(initial);
-        const firstRow = initial.sections[0]?.rows[0];
-        if (firstRow) setSelectedRowId(firstRow.id);
+        setSelectedRowId(null);
       }
       setIsLoaded(true);
     });
@@ -516,21 +567,6 @@ export default function App() {
     [],
   );
 
-  const handleClearSampleData = useCallback(() => {
-    pushUndo('Xóa dữ liệu mẫu', latestDraftRef.current);
-    setDraft((prev) => {
-      const next: InspectionReportDraft = {
-        ...prev,
-        isSample: false,
-        sections: [{ id: createId('sec'), title: 'LỖI MỚI', rows: [] }],
-      };
-      flushDraftNow(next);
-      return next;
-    });
-    setSelectedRowId(null);
-    showToast('Đã xóa dữ liệu mẫu — sẵn sàng lập báo cáo thật', { canUndo: true });
-  }, [pushUndo, flushDraftNow, showToast]);
-
   const handleDeleteAllIssues = useCallback(() => {
     setConfirmState({
       isOpen: true,
@@ -544,7 +580,6 @@ export default function App() {
         setDraft((prev) => {
           const next: InspectionReportDraft = {
             ...prev,
-            isSample: false,
             sections:
               prev.sections.length > 0
                 ? [{ ...prev.sections[0], rows: [] }]
@@ -568,7 +603,6 @@ export default function App() {
         const next: InspectionReportDraft = !hasTarget
           ? {
               ...prev,
-              isSample: false,
               sections: [
                 ...prev.sections,
                 { id: createId('sec'), title: 'LỖI MỚI', rows },
@@ -576,7 +610,6 @@ export default function App() {
             }
           : {
               ...prev,
-              isSample: false,
               sections: prev.sections.map((s) =>
                 s.id === targetSectionId
                   ? { ...s, rows: replaceExisting ? rows : [...s.rows, ...rows] }
@@ -612,7 +645,6 @@ export default function App() {
         }
         const next: InspectionReportDraft = {
           ...prev,
-          isSample: false,
           sections: nextSections,
         };
         flushDraftNow(next);
@@ -670,7 +702,6 @@ export default function App() {
 
         const next: InspectionReportDraft = {
           ...prev,
-          isSample: false,
           sections: nextSections,
           stagingPhotos:
             stagedSourcePhotos.length > 0
@@ -842,7 +873,6 @@ export default function App() {
     pushUndo('Điền hàng loạt PIC / Hạn', latestDraftRef.current);
     setDraft((prev) => ({
       ...prev,
-      isSample: false,
       sections: prev.sections.map((s) => {
         if (s.id !== sectionId) return s;
         return {
@@ -899,7 +929,6 @@ export default function App() {
     };
     setDraft((prev) => ({
       ...prev,
-      isSample: false,
       sections: prev.sections.map((s) =>
         s.id === sectionId ? { ...s, rows: [...s.rows, newRow] } : s,
       ),
@@ -910,7 +939,6 @@ export default function App() {
   const handleUpdateRow = (sectionId: string, rowId: string, patch: Partial<FindingRow>) => {
     setDraft((prev) => ({
       ...prev,
-      isSample: false,
       sections: prev.sections.map((s) =>
         s.id === sectionId
           ? {
@@ -1003,7 +1031,6 @@ export default function App() {
     pushUndo('Xóa 1 dòng lỗi', latestDraftRef.current);
     setDraft((prev) => ({
       ...prev,
-      isSample: false,
       sections: prev.sections.map((s) =>
         s.id === sectionId ? { ...s, rows: s.rows.filter((r) => r.id !== rowId) } : s,
       ),
@@ -1113,7 +1140,6 @@ export default function App() {
     setDraft((prev) => {
       const next: InspectionReportDraft = {
         ...prev,
-        isSample: false,
         sections: prev.sections.map((s) => {
           if (s.id !== sectionId) return s;
           return {
@@ -1385,7 +1411,7 @@ export default function App() {
       danger: true,
       onConfirm: () => {
         pushUndo('Tạo biên bản trống mới', latestDraftRef.current);
-        const fresh = createInitialDraft(draft.inspectionDateIso, false);
+        const fresh = createInitialDraft(draft.inspectionDateIso);
         fresh.factoryId = draft.factoryId ?? FACTORY_OPTIONS[0].id;
         fresh.checklist = draft.checklist;
         setDraft(fresh);
@@ -1439,8 +1465,11 @@ export default function App() {
   const performExportExcel = async () => {
     setIsExporting(true);
     try {
-      const filename = await downloadInspectionExcel(draft);
-      showToast(`Đã xuất tệp Excel: ${filename}`);
+      const { filename, buffer } = await downloadInspectionExcelWithResult(draft);
+      void saveCurrentDraftToLibrary(draft, { filename, buffer }, 'exported').then(() => {
+        void refreshLibrary();
+      });
+      showToast(`Đã xuất tệp Excel: ${filename} (đã lưu vào Thư viện)`);
     } catch (err) {
       showToast(
         err instanceof Error
@@ -1455,6 +1484,111 @@ export default function App() {
   const handleExportExcel = () => {
     runWithCompletenessCheck('xuất Excel', () => {
       void performExportExcel();
+    });
+  };
+
+  // Excel Library operations
+  const handleUploadExcelToLibrary = async (files: FileList) => {
+    let savedCount = 0;
+    let failedCount = 0;
+    for (const file of Array.from(files)) {
+      try {
+        const parsed = await parseFindingsFromExcelFile(file);
+        await saveExcelFileToLibrary(file, parsed);
+        savedCount += 1;
+      } catch {
+        failedCount += 1;
+      }
+    }
+    await refreshLibrary();
+    if (savedCount > 0 && failedCount === 0) {
+      showToast(`Đã lưu ${savedCount} file Excel vào Thư viện`);
+    } else if (savedCount > 0) {
+      showToast(`Đã lưu ${savedCount} file (${failedCount} file không đọc được)`);
+    } else {
+      showToast('Không thể đọc file Excel (.xlsx). Vui lòng kiểm tra lại định dạng tệp.');
+    }
+  };
+
+  const handleSaveCurrentDraftToLibrary = async () => {
+    setIsSavingLibrary(true);
+    try {
+      const saved = await saveCurrentDraftToLibrary(draft, undefined, 'exported');
+      await refreshLibrary();
+      showToast(`Đã lưu "${saved.fileName}" vào Thư viện`);
+    } catch (err) {
+      showToast(
+        err instanceof Error ? `Không thể lưu: ${err.message}` : 'Không thể lưu vào Thư viện',
+      );
+    } finally {
+      setIsSavingLibrary(false);
+    }
+  };
+
+  const handleLibraryImportCarryOver = (
+    item: SavedExcelLibraryItem,
+    selectedRows: ParsedExcelFinding['row'][],
+  ) => {
+    if (selectedRows.length === 0) return;
+    pushUndo(`Nhập tồn đọng từ ${item.fileName}`, latestDraftRef.current);
+    const clonedRows: FindingRow[] = selectedRows.map((r) => ({
+      ...r,
+      id: createId('row'),
+      images: r.images.map((im) => ({ ...im, id: createId('img') })),
+    }));
+    const existingCarryOver = draft.sections.find((s) =>
+      s.title.toLowerCase().includes('tồn đọng'),
+    );
+    handleImportCarryOverRows(
+      existingCarryOver
+        ? { type: 'existing', sectionId: existingCarryOver.id }
+        : { type: 'new_carryover' },
+      clonedRows,
+    );
+    setActiveTab('editor');
+  };
+
+  const handleLibraryOpenAsDraft = (item: SavedExcelLibraryItem) => {
+    setConfirmState({
+      isOpen: true,
+      title: 'Mở file Excel thành biên bản soạn thảo',
+      message: `Nội dung các lỗi hiện tại sẽ được thay thế bằng dữ liệu từ "${item.fileName}" (${item.findingCount} lỗi). Bạn vẫn có thể bấm Hoàn tác sau đó.`,
+      confirmLabel: 'Mở biên bản này',
+      danger: false,
+      onConfirm: () => {
+        pushUndo(`Mở file ${item.fileName}`, latestDraftRef.current);
+        const restoredSections = convertLibraryFindingsToSections(item.findings);
+        const nextDraft: InspectionReportDraft = {
+          ...latestDraftRef.current,
+          inspectionDateIso: item.inspectionDateIso ?? latestDraftRef.current.inspectionDateIso,
+          factoryId: item.factoryId ?? latestDraftRef.current.factoryId,
+          sections: restoredSections,
+          updatedAt: Date.now(),
+        };
+        setDraft(nextDraft);
+        flushDraftNow(nextDraft);
+        setSelectedRowId(restoredSections[0]?.rows[0]?.id ?? null);
+        setConfirmState((prev) => ({ ...prev, isOpen: false }));
+        setActiveTab('editor');
+        showToast(`Đã mở "${item.fileName}" trong trình soạn thảo`, { canUndo: true });
+      },
+    });
+  };
+
+  const handleDeleteLibraryItem = (item: SavedExcelLibraryItem) => {
+    setConfirmState({
+      isOpen: true,
+      title: 'Xóa file khỏi Thư viện',
+      message: `Bạn có chắc muốn xóa "${item.fileName}" khỏi Thư viện lưu trữ trên máy?`,
+      confirmLabel: 'Xóa file',
+      danger: true,
+      onConfirm: () => {
+        void deleteExcelLibraryItem(item.id).then(() => {
+          void refreshLibrary();
+          setConfirmState((prev) => ({ ...prev, isOpen: false }));
+          showToast(`Đã xóa "${item.fileName}" khỏi Thư viện`);
+        });
+      },
     });
   };
 
@@ -1494,81 +1628,225 @@ export default function App() {
   const formattedDdMmYyyy = formatIsoToDdMmYyyy(draft.inspectionDateIso);
   const selectedFactory = getFactoryOption(draft.factoryId);
 
+  const activeViewLabel: Record<ActiveViewTab, string> = {
+    editor: 'Biên bản kiểm tra',
+    tour: 'Đi xưởng (Mobile)',
+    preview: 'Xem trước báo cáo',
+    checklist: 'Lỗi khắc phục khi kiểm tra',
+    library: 'Thư viện file Excel',
+  };
+
   return (
     <div className="min-h-dvh overflow-x-clip bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
-      {/* Top Bar Contract: 3 zones (Wordmark — Nav Tabs — Primary CTA), stacks cleanly into 2 rows on mobile */}
+      {/* Compact Top Bar: Hamburger Menu Button + Brand/Active View + Primary Export CTA */}
       <header className="sticky top-0 z-30 border-b border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
-        <div className="mx-auto flex max-w-[1440px] flex-col md:h-14 md:flex-row md:items-center md:justify-between md:gap-8 md:px-6">
-          <div className="flex items-center justify-between gap-3 px-3 pt-2.5 pb-1.5 md:contents md:p-0">
-            {/* Zone 1: Single-element brand wordmark */}
-            <span className="shrink-0 text-sm font-bold tracking-tight whitespace-nowrap text-slate-900 sm:text-base md:order-1 dark:text-slate-100">
-              Kiểm Tra Nhà Xưởng
-            </span>
+        <div className="mx-auto flex h-14 max-w-[1440px] items-center justify-between gap-3 px-3 sm:px-6">
+          <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
+            <button
+              type="button"
+              onClick={() => setIsNavDrawerOpen(true)}
+              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+              aria-label="Mở menu điều hướng"
+              title="Mở menu"
+            >
+              <Menu className="h-5 w-5" />
+            </button>
 
-            {/* Zone 3: 1 Primary CTA */}
-            <div className="shrink-0 md:order-3">
-              <button
-                type="button"
-                disabled={isExporting}
-                onClick={() => void handleExportExcel()}
-                className="inline-flex shrink-0 items-center gap-1.5 rounded-md bg-slate-900 px-3 py-1.5 text-xs font-semibold whitespace-nowrap text-white transition-colors hover:bg-slate-800 disabled:opacity-60 sm:gap-2 sm:px-4 sm:py-2 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
-              >
-                <Download className="h-3.5 w-3.5" />
-                {isExporting ? 'Đang xuất...' : 'Xuất file Excel'}
-              </button>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <span className="truncate text-sm font-bold tracking-tight text-slate-900 sm:text-base dark:text-slate-100">
+                  Kiểm Tra Nhà Xưởng
+                </span>
+                <span className="hidden rounded bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600 sm:inline-block dark:bg-slate-800 dark:text-slate-300">
+                  {activeViewLabel[activeTab]}
+                </span>
+              </div>
+              <div className="truncate text-[11px] font-medium text-slate-500 sm:hidden dark:text-slate-400">
+                {activeViewLabel[activeTab]}
+              </div>
             </div>
           </div>
 
-          {/* Zone 2: Clean single-line nav tabs (horizontally scrollable on narrow phones) */}
-          <nav className="no-scrollbar flex items-center gap-4 overflow-x-auto border-t border-slate-100 px-3 text-[13px] font-medium sm:gap-5 lg:gap-6 lg:text-sm md:order-2 md:border-t-0 md:px-0 dark:border-slate-800/80">
+          <div className="shrink-0">
             <button
               type="button"
-              onClick={() => setActiveTab('editor')}
-              className={`shrink-0 border-b-2 py-2.5 whitespace-nowrap transition-colors md:py-4 ${
-                activeTab === 'editor'
-                  ? 'border-slate-900 font-semibold text-slate-900 dark:border-slate-100 dark:text-slate-100'
-                  : 'border-transparent text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100'
-              }`}
+              disabled={isExporting}
+              onClick={() => void handleExportExcel()}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-md bg-slate-900 px-3 py-1.5 text-xs font-semibold whitespace-nowrap text-white transition-colors hover:bg-slate-800 disabled:opacity-60 sm:gap-2 sm:px-4 sm:py-2 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
             >
-              Biên bản kiểm tra
+              <Download className="h-3.5 w-3.5" />
+              {isExporting ? 'Đang xuất...' : 'Xuất file Excel'}
             </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('tour')}
-              className={`inline-flex shrink-0 items-center gap-1.5 border-b-2 py-2.5 whitespace-nowrap transition-colors md:py-4 ${
-                activeTab === 'tour'
-                  ? 'border-emerald-600 font-semibold text-emerald-700 dark:border-emerald-400 dark:text-emerald-300'
-                  : 'border-transparent text-slate-600 hover:text-emerald-700 dark:text-slate-300 dark:hover:text-emerald-300'
-              }`}
-            >
-              <Camera className="h-3.5 w-3.5" />
-              Đi xưởng (Mobile)
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('preview')}
-              className={`shrink-0 border-b-2 py-2.5 whitespace-nowrap transition-colors md:py-4 ${
-                activeTab === 'preview'
-                  ? 'border-slate-900 font-semibold text-slate-900 dark:border-slate-100 dark:text-slate-100'
-                  : 'border-transparent text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100'
-              }`}
-            >
-              Xem trước báo cáo (Preview)
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('checklist')}
-              className={`shrink-0 border-b-2 py-2.5 whitespace-nowrap transition-colors md:py-4 ${
-                activeTab === 'checklist'
-                  ? 'border-slate-900 font-semibold text-slate-900 dark:border-slate-100 dark:text-slate-100'
-                  : 'border-transparent text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100'
-              }`}
-            >
-              Lỗi khắc phục khi kiểm tra
-            </button>
-          </nav>
+          </div>
         </div>
       </header>
+
+      {/* Slide-out Vertical Side Drawer Menu */}
+      {isNavDrawerOpen && (
+        <div
+          className="fixed inset-0 z-40 bg-slate-950/50 backdrop-blur-[1px] transition-opacity"
+          onClick={() => setIsNavDrawerOpen(false)}
+          aria-hidden="true"
+        />
+      )}
+      <aside
+        aria-label="Menu điều hướng chính"
+        className={`fixed inset-y-0 left-0 z-50 flex w-72 max-w-[85vw] flex-col border-r border-slate-200 bg-white shadow-2xl transition-transform duration-200 ease-out dark:border-slate-800 dark:bg-slate-900 ${
+          isNavDrawerOpen ? 'translate-x-0' : '-translate-x-full pointer-events-none'
+        }`}
+      >
+        <div className="flex h-14 shrink-0 items-center justify-between border-b border-slate-200 px-4 dark:border-slate-800">
+          <div>
+            <div className="text-sm font-bold text-slate-900 dark:text-slate-100">
+              Kiểm Tra Nhà Xưởng
+            </div>
+            <div className="text-[11px] text-slate-500 dark:text-slate-400">
+              Điều hướng tính năng
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setIsNavDrawerOpen(false)}
+            className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+            aria-label="Đóng menu"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        <nav className="flex-1 space-y-1 overflow-y-auto p-3">
+          {[
+            {
+              id: 'editor' as const,
+              label: 'Biên bản kiểm tra',
+              icon: FileText,
+              badge: `${totalFindings} lỗi`,
+            },
+            {
+              id: 'tour' as const,
+              label: 'Đi xưởng (Mobile)',
+              icon: Camera,
+              accent: 'emerald' as const,
+            },
+            {
+              id: 'preview' as const,
+              label: 'Xem trước báo cáo (Preview)',
+              icon: Eye,
+            },
+            {
+              id: 'checklist' as const,
+              label: 'Lỗi khắc phục khi kiểm tra',
+              icon: ClipboardCheck,
+              badge: `${draft.checklist.length}`,
+            },
+            {
+              id: 'library' as const,
+              label: 'Thư viện file Excel (.xlsx)',
+              icon: FolderArchive,
+              badge: `${libraryItems.length}`,
+            },
+          ].map((item) => {
+            const Icon = item.icon;
+            const isActive = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  setActiveTab(item.id);
+                  setIsNavDrawerOpen(false);
+                }}
+                className={`flex w-full items-center justify-between gap-2.5 rounded-lg px-3 py-2.5 text-left text-sm font-medium transition-colors ${
+                  isActive
+                    ? item.accent === 'emerald'
+                      ? 'bg-emerald-50 font-semibold text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                      : 'bg-slate-900 font-semibold text-white dark:bg-slate-100 dark:text-slate-900'
+                    : 'text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800'
+                }`}
+              >
+                <span className="flex min-w-0 items-center gap-2.5">
+                  <Icon
+                    className={`h-4 w-4 shrink-0 ${
+                      !isActive && item.accent === 'emerald'
+                        ? 'text-emerald-600 dark:text-emerald-400'
+                        : ''
+                    }`}
+                  />
+                  <span className="truncate">{item.label}</span>
+                </span>
+                {item.badge !== undefined && (
+                  <span
+                    className={`font-mono-tabular shrink-0 rounded px-1.5 py-0.5 text-[11px] font-semibold ${
+                      isActive
+                        ? 'bg-white/20 text-current dark:bg-slate-900/20'
+                        : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
+                    }`}
+                  >
+                    {item.badge}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+
+          <div className="my-3 border-t border-slate-200 pt-3 dark:border-slate-800">
+            <div className="px-3 pb-1.5 text-[11px] font-semibold tracking-wide text-slate-400 uppercase dark:text-slate-500">
+              Công cụ nhanh
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setIsNavDrawerOpen(false);
+                setIsCarryOverOpen(true);
+              }}
+              className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
+            >
+              <FileSpreadsheet className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+              <span>Nhập Lỗi Tồn Đọng (.xlsx)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setIsNavDrawerOpen(false);
+                setIsDictionaryOpen(true);
+              }}
+              className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
+            >
+              <BookOpen className="h-4 w-4 shrink-0 text-slate-500 dark:text-slate-400" />
+              <span>Từ điển chuẩn hóa</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setTheme((prev) => (prev === 'light' ? 'dark' : 'light'))}
+              className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
+            >
+              {theme === 'light' ? (
+                <>
+                  <Moon className="h-4 w-4 shrink-0 text-slate-500" />
+                  <span>Chuyển sang chế độ Tối</span>
+                </>
+              ) : (
+                <>
+                  <Sun className="h-4 w-4 shrink-0 text-amber-400" />
+                  <span>Chuyển sang chế độ Sáng</span>
+                </>
+              )}
+            </button>
+          </div>
+        </nav>
+
+        <div className="shrink-0 border-t border-slate-200 bg-slate-50 px-4 py-3 text-[11px] text-slate-500 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-400">
+          <div>
+            Phát triển bởi <span className="font-semibold text-slate-700 dark:text-slate-200">Tân Võ</span>
+          </div>
+          <a
+            href="mailto:James.vo@dtuniforms.com"
+            className="hover:text-slate-800 hover:underline dark:hover:text-slate-200"
+          >
+            James.vo@dtuniforms.com
+          </a>
+        </div>
+      </aside>
 
       {/* Secondary Workspace Toolbar (hidden in minimal Factory Walk mode) */}
       {activeTab !== 'tour' && (
@@ -1826,6 +2104,15 @@ export default function App() {
                         </div>
                       </div>
                     </button>
+                    <div className="border-t border-slate-100 px-3 py-2 text-[11px] text-slate-400 dark:border-slate-800 dark:text-slate-500">
+                      <div>Phát triển bởi <span className="font-medium text-slate-600 dark:text-slate-300">Tân Võ</span></div>
+                      <a
+                        href="mailto:James.vo@dtuniforms.com"
+                        className="hover:text-slate-700 hover:underline dark:hover:text-slate-300"
+                      >
+                        James.vo@dtuniforms.com
+                      </a>
+                    </div>
                   </div>
                 </>
               )}
@@ -1836,23 +2123,13 @@ export default function App() {
       )}
 
       {/* Main Workspace */}
-      <main className="mx-auto max-w-[1440px] px-3 py-4 sm:px-6 sm:py-5">
-        {/* Sample Data Guard Banner */}
-        {draft.isSample && (activeTab === 'editor' || activeTab === 'tour') && (
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-amber-200 bg-amber-50/90 px-3.5 py-2.5 text-xs text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200">
-            <span>
-              <strong>Đang hiển thị dữ liệu mẫu</strong> để bạn xem thử cách hoạt động của biên bản.
-            </span>
-            <button
-              type="button"
-              onClick={handleClearSampleData}
-              className="rounded-md border border-amber-300 bg-white px-3 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100 dark:border-amber-800 dark:bg-amber-900/60 dark:text-amber-100 dark:hover:bg-amber-900"
-            >
-              Xóa mẫu để bắt đầu
-            </button>
-          </div>
-        )}
-
+      <main
+        className={
+          activeTab === 'preview'
+            ? 'mx-auto max-w-[1640px] px-1.5 py-2 sm:px-4 sm:py-3'
+            : 'mx-auto max-w-[1440px] px-3 py-4 sm:px-6 sm:py-5'
+        }
+      >
         {activeTab === 'editor' && (
           <div className="flex flex-col items-start gap-4 sm:gap-5 lg:flex-row">
             {/* Left Sidebar: Photo Staging Tray */}
@@ -2295,6 +2572,33 @@ export default function App() {
             onRequestResetDefaults={handleResetChecklistDefaults}
           />
         )}
+
+        {activeTab === 'library' && (
+          <ExcelLibraryView
+            items={libraryItems}
+            isLoading={isLibraryLoading}
+            isSavingCurrent={isSavingLibrary}
+            currentReportFindingCount={totalFindings}
+            onUploadExcelFiles={handleUploadExcelToLibrary}
+            onSaveCurrentToLibrary={handleSaveCurrentDraftToLibrary}
+            onImportFindingsAsCarryOver={handleLibraryImportCarryOver}
+            onOpenAsDraft={handleLibraryOpenAsDraft}
+            onDeleteItem={handleDeleteLibraryItem}
+          />
+        )}
+
+        {activeTab !== 'tour' && (
+          <footer className="mt-8 border-t border-slate-200/70 pt-4 pb-2 text-center text-[11px] text-slate-400 dark:border-slate-800/70 dark:text-slate-500">
+            Công cụ kiểm tra nhà xưởng · Xây dựng bởi{' '}
+            <span className="font-medium text-slate-600 dark:text-slate-300">Tân Võ</span>{' '}
+            (<a
+              href="mailto:James.vo@dtuniforms.com"
+              className="hover:text-slate-700 hover:underline dark:hover:text-slate-300"
+            >
+              James.vo@dtuniforms.com
+            </a>)
+          </footer>
+        )}
       </main>
 
       {/* Excel Carry-Over Import Modal */}
@@ -2302,6 +2606,7 @@ export default function App() {
         isOpen={isCarryOverOpen}
         sections={draft.sections}
         onImportCarryOver={handleImportCarryOverRows}
+        onLibraryUpdated={() => void refreshLibrary()}
         onClose={() => setIsCarryOverOpen(false)}
       />
 
