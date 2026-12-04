@@ -7,6 +7,7 @@ import {
   ChevronRight,
   ChevronUp,
   Crop,
+  Download,
   MapPin,
   Mic,
   Plus,
@@ -29,7 +30,11 @@ import {
   TourPendingComposer,
 } from '../types/report';
 import { formatTimestampTime } from '../utils/dateHelpers';
-import { processCameraCaptureFile } from '../utils/imageHelpers';
+import {
+  downloadOriginalPhotoToDevice,
+  processCameraCaptureFile,
+  saveImagesBatchToAlbum,
+} from '../utils/imageHelpers';
 import {
   inferCategoryWithReason,
   matchPhraseRewriteRule,
@@ -154,6 +159,18 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
   const [showSavedDrawer, setShowSavedDrawer] = useState(false);
   const [customCategoryInput, setCustomCategoryInput] = useState('');
   const [showCustomCategoryBox, setShowCustomCategoryBox] = useState(false);
+
+  // Auto-save original captured camera photo to device Downloads / Files
+  const [autoSaveCameraPhoto, setAutoSaveCameraPhoto] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('tour_auto_save_camera_v1');
+      return saved === null ? true : saved === 'true';
+    } catch {
+      return true;
+    }
+  });
+  const [photoBackupNotice, setPhotoBackupNotice] = useState<string | null>(null);
+  const [isSavingAlbum, setIsSavingAlbum] = useState(false);
 
   // Strict deliberate swipe navigation state (anti-sweaty-hand / anti-scroll)
   const swipeTouchRef = useRef<{
@@ -474,12 +491,39 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
     return ruleHit ? ruleHit.rule.rewriteDetails : null;
   }, [activeArea, activeDetails, composer.autoRewrite, editingRow, dictionary]);
 
-  const handleCaptureFiles = async (files: FileList | null) => {
+  const toggleAutoSaveCameraPhoto = (checked: boolean) => {
+    setAutoSaveCameraPhoto(checked);
+    try {
+      localStorage.setItem('tour_auto_save_camera_v1', String(checked));
+    } catch {
+      // ignore storage failure
+    }
+  };
+
+  const handleCaptureFiles = async (
+    files: FileList | null,
+    source: 'camera' | 'gallery',
+  ) => {
     if (!files || files.length === 0) return;
     const remainingSlots = Math.max(0, 3 - activeImages.length);
     if (remainingSlots === 0) return;
 
     const picked = Array.from(files).slice(0, remainingSlots);
+    setPhotoBackupNotice(null);
+
+    // Immediately save raw camera photos outside browser cache before async compression
+    let savedOriginalCount = 0;
+    if (source === 'camera' && autoSaveCameraPhoto) {
+      picked.forEach((file, idx) => {
+        try {
+          downloadOriginalPhotoToDevice(file, activeArea, idx);
+          savedOriginalCount += 1;
+        } catch {
+          // ignore if browser blocks download
+        }
+      });
+    }
+
     setIsProcessingPhoto(true);
     try {
       const addedCropped: CroppedImage[] = [];
@@ -504,8 +548,34 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
           true,
         );
       }
+      if (savedOriginalCount > 0) {
+        setPhotoBackupNotice(
+          `Đã lưu ${savedOriginalCount} ảnh gốc về máy (Tải về / Tệp). Trên iPhone, chạm "Lưu Album" nếu muốn cất thêm vào Apple Photos.`,
+        );
+      }
     } finally {
       setIsProcessingPhoto(false);
+    }
+  };
+
+  const handleSaveImagesToAlbum = async (
+    items: Array<{ dataUrl: string; filenameBase?: string }>,
+  ) => {
+    if (items.length === 0 || isSavingAlbum) return;
+    setIsSavingAlbum(true);
+    setPhotoBackupNotice(null);
+    try {
+      const result = await saveImagesBatchToAlbum(items);
+      setPhotoBackupNotice(
+        result.mode === 'shared'
+          ? `Đã mở menu Chia sẻ cho ${result.count} ảnh — chọn "Lưu hình ảnh" để cất thẳng vào Album.`
+          : `Đã tải ${result.count} ảnh (.jpg) vào thư mục Tải về trên máy.`,
+      );
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') return;
+      setPhotoBackupNotice('Không thể xuất ảnh vào Album lúc này.');
+    } finally {
+      setIsSavingAlbum(false);
     }
   };
 
@@ -839,7 +909,7 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
         capture="environment"
         className="hidden"
         onChange={(e) => {
-          void handleCaptureFiles(e.target.files);
+          void handleCaptureFiles(e.target.files, 'camera');
           e.target.value = '';
         }}
       />
@@ -850,7 +920,7 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
         accept="image/*,.webp"
         className="hidden"
         onChange={(e) => {
-          void handleCaptureFiles(e.target.files);
+          void handleCaptureFiles(e.target.files, 'gallery');
           e.target.value = '';
         }}
       />
@@ -972,19 +1042,40 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
 
         {/* 2. Compact Photo Capture Strip */}
         <div className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-2xs dark:border-slate-800 dark:bg-slate-900">
-          <div className="mb-2.5 flex items-center justify-between">
+          <div className="mb-2.5 flex items-center justify-between gap-2">
             <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">
               Hình ảnh ghi nhận
             </span>
-            {isProcessingPhoto ? (
-              <span className="text-xs font-medium text-emerald-600 dark:text-emerald-400">
-                Đang nén ảnh...
-              </span>
-            ) : (
-              <span className="font-mono-tabular text-xs text-slate-400 dark:text-slate-500">
-                {activeImages.length}/3
-              </span>
-            )}
+            <div className="flex items-center gap-2">
+              {activeImages.length > 0 && !isProcessingPhoto && (
+                <button
+                  type="button"
+                  disabled={isSavingAlbum}
+                  onClick={() =>
+                    void handleSaveImagesToAlbum(
+                      activeImages.map((im, i) => ({
+                        dataUrl: im.dataUrl,
+                        filenameBase: `KiemTra_${activeArea || 'HienTruong'}_${i + 1}`,
+                      })),
+                    )
+                  }
+                  className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100 disabled:opacity-50 dark:border-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-300"
+                  title="Lưu ảnh đang chụp vào Album ảnh điện thoại"
+                >
+                  <Download className="h-3 w-3" />
+                  <span>{isSavingAlbum ? 'Đang lưu...' : 'Lưu Album'}</span>
+                </button>
+              )}
+              {isProcessingPhoto ? (
+                <span className="text-xs font-medium text-emerald-600 dark:text-emerald-400">
+                  Đang nén ảnh...
+                </span>
+              ) : (
+                <span className="font-mono-tabular text-xs text-slate-400 dark:text-slate-500">
+                  {activeImages.length}/3
+                </span>
+              )}
+            </div>
           </div>
 
           <div
@@ -1063,6 +1154,20 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
               </button>
             )}
           </div>
+
+          {photoBackupNotice && (
+            <div className="mt-2 flex items-start justify-between gap-2 rounded-lg bg-slate-50 px-2.5 py-1.5 text-[11px] text-slate-600 dark:bg-slate-950/60 dark:text-slate-300">
+              <span>{photoBackupNotice}</span>
+              <button
+                type="button"
+                onClick={() => setPhotoBackupNotice(null)}
+                className="shrink-0 rounded p-0.5 text-slate-400 hover:text-slate-600"
+                aria-label="Đóng thông báo"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </div>
+          )}
         </div>
 
         {/* 3. Single Clean Sticky Area Pill */}
@@ -1459,6 +1564,23 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
               />
             </label>
 
+            <label className="flex cursor-pointer items-start justify-between gap-3 rounded-xl border border-slate-200 px-3 py-2.5 text-xs dark:border-slate-800">
+              <div>
+                <div className="font-medium text-slate-700 dark:text-slate-300">
+                  Tự lưu ảnh gốc về máy khi bấm Chụp
+                </div>
+                <div className="mt-0.5 text-[11px] text-slate-400 dark:text-slate-500">
+                  Lưu ảnh vào Tải về / Tệp ngay lúc chụp để chống mất ảnh nếu sập nguồn. Mẹo: chụp bằng Camera gốc rồi bấm &ldquo;Thư viện&rdquo; cũng lưu thẳng vào Album.
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={autoSaveCameraPhoto}
+                onChange={(e) => toggleAutoSaveCameraPhoto(e.target.checked)}
+                className="mt-0.5 h-4 w-4 shrink-0 rounded accent-slate-900 dark:accent-slate-100"
+              />
+            </label>
+
             {quickDefectChips.length > 0 && (
               <div>
                 <div className="mb-1.5 text-xs font-semibold text-slate-600 dark:text-slate-400">
@@ -1514,8 +1636,8 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
             className="flex max-h-[82dvh] w-full max-w-lg flex-col rounded-t-2xl border border-slate-200 bg-white shadow-xl sm:rounded-2xl dark:border-slate-700 dark:bg-slate-900"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3 dark:border-slate-800">
-              <div>
+            <div className="flex items-center justify-between gap-2 border-b border-slate-200 px-4 py-3 dark:border-slate-800">
+              <div className="min-w-0">
                 <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
                   Đã ghi nhận trong {activeSection?.title || 'LỖI MỚI'} ({recentRows.length})
                 </h3>
@@ -1523,14 +1645,36 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
                   Mới nhất hiển thị ở trên cùng
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => setShowSavedDrawer(false)}
-                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
-                aria-label="Đóng"
-              >
-                <X className="h-4 w-4" />
-              </button>
+              <div className="flex shrink-0 items-center gap-1.5">
+                {recentRows.some((r) => r.row.images.length > 0) && (
+                  <button
+                    type="button"
+                    disabled={isSavingAlbum}
+                    onClick={() => {
+                      const allImages = recentRows.flatMap(({ row, number }) =>
+                        row.images.map((im, idx) => ({
+                          dataUrl: im.dataUrl,
+                          filenameBase: `Loi_${number}_${row.area || 'KiemTra'}_${idx + 1}`,
+                        })),
+                      );
+                      void handleSaveImagesToAlbum(allImages);
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100 disabled:opacity-50 dark:border-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-300"
+                    title="Lưu toàn bộ ảnh đã chụp trong buổi đi xưởng vào Album điện thoại"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    <span>Lưu tất cả ảnh</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setShowSavedDrawer(false)}
+                  className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  aria-label="Đóng"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
             </div>
 
             <div className="flex-1 space-y-2.5 overflow-y-auto p-4">

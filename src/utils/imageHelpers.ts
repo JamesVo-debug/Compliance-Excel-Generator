@@ -120,6 +120,118 @@ export async function shareOrDownloadImageAsJpg(
   return 'downloaded';
 }
 
+export function buildBackupPhotoFilename(
+  file: File,
+  areaHint?: string,
+  indexOffset = 0,
+): string {
+  const now = new Date(Date.now() + indexOffset * 1000);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+  const cleanArea = (areaHint || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-zA-Z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 24);
+  const extMatch = file.name.match(/\.(jpe?g|png|heic|heif|webp)$/i);
+  const ext = extMatch
+    ? extMatch[1].toLowerCase() === 'jpeg'
+      ? 'jpg'
+      : extMatch[1].toLowerCase()
+    : file.type === 'image/png'
+      ? 'png'
+      : file.type === 'image/heic' || file.type === 'image/heif'
+        ? 'heic'
+        : 'jpg';
+  return cleanArea
+    ? `KiemTra_${cleanArea}_${stamp}.${ext}`
+    : `KiemTra_${stamp}.${ext}`;
+}
+
+/**
+ * Triggers a direct device download of the original captured camera File so it is
+ * stored outside browser cache (Android Downloads/Gallery or iPhone Files app).
+ */
+export function downloadOriginalPhotoToDevice(
+  file: File,
+  areaHint?: string,
+  indexOffset = 0,
+): string {
+  const filename = buildBackupPhotoFilename(file, areaHint, indexOffset);
+  const url = URL.createObjectURL(file);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.rel = 'noopener';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+  return filename;
+}
+
+/**
+ * Exports one or more captured photos as JPEG files via the OS Share Sheet
+ * ("Save X Images" directly to Apple Photos Album on iOS) or falls back to Downloads.
+ */
+export async function saveImagesBatchToAlbum(
+  items: Array<{ dataUrl: string; filenameBase?: string }>,
+): Promise<{ mode: 'shared' | 'downloaded'; count: number }> {
+  if (items.length === 0) {
+    return { mode: 'downloaded', count: 0 };
+  }
+
+  const files: File[] = [];
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i];
+    const blob = await convertDataUrlToJpegBlob(item.dataUrl, 0.9);
+    const base = (item.filenameBase || `anh_kiem_tra_${i + 1}`)
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-zA-Z0-9_-]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 40);
+    files.push(new File([blob], `${base || `anh_${i + 1}`}.jpg`, { type: 'image/jpeg' }));
+  }
+
+  if (
+    typeof navigator !== 'undefined' &&
+    typeof navigator.share === 'function' &&
+    typeof navigator.canShare === 'function' &&
+    navigator.canShare({ files })
+  ) {
+    try {
+      await navigator.share({
+        files,
+        title: `Lưu ${files.length} ảnh kiểm tra vào Album`,
+      });
+      return { mode: 'shared', count: files.length };
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') {
+        throw err;
+      }
+      // Fall through to individual downloads
+    }
+  }
+
+  for (let i = 0; i < files.length; i += 1) {
+    const file = files[i];
+    const url = URL.createObjectURL(file);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = file.name;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    if (i < files.length - 1) {
+      await new Promise((r) => setTimeout(r, 150));
+    }
+  }
+  return { mode: 'downloaded', count: files.length };
+}
+
 /**
  * Estimates human-readable size of a base64 DataURL in KB.
  */
