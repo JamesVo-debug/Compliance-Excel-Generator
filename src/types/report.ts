@@ -4,6 +4,8 @@ export interface CroppedImage {
   width: number;
   height: number;
   sourceId?: string;
+  driveFileId?: string;
+  driveUploadedAt?: number;
 }
 
 export interface StagingPhoto {
@@ -14,6 +16,8 @@ export interface StagingPhoto {
   height: number;
   addedAt: number;
   lastModified?: number;
+  driveFileId?: string;
+  driveUploadedAt?: number;
 }
 
 export interface FindingRow {
@@ -68,3 +72,34 @@ export interface InspectionReportDraft {
 }
 
 export type ActiveViewTab = 'editor' | 'tour' | 'preview' | 'checklist' | 'library';
+
+export type DriveSyncStatus =
+  | 'disconnected'
+  | 'syncing'
+  | 'synced'
+  | 'offline_queued'
+  | 'token_expired';
+
+export interface DriveUserInfo {
+  displayName?: string;
+  emailAddress?: string;
+  photoLink?: string;
+}
+
+export interface DriveTourFolderMeta {
+  tourKey: string;
+  folderName: string;
+  tourFolderId: string;
+  reportJsonFileId?: string;
+  lastSyncedAt?: number;
+}
+
+export interface PersistedDriveSyncState {
+  isConnected: boolean;
+  user?: DriveUserInfo;
+  rootFolderId?: string;
+  tourFolders: Record<string, DriveTourFolderMeta>;
+  pendingDeletedFileIds: string[];
+  reportDirtyByTourKey: Record<string, boolean>;
+  lastSyncedAt?: number;
+}

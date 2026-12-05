@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowDown,
   ArrowUp,
-  ArrowUpDown,
   BookOpen,
   Building2,
   Camera,
@@ -42,12 +41,14 @@ import { ExcelCarryOverModal } from './components/ExcelCarryOverModal';
 import { ExcelLibraryView } from './components/ExcelLibraryView';
 import { FactoryTourView } from './components/FactoryTourView';
 import { FindingRowCard } from './components/FindingRowCard';
+import { GoogleDriveSyncBadge } from './components/GoogleDriveSyncBadge';
 import { ImageCropModal, ImageCropResult } from './components/ImageCropModal';
 import { ImagePreviewModal } from './components/ImagePreviewModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PhotoStagingTray } from './components/PhotoStagingTray';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { SpreadsheetPreview } from './components/SpreadsheetPreview';
+import { collectAllDriveFileIds, useGoogleDriveSync } from './hooks/useGoogleDriveSync';
 import { createDefaultChecklist } from './data/checklistDefaults';
 import {
   createId,
@@ -102,11 +103,13 @@ import {
   saveExcelFileToLibrary,
 } from './utils/libraryStorage';
 import {
+  deletePhotoBlobFromIndexedDB,
   FactoryDraftSummary,
   listFactoryDraftSummaries,
   loadDraftFromIndexedDB,
   loadFactoryDraftFromIndexedDB,
   saveDraftToIndexedDB,
+  savePhotoBlobToIndexedDB,
   validateImportedDraft,
   writeEmergencyDraftSync,
 } from './utils/storage';
@@ -282,16 +285,63 @@ export default function App() {
       });
   }, []);
 
+  const driveSync = useGoogleDriveSync({
+    draft,
+    setDraft,
+    isLoaded,
+    flushDraftNow,
+    onNotify: showToast,
+  });
+
+  const collectRemovedDriveIds = useCallback(
+    (before: InspectionReportDraft, after: InspectionReportDraft): string[] => {
+      const beforeIds = collectAllDriveFileIds(before);
+      const afterIds = collectAllDriveFileIds(after);
+      const removed: string[] = [];
+      beforeIds.forEach((id) => {
+        if (!afterIds.has(id)) removed.push(id);
+      });
+      return removed;
+    },
+    [],
+  );
+
   const handleUndo = useCallback(() => {
     setUndoStack((prev) => {
       if (prev.length === 0) return prev;
       const [latest, ...rest] = prev;
-      setDraft(latest.draft);
-      flushDraftNow(latest.draft);
+      const restoredIds = Array.from(collectAllDriveFileIds(latest.draft));
+      const alreadyDeletedOnDrive = new Set(
+        driveSync.unqueuePhotoDeletions(restoredIds),
+      );
+      const restoredDraft: InspectionReportDraft =
+        alreadyDeletedOnDrive.size > 0
+          ? {
+              ...latest.draft,
+              sections: latest.draft.sections.map((s) => ({
+                ...s,
+                rows: s.rows.map((r) => ({
+                  ...r,
+                  images: r.images.map((im) =>
+                    im.driveFileId && alreadyDeletedOnDrive.has(im.driveFileId)
+                      ? { ...im, driveFileId: undefined, driveUploadedAt: undefined }
+                      : im,
+                  ),
+                })),
+              })),
+              stagingPhotos: latest.draft.stagingPhotos.map((st) =>
+                st.driveFileId && alreadyDeletedOnDrive.has(st.driveFileId)
+                  ? { ...st, driveFileId: undefined, driveUploadedAt: undefined }
+                  : st,
+              ),
+            }
+          : latest.draft;
+      setDraft(restoredDraft);
+      flushDraftNow(restoredDraft);
       showToast(`Đã hoàn tác: ${latest.label}`, { durationMs: 2600 });
       return rest;
     });
-  }, [flushDraftNow, showToast]);
+  }, [driveSync, flushDraftNow, showToast]);
 
   const handleUpdateDictionary = useCallback((next: ComplianceDictionary) => {
     setDictionary(next);
@@ -591,24 +641,27 @@ export default function App() {
       confirmLabel: 'Xóa tất cả lỗi',
       danger: true,
       onConfirm: () => {
-        pushUndo('Xóa tất cả dòng lỗi', latestDraftRef.current);
-        setDraft((prev) => {
-          const next: InspectionReportDraft = {
-            ...prev,
-            sections:
-              prev.sections.length > 0
-                ? [{ ...prev.sections[0], rows: [] }]
-                : [{ id: createId('sec'), title: 'LỖI MỚI', rows: [] }],
-          };
-          flushDraftNow(next);
-          return next;
-        });
+        const prevSnapshot = latestDraftRef.current;
+        pushUndo('Xóa tất cả dòng lỗi', prevSnapshot);
+        const nextDraft: InspectionReportDraft = {
+          ...prevSnapshot,
+          sections:
+            prevSnapshot.sections.length > 0
+              ? [{ ...prevSnapshot.sections[0], rows: [] }]
+              : [{ id: createId('sec'), title: 'LỖI MỚI', rows: [] }],
+        };
+        const removedDriveIds = collectRemovedDriveIds(prevSnapshot, nextDraft);
+        if (removedDriveIds.length > 0) {
+          driveSync.queuePhotoDeletions(removedDriveIds);
+        }
+        setDraft(nextDraft);
+        flushDraftNow(nextDraft);
         setSelectedRowId(null);
         setConfirmState((prev) => ({ ...prev, isOpen: false }));
         showToast('Đã xóa tất cả dòng lỗi', { canUndo: true });
       },
     });
-  }, [pushUndo, flushDraftNow, showToast]);
+  }, [collectRemovedDriveIds, driveSync, pushUndo, flushDraftNow, showToast]);
 
   const handleBulkImportRows = useCallback(
     (targetSectionId: string, rows: FindingRow[], replaceExisting: boolean) => {
@@ -684,21 +737,24 @@ export default function App() {
       updater: (prev: TourPendingComposer) => TourPendingComposer,
       immediateSave = false,
     ) => {
-      setDraft((prev) => {
-        const firstSecId = prev.sections[0]?.id ?? '';
-        const base = prev.tourComposer ?? createDefaultTourComposer(firstSecId);
-        const updated = updater(base);
-        const next: InspectionReportDraft = {
-          ...prev,
-          tourComposer: updated,
-        };
-        if (immediateSave) {
-          flushDraftNow(next);
-        }
-        return next;
-      });
+      const prevSnapshot = latestDraftRef.current;
+      const firstSecId = prevSnapshot.sections[0]?.id ?? '';
+      const base = prevSnapshot.tourComposer ?? createDefaultTourComposer(firstSecId);
+      const updated = updater(base);
+      const nextDraft: InspectionReportDraft = {
+        ...prevSnapshot,
+        tourComposer: updated,
+      };
+      const removedDriveIds = collectRemovedDriveIds(prevSnapshot, nextDraft);
+      if (removedDriveIds.length > 0) {
+        driveSync.queuePhotoDeletions(removedDriveIds);
+      }
+      setDraft(nextDraft);
+      if (immediateSave) {
+        flushDraftNow(nextDraft);
+      }
     },
-    [flushDraftNow],
+    [collectRemovedDriveIds, driveSync, flushDraftNow],
   );
 
   const handleCommitTourFinding = useCallback(
@@ -855,11 +911,17 @@ export default function App() {
       confirmLabel: 'Xóa mục',
       danger: true,
       onConfirm: () => {
-        pushUndo(`Xóa mục "${sec.title || 'Mục'}"`, latestDraftRef.current);
-        setDraft((prev) => ({
-          ...prev,
-          sections: prev.sections.filter((s) => s.id !== sectionId),
-        }));
+        const prevSnapshot = latestDraftRef.current;
+        pushUndo(`Xóa mục "${sec.title || 'Mục'}"`, prevSnapshot);
+        const nextDraft: InspectionReportDraft = {
+          ...prevSnapshot,
+          sections: prevSnapshot.sections.filter((s) => s.id !== sectionId),
+        };
+        const removedDriveIds = collectRemovedDriveIds(prevSnapshot, nextDraft);
+        if (removedDriveIds.length > 0) {
+          driveSync.queuePhotoDeletions(removedDriveIds);
+        }
+        setDraft(nextDraft);
         setConfirmState((prev) => ({ ...prev, isOpen: false }));
         showToast(`Đã xóa mục "${sec.title || 'Mục'}"`, { canUndo: true });
       },
@@ -1043,13 +1105,19 @@ export default function App() {
   };
 
   const handleDeleteRow = (sectionId: string, rowId: string) => {
-    pushUndo('Xóa 1 dòng lỗi', latestDraftRef.current);
-    setDraft((prev) => ({
-      ...prev,
-      sections: prev.sections.map((s) =>
+    const prevSnapshot = latestDraftRef.current;
+    pushUndo('Xóa 1 dòng lỗi', prevSnapshot);
+    const nextDraft: InspectionReportDraft = {
+      ...prevSnapshot,
+      sections: prevSnapshot.sections.map((s) =>
         s.id === sectionId ? { ...s, rows: s.rows.filter((r) => r.id !== rowId) } : s,
       ),
-    }));
+    };
+    const removedDriveIds = collectRemovedDriveIds(prevSnapshot, nextDraft);
+    if (removedDriveIds.length > 0) {
+      driveSync.queuePhotoDeletions(removedDriveIds);
+    }
+    setDraft(nextDraft);
     showToast('Đã xóa 1 dòng lỗi', { canUndo: true });
   };
 
@@ -1123,75 +1191,94 @@ export default function App() {
   const handleConfirmCrop = (result: ImageCropResult) => {
     if (!cropSession) return;
     const { target, sectionId, rowId, sourceId, replaceImageId } = cropSession;
+    const prevSnapshot = latestDraftRef.current;
 
     if (target === 'tour_composer') {
-      setDraft((prev) => {
-        const prevComposer =
-          prev.tourComposer ?? createDefaultTourComposer(prev.sections[0]?.id ?? '');
-        const next: InspectionReportDraft = {
-          ...prev,
-          tourComposer: {
-            ...prevComposer,
-            images: prevComposer.images.map((im) =>
-              im.id === replaceImageId
-                ? {
-                    ...im,
-                    dataUrl: result.dataUrl,
-                    width: result.width,
-                    height: result.height,
-                  }
-                : im,
-            ),
-            updatedAt: Date.now(),
-          },
-        };
-        flushDraftNow(next);
-        return next;
-      });
+      const targetId = replaceImageId;
+      if (targetId && result.blob) {
+        void savePhotoBlobToIndexedDB(targetId, result.blob, result.width, result.height);
+      }
+      const prevComposer =
+        prevSnapshot.tourComposer ?? createDefaultTourComposer(prevSnapshot.sections[0]?.id ?? '');
+      const nextDraft: InspectionReportDraft = {
+        ...prevSnapshot,
+        tourComposer: {
+          ...prevComposer,
+          images: prevComposer.images.map((im) =>
+            im.id === replaceImageId
+              ? {
+                  ...im,
+                  dataUrl: result.dataUrl,
+                  width: result.width,
+                  height: result.height,
+                  driveFileId: undefined,
+                  driveUploadedAt: undefined,
+                }
+              : im,
+          ),
+          updatedAt: Date.now(),
+        },
+      };
+      const removedDriveIds = collectRemovedDriveIds(prevSnapshot, nextDraft);
+      if (removedDriveIds.length > 0) {
+        driveSync.queuePhotoDeletions(removedDriveIds);
+      }
+      setDraft(nextDraft);
+      flushDraftNow(nextDraft);
       setCropSession(null);
       return;
     }
 
-    setDraft((prev) => {
-      const next: InspectionReportDraft = {
-        ...prev,
-        sections: prev.sections.map((s) => {
-          if (s.id !== sectionId) return s;
-          return {
-            ...s,
-            rows: s.rows.map((r) => {
-              if (r.id !== rowId) return r;
-              if (replaceImageId) {
-                return {
-                  ...r,
-                  images: r.images.map((im) =>
-                    im.id === replaceImageId
-                      ? {
-                          ...im,
-                          dataUrl: result.dataUrl,
-                          width: result.width,
-                          height: result.height,
-                        }
-                      : im,
-                  ),
-                };
-              }
-              if (r.images.length >= 3) return r;
-              const added: CroppedImage = {
-                id: createId('img'),
-                dataUrl: result.dataUrl,
-                width: result.width,
-                height: result.height,
-                sourceId,
+    const newImgId = replaceImageId ?? createId('img');
+    if (result.blob) {
+      void savePhotoBlobToIndexedDB(newImgId, result.blob, result.width, result.height);
+    }
+
+    const nextDraft: InspectionReportDraft = {
+      ...prevSnapshot,
+      sections: prevSnapshot.sections.map((s) => {
+        if (s.id !== sectionId) return s;
+        return {
+          ...s,
+          rows: s.rows.map((r) => {
+            if (r.id !== rowId) return r;
+            if (replaceImageId) {
+              return {
+                ...r,
+                images: r.images.map((im) =>
+                  im.id === replaceImageId
+                    ? {
+                        ...im,
+                        dataUrl: result.dataUrl,
+                        width: result.width,
+                        height: result.height,
+                        driveFileId: undefined,
+                        driveUploadedAt: undefined,
+                      }
+                    : im,
+                ),
               };
-              return { ...r, images: [...r.images, added] };
-            }),
-          };
-        }),
-      };
-      flushDraftNow(next);
-      return next;
-    });
+            }
+            if (r.images.length >= 3) return r;
+            const added: CroppedImage = {
+              id: newImgId,
+              dataUrl: result.dataUrl,
+              width: result.width,
+              height: result.height,
+              sourceId,
+            };
+            return { ...r, images: [...r.images, added] };
+          }),
+        };
+      }),
+    };
+
+    const removedDriveIds = collectRemovedDriveIds(prevSnapshot, nextDraft);
+    if (removedDriveIds.length > 0) {
+      driveSync.queuePhotoDeletions(removedDriveIds);
+    }
+    setDraft(nextDraft);
+    flushDraftNow(nextDraft);
     setCropSession(null);
   };
 
@@ -1222,10 +1309,11 @@ export default function App() {
   };
 
   const handleRemoveRowImage = (sectionId: string, rowId: string, imgId: string) => {
-    pushUndo('Xóa 1 ảnh trong dòng lỗi', latestDraftRef.current);
-    setDraft((prev) => ({
-      ...prev,
-      sections: prev.sections.map((s) => {
+    const prevSnapshot = latestDraftRef.current;
+    pushUndo('Xóa 1 ảnh trong dòng lỗi', prevSnapshot);
+    const nextDraft: InspectionReportDraft = {
+      ...prevSnapshot,
+      sections: prevSnapshot.sections.map((s) => {
         if (s.id !== sectionId) return s;
         return {
           ...s,
@@ -1234,7 +1322,13 @@ export default function App() {
           ),
         };
       }),
-    }));
+    };
+    const removedDriveIds = collectRemovedDriveIds(prevSnapshot, nextDraft);
+    if (removedDriveIds.length > 0) {
+      driveSync.queuePhotoDeletions(removedDriveIds);
+    }
+    void deletePhotoBlobFromIndexedDB(imgId);
+    setDraft(nextDraft);
     showToast('Đã xóa 1 ảnh lỗi', { canUndo: true });
   };
 
@@ -1425,10 +1519,15 @@ export default function App() {
       confirmLabel: 'Tạo biên bản mới',
       danger: true,
       onConfirm: () => {
-        pushUndo('Tạo biên bản trống mới', latestDraftRef.current);
-        const fresh = createInitialDraft(draft.inspectionDateIso);
-        fresh.factoryId = draft.factoryId ?? FACTORY_OPTIONS[0].id;
-        fresh.checklist = draft.checklist;
+        const prevSnapshot = latestDraftRef.current;
+        pushUndo('Tạo biên bản trống mới', prevSnapshot);
+        const fresh = createInitialDraft(prevSnapshot.inspectionDateIso);
+        fresh.factoryId = prevSnapshot.factoryId ?? FACTORY_OPTIONS[0].id;
+        fresh.checklist = prevSnapshot.checklist;
+        const removedDriveIds = collectRemovedDriveIds(prevSnapshot, fresh);
+        if (removedDriveIds.length > 0) {
+          driveSync.queuePhotoDeletions(removedDriveIds);
+        }
         setDraft(fresh);
         flushDraftNow(fresh);
         setSelectedRowId(fresh.sections[0]?.rows[0]?.id ?? null);
@@ -1704,19 +1803,32 @@ export default function App() {
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+            <GoogleDriveSyncBadge
+              status={driveSync.status}
+              user={driveSync.user}
+              lastSyncedLabel={driveSync.lastSyncedLabel}
+              pendingCount={driveSync.pendingCount}
+              tourFolderName={driveSync.tourFolderName}
+              rootFolderName={driveSync.rootFolderName}
+              errorMessage={driveSync.errorMessage}
+              onConnectOrReconnect={() => void driveSync.connectOrReconnect()}
+              onSyncNow={() => void driveSync.syncNow()}
+              onDisconnect={driveSync.disconnect}
+            />
+
             {activeTab !== 'tour' && (
               <button
                 type="button"
                 disabled={isCopyingClipboard}
                 onClick={() => void handleCopyHtml('sheet1')}
-                className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium whitespace-nowrap text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-60 sm:px-3 sm:py-2 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs font-medium whitespace-nowrap text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-60 sm:px-3 sm:py-2 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                 title={`Copy bảng báo cáo (Sheet ${sheet1TabName}) để dán trực tiếp vào Email`}
               >
                 <ClipboardCopy className="h-3.5 w-3.5" />
                 <span className="hidden lg:inline">
                   {isCopyingClipboard ? 'Đang copy...' : 'Copy để paste vào Email'}
                 </span>
-                <span className="lg:hidden">
+                <span className="hidden sm:inline lg:hidden">
                   {isCopyingClipboard ? 'Đang copy...' : 'Copy Email'}
                 </span>
               </button>
@@ -1726,7 +1838,7 @@ export default function App() {
               type="button"
               disabled={isExporting}
               onClick={() => void handleExportExcel()}
-              className="inline-flex shrink-0 items-center gap-1.5 rounded-md bg-slate-900 px-3 py-1.5 text-xs font-semibold whitespace-nowrap text-white transition-colors hover:bg-slate-800 disabled:opacity-60 sm:gap-2 sm:px-4 sm:py-2 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-md bg-slate-900 px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap text-white transition-colors hover:bg-slate-800 disabled:opacity-60 sm:gap-2 sm:px-4 sm:py-2 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
               title={`Xuất file ${exportFilenamePreview} (Tab Sheet 1: ${sheet1TabName})`}
             >
               <Download className="h-3.5 w-3.5" />
@@ -1734,7 +1846,7 @@ export default function App() {
                 {isExporting ? 'Đang xuất...' : 'Xuất file Excel'}
               </span>
               <span className="sm:hidden">
-                {isExporting ? 'Đang xuất...' : 'Xuất Excel'}
+                {isExporting ? 'Đang xuất...' : 'Excel'}
               </span>
             </button>
 
@@ -2318,11 +2430,18 @@ export default function App() {
                 openCropForStagingPhoto(selectedTarget.sectionId, selectedTarget.row, photo);
               }}
               onRemovePhoto={(photoId) => {
-                pushUndo('Xóa ảnh khỏi Khay ảnh', latestDraftRef.current);
-                setDraft((prev) => ({
-                  ...prev,
-                  stagingPhotos: prev.stagingPhotos.filter((p) => p.id !== photoId),
-                }));
+                const prevSnapshot = latestDraftRef.current;
+                pushUndo('Xóa ảnh khỏi Khay ảnh', prevSnapshot);
+                const nextDraft: InspectionReportDraft = {
+                  ...prevSnapshot,
+                  stagingPhotos: prevSnapshot.stagingPhotos.filter((p) => p.id !== photoId),
+                };
+                const removedDriveIds = collectRemovedDriveIds(prevSnapshot, nextDraft);
+                if (removedDriveIds.length > 0) {
+                  driveSync.queuePhotoDeletions(removedDriveIds);
+                }
+                void deletePhotoBlobFromIndexedDB(photoId);
+                setDraft(nextDraft);
                 showToast('Đã xóa ảnh khỏi Khay ảnh', { canUndo: true });
               }}
               onClearAllPhotos={() =>
@@ -2334,8 +2453,17 @@ export default function App() {
                   confirmLabel: 'Xóa khay ảnh',
                   danger: true,
                   onConfirm: () => {
-                    pushUndo('Xóa toàn bộ Khay ảnh', latestDraftRef.current);
-                    setDraft((prev) => ({ ...prev, stagingPhotos: [] }));
+                    const prevSnapshot = latestDraftRef.current;
+                    pushUndo('Xóa toàn bộ Khay ảnh', prevSnapshot);
+                    const nextDraft: InspectionReportDraft = {
+                      ...prevSnapshot,
+                      stagingPhotos: [],
+                    };
+                    const removedDriveIds = collectRemovedDriveIds(prevSnapshot, nextDraft);
+                    if (removedDriveIds.length > 0) {
+                      driveSync.queuePhotoDeletions(removedDriveIds);
+                    }
+                    setDraft(nextDraft);
                     setConfirmState((prev) => ({ ...prev, isOpen: false }));
                     showToast('Đã xóa toàn bộ ảnh trong Khay ảnh', { canUndo: true });
                   },
@@ -2696,21 +2824,24 @@ export default function App() {
             onOpenClipboardBackup={() => setIsClipboardBackupOpen(true)}
             onUpdateComposer={handleUpdateTourComposer}
             onUpdateSavedRow={(sectionId, rowId, patch) => {
-              setDraft((prev) => {
-                const next: InspectionReportDraft = {
-                  ...prev,
-                  sections: prev.sections.map((s) =>
-                    s.id === sectionId
-                      ? {
-                          ...s,
-                          rows: s.rows.map((r) => (r.id === rowId ? { ...r, ...patch } : r)),
-                        }
-                      : s,
-                  ),
-                };
-                flushDraftNow(next);
-                return next;
-              });
+              const prevSnapshot = latestDraftRef.current;
+              const next: InspectionReportDraft = {
+                ...prevSnapshot,
+                sections: prevSnapshot.sections.map((s) =>
+                  s.id === sectionId
+                    ? {
+                        ...s,
+                        rows: s.rows.map((r) => (r.id === rowId ? { ...r, ...patch } : r)),
+                      }
+                    : s,
+                ),
+              };
+              const removedDriveIds = collectRemovedDriveIds(prevSnapshot, next);
+              if (removedDriveIds.length > 0) {
+                driveSync.queuePhotoDeletions(removedDriveIds);
+              }
+              setDraft(next);
+              flushDraftNow(next);
             }}
             onCommitFinding={handleCommitTourFinding}
             onLearnCategory={handleLearnCategory}

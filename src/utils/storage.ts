@@ -1,12 +1,24 @@
 import { FACTORY_OPTIONS } from '../data/presets';
-import { InspectionReportDraft } from '../types/report';
+import { InspectionReportDraft, PersistedDriveSyncState } from '../types/report';
 import { formatIsoToDdMmYyyy } from './dateHelpers';
 
 const DB_NAME = 'factory_compliance_report_db';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const STORE_NAME = 'drafts';
+const PHOTO_BLOBS_STORE = 'photo_blobs';
+const DRIVE_SYNC_META_STORE = 'drive_sync_meta';
+const DRIVE_SYNC_META_KEY = 'drive_sync_state';
 const ACTIVE_KEY = 'active_draft';
 const EMERGENCY_LS_KEY = 'factory_compliance_emergency_draft_v1';
+
+interface StoredPhotoBlobRecord {
+  id: string;
+  blob: Blob;
+  mimeType: string;
+  width: number;
+  height: number;
+  updatedAt: number;
+}
 
 function factoryDraftKey(factoryId: string): string {
   return `factory_draft_${factoryId}`;
@@ -31,6 +43,12 @@ function openDatabase(): Promise<IDBDatabase> {
       const db = request.result;
       if (!db.objectStoreNames.contains(STORE_NAME)) {
         db.createObjectStore(STORE_NAME);
+      }
+      if (!db.objectStoreNames.contains(PHOTO_BLOBS_STORE)) {
+        db.createObjectStore(PHOTO_BLOBS_STORE, { keyPath: 'id' });
+      }
+      if (!db.objectStoreNames.contains(DRIVE_SYNC_META_STORE)) {
+        db.createObjectStore(DRIVE_SYNC_META_STORE);
       }
     };
     request.onsuccess = () => {
@@ -417,4 +435,118 @@ export async function shareOrDownloadJsonDraft(
   document.body.removeChild(a);
   setTimeout(() => URL.revokeObjectURL(url), 1000);
   return 'downloaded';
+}
+
+export async function savePhotoBlobToIndexedDB(
+  id: string,
+  blob: Blob,
+  width = 0,
+  height = 0,
+): Promise<void> {
+  try {
+    const db = await openDatabase();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(PHOTO_BLOBS_STORE, 'readwrite');
+      const store = tx.objectStore(PHOTO_BLOBS_STORE);
+      const record: StoredPhotoBlobRecord = {
+        id,
+        blob,
+        mimeType: blob.type || 'image/jpeg',
+        width,
+        height,
+        updatedAt: Date.now(),
+      };
+      store.put(record);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error ?? new Error('Lỗi lưu Blob ảnh'));
+    });
+  } catch {
+    // Non-fatal fallback: dataUrl remains inside draft
+  }
+}
+
+export async function getPhotoBlobFromIndexedDB(id: string): Promise<Blob | null> {
+  try {
+    const db = await openDatabase();
+    return await new Promise<Blob | null>((resolve) => {
+      const tx = db.transaction(PHOTO_BLOBS_STORE, 'readonly');
+      const store = tx.objectStore(PHOTO_BLOBS_STORE);
+      const req = store.get(id);
+      req.onsuccess = () => {
+        const rec = req.result as StoredPhotoBlobRecord | undefined;
+        resolve(rec?.blob ?? null);
+      };
+      req.onerror = () => resolve(null);
+    });
+  } catch {
+    return null;
+  }
+}
+
+export async function deletePhotoBlobFromIndexedDB(id: string): Promise<void> {
+  try {
+    const db = await openDatabase();
+    await new Promise<void>((resolve) => {
+      const tx = db.transaction(PHOTO_BLOBS_STORE, 'readwrite');
+      const store = tx.objectStore(PHOTO_BLOBS_STORE);
+      store.delete(id);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    });
+  } catch {
+    // Ignore cleanup errors
+  }
+}
+
+export function createDefaultDriveSyncState(): PersistedDriveSyncState {
+  return {
+    isConnected: false,
+    tourFolders: {},
+    pendingDeletedFileIds: [],
+    reportDirtyByTourKey: {},
+  };
+}
+
+export async function loadDriveSyncMeta(): Promise<PersistedDriveSyncState> {
+  try {
+    const db = await openDatabase();
+    const raw = await new Promise<PersistedDriveSyncState | null>((resolve) => {
+      const tx = db.transaction(DRIVE_SYNC_META_STORE, 'readonly');
+      const store = tx.objectStore(DRIVE_SYNC_META_STORE);
+      const req = store.get(DRIVE_SYNC_META_KEY);
+      req.onsuccess = () => {
+        resolve((req.result as PersistedDriveSyncState | undefined) ?? null);
+      };
+      req.onerror = () => resolve(null);
+    });
+    if (!raw) return createDefaultDriveSyncState();
+    return {
+      isConnected: Boolean(raw.isConnected),
+      user: raw.user,
+      rootFolderId: raw.rootFolderId,
+      tourFolders: raw.tourFolders ?? {},
+      pendingDeletedFileIds: Array.isArray(raw.pendingDeletedFileIds)
+        ? raw.pendingDeletedFileIds
+        : [],
+      reportDirtyByTourKey: raw.reportDirtyByTourKey ?? {},
+      lastSyncedAt: raw.lastSyncedAt,
+    };
+  } catch {
+    return createDefaultDriveSyncState();
+  }
+}
+
+export async function saveDriveSyncMeta(state: PersistedDriveSyncState): Promise<void> {
+  try {
+    const db = await openDatabase();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(DRIVE_SYNC_META_STORE, 'readwrite');
+      const store = tx.objectStore(DRIVE_SYNC_META_STORE);
+      store.put(state, DRIVE_SYNC_META_KEY);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error ?? new Error('Lỗi lưu trạng thái Google Drive'));
+    });
+  } catch {
+    // Non-fatal
+  }
 }

@@ -1,8 +1,10 @@
 import { CroppedImage, StagingPhoto } from '../types/report';
 import { createId } from '../data/presets';
+import { getPhotoBlobFromIndexedDB, savePhotoBlobToIndexedDB } from './storage';
 
-const MAX_STAGING_DIMENSION = 1200;
-const MAX_REPORT_DIMENSION = 1000;
+const MAX_STAGING_DIMENSION = 1280;
+const MAX_REPORT_DIMENSION = 1280;
+const SINGLE_PASS_JPEG_QUALITY = 0.8;
 
 export type PhotoSortMode = 'custom' | 'name-asc' | 'name-desc' | 'time-asc' | 'time-desc';
 
@@ -12,14 +14,102 @@ export function isSupportedImageFile(file: File): boolean {
 }
 
 /**
- * Encodes a canvas into compact JPEG for universal compatibility across Zalo (Desktop/Web/Mobile),
- * Classic Outlook, Microsoft Excel, and iOS/Android photo viewers while keeping payloads small.
+ * Encodes a canvas into compact JPEG (80% default) for universal compatibility across Zalo,
+ * Classic Outlook, Microsoft Excel, and Google Drive uploads with zero format conversion.
  */
 export function encodeCanvasOptimized(
   canvas: HTMLCanvasElement,
-  quality = 0.78,
+  quality = SINGLE_PASS_JPEG_QUALITY,
 ): string {
-  return canvas.toDataURL('image/jpeg', Math.min(0.86, quality + 0.04));
+  return canvas.toDataURL('image/jpeg', quality);
+}
+
+export function canvasToJpegBlob(
+  canvas: HTMLCanvasElement,
+  quality = SINGLE_PASS_JPEG_QUALITY,
+): Promise<Blob> {
+  return new Promise((resolve, reject) => {
+    canvas.toBlob(
+      (blob) => {
+        if (blob) {
+          resolve(blob);
+        } else {
+          reject(new Error('Không thể nén ảnh JPEG'));
+        }
+      },
+      'image/jpeg',
+      quality,
+    );
+  });
+}
+
+export function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        resolve(reader.result);
+      } else {
+        reject(new Error('Không thể chuyển Blob sang DataURL'));
+      }
+    };
+    reader.onerror = () => reject(new Error('Lỗi đọc Blob ảnh'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+export function dataUrlToBlob(dataUrl: string): Blob {
+  const commaIdx = dataUrl.indexOf(',');
+  if (commaIdx === -1) {
+    return new Blob([], { type: 'image/jpeg' });
+  }
+  const header = dataUrl.slice(0, commaIdx);
+  const mimeMatch = header.match(/data:([^;]+)/i);
+  const mime = mimeMatch ? mimeMatch[1] : 'image/jpeg';
+  const base64 = dataUrl.slice(commaIdx + 1);
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new Blob([bytes], { type: mime });
+}
+
+async function decodeFileRespectingExif(file: File): Promise<{
+  source: CanvasImageSource;
+  width: number;
+  height: number;
+  cleanup?: () => void;
+}> {
+  if (typeof createImageBitmap === 'function') {
+    try {
+      const bitmap = await createImageBitmap(file, {
+        imageOrientation: 'from-image',
+      });
+      return {
+        source: bitmap,
+        width: bitmap.width,
+        height: bitmap.height,
+        cleanup: () => {
+          try {
+            bitmap.close();
+          } catch {
+            // ignore
+          }
+        },
+      };
+    } catch {
+      // Fall through to HTMLImageElement fallback
+    }
+  }
+
+  const rawDataUrl = await readFileAsDataUrl(file);
+  const img = await loadImageElement(rawDataUrl);
+  return {
+    source: img,
+    width: Math.max(1, img.naturalWidth || 800),
+    height: Math.max(1, img.naturalHeight || 600),
+  };
 }
 
 /**
@@ -245,56 +335,67 @@ export function estimateDataUrlKb(dataUrl: string): number {
 export async function fileToStagingPhoto(
   file: File,
   maxDimension = MAX_STAGING_DIMENSION,
-  quality = 0.78,
+  quality = SINGLE_PASS_JPEG_QUALITY,
 ): Promise<StagingPhoto> {
-  const dataUrl = await readFileAsDataUrl(file);
-  const img = await loadImageElement(dataUrl);
+  const decoded = await decodeFileRespectingExif(file);
 
-  let targetW = img.naturalWidth;
-  let targetH = img.naturalHeight;
-  if (targetW > maxDimension || targetH > maxDimension) {
-    const ratio = Math.min(maxDimension / targetW, maxDimension / targetH);
-    targetW = Math.round(targetW * ratio);
-    targetH = Math.round(targetH * ratio);
+  try {
+    let targetW = decoded.width;
+    let targetH = decoded.height;
+    if (targetW > maxDimension || targetH > maxDimension) {
+      const ratio = Math.min(maxDimension / targetW, maxDimension / targetH);
+      targetW = Math.max(1, Math.round(targetW * ratio));
+      targetH = Math.max(1, Math.round(targetH * ratio));
+    }
+
+    const canvas = document.createElement('canvas');
+    canvas.width = targetW;
+    canvas.height = targetH;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      throw new Error('Trình duyệt không hỗ trợ xử lý ảnh Canvas');
+    }
+
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, targetW, targetH);
+    ctx.drawImage(decoded.source, 0, 0, targetW, targetH);
+
+    // Single-pass resize + 80% JPEG compression -> stored as .jpg Blob in IndexedDB
+    const jpegBlob = await canvasToJpegBlob(canvas, quality);
+    const id = createId('photo');
+    await savePhotoBlobToIndexedDB(id, jpegBlob, targetW, targetH);
+    const compressedUrl = await blobToDataUrl(jpegBlob);
+
+    return {
+      id,
+      name: file.name || 'anh_hien_truong.jpg',
+      dataUrl: compressedUrl,
+      width: targetW,
+      height: targetH,
+      addedAt: Date.now(),
+      lastModified: file.lastModified || Date.now(),
+    };
+  } finally {
+    decoded.cleanup?.();
   }
-
-  const canvas = document.createElement('canvas');
-  canvas.width = targetW;
-  canvas.height = targetH;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) {
-    throw new Error('Trình duyệt không hỗ trợ xử lý ảnh Canvas');
-  }
-
-  ctx.fillStyle = '#FFFFFF';
-  ctx.fillRect(0, 0, targetW, targetH);
-  ctx.drawImage(img, 0, 0, targetW, targetH);
-
-  // Compress as lightweight .jpg so Zalo, Classic Outlook, Excel, and mobile RAM stay fast & compatible
-  const compressedUrl = encodeCanvasOptimized(canvas, quality);
-
-  return {
-    id: createId('photo'),
-    name: file.name || 'anh_hien_truong.jpg',
-    dataUrl: compressedUrl,
-    width: targetW,
-    height: targetH,
-    addedAt: Date.now(),
-    lastModified: file.lastModified || Date.now(),
-  };
 }
 
 /**
- * Fast mobile camera capture compressor: converts phone photo directly to <=1000px JPEG (~50-90KB)
- * and returns a ready-to-save CroppedImage + StagingPhoto pair.
+ * Fast mobile camera capture compressor: single-pass resize to <=1280px JPEG (0.80 quality)
+ * stored directly in IndexedDB as a .jpg Blob and ready for Excel/Clipboard/Drive.
  */
 export async function processCameraCaptureFile(file: File): Promise<{
   stagingPhoto: StagingPhoto;
   croppedImage: CroppedImage;
 }> {
-  const staged = await fileToStagingPhoto(file, MAX_REPORT_DIMENSION, 0.78);
+  const staged = await fileToStagingPhoto(file, MAX_REPORT_DIMENSION, SINGLE_PASS_JPEG_QUALITY);
+  const croppedId = createId('img');
+  const existingBlob = await getPhotoBlobFromIndexedDB(staged.id);
+  if (existingBlob) {
+    await savePhotoBlobToIndexedDB(croppedId, existingBlob, staged.width, staged.height);
+  }
   const cropped: CroppedImage = {
-    id: createId('img'),
+    id: croppedId,
     dataUrl: staged.dataUrl,
     width: staged.width,
     height: staged.height,
@@ -357,8 +458,13 @@ export function sortStagingPhotos(photos: StagingPhoto[], mode: PhotoSortMode): 
 
 export async function stagingPhotoToCroppedImage(photo: StagingPhoto): Promise<CroppedImage> {
   if (photo.width <= MAX_REPORT_DIMENSION && photo.height <= MAX_REPORT_DIMENSION) {
+    const croppedId = createId('img');
+    const sourceBlob = await getPhotoBlobFromIndexedDB(photo.id);
+    if (sourceBlob) {
+      await savePhotoBlobToIndexedDB(croppedId, sourceBlob, photo.width, photo.height);
+    }
     return {
-      id: createId('img'),
+      id: croppedId,
       dataUrl: photo.dataUrl,
       width: photo.width,
       height: photo.height,
@@ -387,9 +493,13 @@ export async function stagingPhotoToCroppedImage(photo: StagingPhoto): Promise<C
   ctx.fillStyle = '#FFFFFF';
   ctx.fillRect(0, 0, w, h);
   ctx.drawImage(img, 0, 0, w, h);
+  const croppedId = createId('img');
+  const blob = await canvasToJpegBlob(canvas, SINGLE_PASS_JPEG_QUALITY);
+  await savePhotoBlobToIndexedDB(croppedId, blob, w, h);
+  const dataUrl = await blobToDataUrl(blob);
   return {
-    id: createId('img'),
-    dataUrl: encodeCanvasOptimized(canvas, 0.8),
+    id: croppedId,
+    dataUrl,
     width: w,
     height: h,
     sourceId: photo.id,

@@ -13,7 +13,12 @@ import {
   ZoomOut,
   Check,
 } from 'lucide-react';
-import { encodeCanvasOptimized, loadImageElement } from '../utils/imageHelpers';
+import {
+  blobToDataUrl,
+  canvasToJpegBlob,
+  encodeCanvasOptimized,
+  loadImageElement,
+} from '../utils/imageHelpers';
 
 type AspectPresetKey = 'original' | '3:4' | '4:3' | '1:1' | '16:9';
 type ToolMode = 'pan' | 'rect' | 'circle' | 'arrow';
@@ -45,6 +50,7 @@ export interface ImageCropResult {
   dataUrl: string;
   width: number;
   height: number;
+  blob?: Blob;
 }
 
 interface ImageCropModalProps {
@@ -65,7 +71,7 @@ const ASPECT_OPTIONS: { key: AspectPresetKey; label: string; ratio: number | nul
 
 const CANVAS_W = 680;
 const CANVAS_H = 440;
-const MAX_EXPORT_DIM = 1000;
+const MAX_EXPORT_DIM = 1280;
 
 function drawArrow(
   ctx: CanvasRenderingContext2D,
@@ -453,10 +459,10 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
     setZoom((prev) => Math.max(1, Math.min(4, Number((prev + delta).toFixed(2)))));
   };
 
-  const handleConfirm = useCallback(() => {
+  const handleConfirm = useCallback(async () => {
     if (!imgEl) return;
 
-    // Export at true natural cropped resolution, capped at MAX_EXPORT_DIM (1000px)
+    // Export at true natural cropped resolution, capped at MAX_EXPORT_DIM (1280px)
     const naturalCropW = cropRect.w / scale;
     const naturalCropH = cropRect.h / scale;
     const clampRatio = Math.min(1, MAX_EXPORT_DIM / Math.max(naturalCropW, naturalCropH));
@@ -490,8 +496,14 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
       drawShape(ctx, s, 0, 0, outW, outH, exportFactor);
     }
 
-    const dataUrl = encodeCanvasOptimized(offscreen, 0.82);
-    onConfirm({ dataUrl, width: outW, height: outH });
+    try {
+      const blob = await canvasToJpegBlob(offscreen, 0.8);
+      const dataUrl = await blobToDataUrl(blob);
+      onConfirm({ dataUrl, width: outW, height: outH, blob });
+    } catch {
+      const dataUrl = encodeCanvasOptimized(offscreen, 0.8);
+      onConfirm({ dataUrl, width: outW, height: outH });
+    }
   }, [imgEl, cropRect, scale, pan, rotDeg, shapes, onConfirm]);
 
   useEffect(() => {
