@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlignCenter,
   ArrowUpDown,
   Check,
   ClipboardCopy,
@@ -10,20 +11,21 @@ import {
 } from 'lucide-react';
 import { CHECKLIST_HEADER_NOTE, CHECKLIST_HEADER_TITLE } from '../data/checklistDefaults';
 import { getFactoryOption } from '../data/presets';
-import { InspectionReportDraft } from '../types/report';
+import { InspectionReportDraft, ReportLayoutMode } from '../types/report';
 import { computeEmailImageBoxDimensions } from '../utils/clipboardExport';
 import { formatIsoToDdMmYyyy, formatIsoToSheetTabName } from '../utils/dateHelpers';
 import { computeSectionMergeSpans } from '../utils/mergeHelpers';
-import { computeSmartRowMetrics } from '../utils/rowSizing';
+import { computeSmartRowMetrics, getLayoutDimensionConfig } from '../utils/rowSizing';
 
 interface SpreadsheetPreviewProps {
   draft: InspectionReportDraft;
   isCopyingClipboard?: boolean;
   onCopyHtml?: (sheet: 'sheet1' | 'sheet2') => void;
   onToggleSmartRowSizing?: () => void;
+  onToggleReportLayoutMode?: () => void;
 }
 
-const SHEET1_NATURAL_WIDTH = 1585; // sum of colgroup widths (125+160+280+130+135+580+175)
+const SHEET1_NATURAL_WIDTH = 1585; // sum of colgroup widths for both ops & classic
 const SHEET2_NATURAL_WIDTH = 1285; // sum of colgroup widths (140+165+360+130+130+210+150)
 const MIN_ZOOM = 0.2;
 const MAX_ZOOM = 2.0;
@@ -47,8 +49,13 @@ export const SpreadsheetPreview: React.FC<SpreadsheetPreviewProps> = ({
   isCopyingClipboard = false,
   onCopyHtml,
   onToggleSmartRowSizing,
+  onToggleReportLayoutMode,
 }) => {
   const smartRowSizing = Boolean(draft.smartRowSizing);
+  const layoutMode: ReportLayoutMode = draft.reportLayoutMode === 'classic' ? 'classic' : 'ops';
+  const isOps = layoutMode === 'ops';
+  const dims = getLayoutDimensionConfig(layoutMode);
+
   const [previewSheet, setPreviewSheet] = useState<'sheet1' | 'sheet2'>('sheet1');
   const [zoomMode, setZoomMode] = useState<'fit' | number>('fit');
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -78,6 +85,18 @@ export const SpreadsheetPreview: React.FC<SpreadsheetPreviewProps> = ({
   const factoryLabel = getFactoryOption(draft.factoryId).label;
   const naturalTableWidth =
     previewSheet === 'sheet1' ? SHEET1_NATURAL_WIDTH : SHEET2_NATURAL_WIDTH;
+
+  const { totalIssues, totalPhotos } = useMemo(() => {
+    let issues = 0;
+    let photos = 0;
+    for (const s of draft.sections) {
+      issues += s.rows.length;
+      for (const r of s.rows) {
+        photos += r.images.length;
+      }
+    }
+    return { totalIssues: issues, totalPhotos: photos };
+  }, [draft.sections]);
 
   useEffect(() => {
     const vp = viewportRef.current;
@@ -266,6 +285,10 @@ export const SpreadsheetPreview: React.FC<SpreadsheetPreviewProps> = ({
   const scaledW = Math.ceil(contentSize.width * effectiveScale);
   const scaledH = Math.ceil(contentSize.height * effectiveScale);
 
+  const sheet1ColWidths = isOps
+    ? ['110px', '135px', '245px', '115px', '110px', '720px', '150px']
+    : ['125px', '160px', '280px', '130px', '135px', '580px', '175px'];
+
   return (
     <div
       className={
@@ -274,7 +297,7 @@ export const SpreadsheetPreview: React.FC<SpreadsheetPreviewProps> = ({
           : 'flex flex-col overflow-hidden rounded-lg border border-slate-300 bg-white shadow-xs dark:border-slate-800 dark:bg-slate-900'
       }
     >
-      {/* Top Preview Toolbar: Zoom + Fullscreen + Copy HTML */}
+      {/* Top Preview Toolbar: Zoom + Layout Mode + Smart Resize + Fullscreen + Copy HTML */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-2.5 py-2 sm:px-4 dark:border-slate-800 dark:bg-slate-800/70">
         {/* Zoom Controls */}
         <div className="flex flex-wrap items-center gap-1.5">
@@ -339,8 +362,32 @@ export const SpreadsheetPreview: React.FC<SpreadsheetPreviewProps> = ({
           </span>
         </div>
 
-        {/* Right Actions: Smart Resize + Fullscreen + Copy for Email */}
-        <div className="flex items-center gap-1.5 sm:gap-2">
+        {/* Right Actions: Ops Layout + Smart Resize + Fullscreen + Copy for Email */}
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+          {onToggleReportLayoutMode && (
+            <button
+              type="button"
+              onClick={onToggleReportLayoutMode}
+              aria-pressed={isOps}
+              className={`inline-flex items-center gap-1.5 rounded border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                isOps
+                  ? 'border-sky-600 bg-sky-50 text-sky-800 hover:bg-sky-100 dark:border-sky-500/70 dark:bg-sky-950/60 dark:text-sky-300 dark:hover:bg-sky-900/60'
+                  : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800'
+              }`}
+              title={
+                isOps
+                  ? 'Đang bật Bố cục Vận hành: Căn giữa chữ, mở rộng cột ảnh & phóng to ảnh, tận dụng khoảng trống đầu bảng. Bấm để chuyển về Chuẩn cũ.'
+                  : 'Đang dùng Bố cục Chuẩn cũ. Bấm để bật Bố cục Vận hành (căn giữa chữ & ảnh to rõ hơn).'
+              }
+            >
+              <AlignCenter className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">
+                {isOps ? 'Bố cục Vận hành' : 'Bố cục Chuẩn cũ'}
+              </span>
+              <span className="sm:hidden">{isOps ? 'Vận hành' : 'Chuẩn cũ'}</span>
+            </button>
+          )}
+
           {onToggleSmartRowSizing && previewSheet === 'sheet1' && (
             <button
               type="button"
@@ -428,65 +475,120 @@ export const SpreadsheetPreview: React.FC<SpreadsheetPreviewProps> = ({
             }}
           >
             {previewSheet === 'sheet1' ? (
-              <table className="font-excel w-[1585px] table-fixed border-collapse text-[13px] text-black">
+              <table
+                className={`font-excel w-[1585px] table-fixed border-collapse text-black ${
+                  isOps ? 'text-[12.5px]' : 'text-[13px]'
+                }`}
+              >
                 <colgroup>
-                  <col style={{ width: '125px' }} />
-                  <col style={{ width: '160px' }} />
-                  <col style={{ width: '280px' }} />
-                  <col style={{ width: '130px' }} />
-                  <col style={{ width: '135px' }} />
-                  <col style={{ width: '580px' }} />
-                  <col style={{ width: '175px' }} />
+                  {sheet1ColWidths.map((w, idx) => (
+                    <col key={idx} style={{ width: w }} />
+                  ))}
                 </colgroup>
                 <thead>
                   {/* Row 1: Title */}
                   <tr>
                     <th
                       colSpan={7}
-                      className="border border-black py-1.5 text-center text-[15px] font-bold tracking-wide"
+                      className={`border border-black py-1.5 text-center text-[15px] font-bold tracking-wide ${
+                        isOps ? 'bg-[#F1F5F9]' : ''
+                      }`}
                     >
                       BÁO CÁO KIỂM TRA NHÀ XƯỞNG
                     </th>
                   </tr>
-                  {/* Row 2: Date + vertical Ghi chú */}
-                  <tr>
-                    <td className="border border-black px-2 py-1 text-center font-bold">
-                      Ngày :
-                    </td>
-                    <td className="border border-black px-2 py-1 text-left font-bold">
-                      {formattedDate}
-                    </td>
-                    <td className="border border-black px-2 py-1 text-left font-bold">
-                      Nhà máy: {factoryLabel}
-                    </td>
-                    <td className="border border-black px-2 py-1" />
-                    <td className="border border-black px-2 py-1" />
-                    <td className="border border-black px-2 py-1" />
-                    <th
-                      rowSpan={2}
-                      className="border border-black px-2 py-1 text-center align-middle font-bold"
-                    >
-                      Ghi chú
-                    </th>
-                  </tr>
+                  {/* Row 2: Date + Factory + Summary + vertical Ghi chú */}
+                  {isOps ? (
+                    <tr>
+                      <td className="border border-black bg-[#F8FAFC] px-2 py-1 text-center align-middle font-bold">
+                        Ngày :
+                      </td>
+                      <td className="border border-black bg-[#F8FAFC] px-2 py-1 text-center align-middle font-bold">
+                        {formattedDate}
+                      </td>
+                      <td
+                        colSpan={2}
+                        className="border border-black bg-[#F8FAFC] px-2 py-1 text-center align-middle font-bold"
+                      >
+                        Nhà máy: {factoryLabel}
+                      </td>
+                      <td
+                        colSpan={2}
+                        className="border border-black bg-[#F8FAFC] px-2 py-1 text-center align-middle text-[12px] italic text-slate-700"
+                      >
+                        Tổng hợp: {totalIssues} hạng mục · {totalPhotos} ảnh
+                      </td>
+                      <th
+                        rowSpan={2}
+                        className="border border-black bg-[#E2E8F0] px-2 py-1 text-center align-middle font-bold"
+                      >
+                        Ghi chú
+                      </th>
+                    </tr>
+                  ) : (
+                    <tr>
+                      <td className="border border-black px-2 py-1 text-center font-bold">
+                        Ngày :
+                      </td>
+                      <td className="border border-black px-2 py-1 text-left font-bold">
+                        {formattedDate}
+                      </td>
+                      <td className="border border-black px-2 py-1 text-left font-bold">
+                        Nhà máy: {factoryLabel}
+                      </td>
+                      <td className="border border-black px-2 py-1" />
+                      <td className="border border-black px-2 py-1" />
+                      <td className="border border-black px-2 py-1" />
+                      <th
+                        rowSpan={2}
+                        className="border border-black px-2 py-1 text-center align-middle font-bold"
+                      >
+                        Ghi chú
+                      </th>
+                    </tr>
+                  )}
                   {/* Row 3: Headers */}
                   <tr>
-                    <th className="border border-black px-2 py-1 text-center font-bold">
+                    <th
+                      className={`border border-black px-2 py-1.5 text-center font-bold ${
+                        isOps ? 'bg-[#E2E8F0]' : ''
+                      }`}
+                    >
                       Phân loại
                     </th>
-                    <th className="border border-black px-2 py-1 text-center font-bold">
+                    <th
+                      className={`border border-black px-2 py-1.5 text-center font-bold ${
+                        isOps ? 'bg-[#E2E8F0]' : ''
+                      }`}
+                    >
                       Khu vực
                     </th>
-                    <th className="border border-black px-2 py-1 text-center font-bold">
+                    <th
+                      className={`border border-black px-2 py-1.5 text-center font-bold ${
+                        isOps ? 'bg-[#E2E8F0]' : ''
+                      }`}
+                    >
                       Chi tiết
                     </th>
-                    <th className="border border-black px-2 py-1 text-center font-bold">
+                    <th
+                      className={`border border-black px-2 py-1.5 text-center font-bold ${
+                        isOps ? 'bg-[#E2E8F0]' : ''
+                      }`}
+                    >
                       Người thực hiện
                     </th>
-                    <th className="border border-black px-2 py-1 text-center font-bold">
+                    <th
+                      className={`border border-black px-2 py-1.5 text-center font-bold ${
+                        isOps ? 'bg-[#E2E8F0]' : ''
+                      }`}
+                    >
                       Ngày hoàn thành
                     </th>
-                    <th className="border border-black px-2 py-1 text-center font-bold">
+                    <th
+                      className={`border border-black px-2 py-1.5 text-center font-bold ${
+                        isOps ? 'bg-[#E2E8F0]' : ''
+                      }`}
+                    >
                       Hình ảnh
                     </th>
                   </tr>
@@ -499,7 +601,9 @@ export const SpreadsheetPreview: React.FC<SpreadsheetPreviewProps> = ({
                         <tr>
                           <td
                             colSpan={7}
-                            className="border border-black px-2 py-0.5 text-left font-bold"
+                            className={`border border-black px-2.5 text-left font-bold ${
+                              isOps ? 'bg-[#F1F5F9] py-1' : 'py-0.5'
+                            }`}
                           >
                             {section.title.trim() || 'LỖI MỚI'}
                           </td>
@@ -516,7 +620,16 @@ export const SpreadsheetPreview: React.FC<SpreadsheetPreviewProps> = ({
                         ) : (
                           section.rows.map((row, idx) => {
                             const meta = mergeSpans[idx];
-                            const metrics = computeSmartRowMetrics(row, meta, smartRowSizing);
+                            const metrics = computeSmartRowMetrics(
+                              row,
+                              meta,
+                              smartRowSizing,
+                              layoutMode,
+                            );
+                            const cellAlignClass = isOps
+                              ? 'text-center align-middle'
+                              : 'text-left align-top';
+
                             return (
                               <tr
                                 key={row.id}
@@ -538,28 +651,41 @@ export const SpreadsheetPreview: React.FC<SpreadsheetPreviewProps> = ({
                                     {row.area}
                                   </td>
                                 )}
-                                <td className="border border-black px-2 py-2 text-left align-top whitespace-pre-wrap">
+                                <td
+                                  className={`border border-black px-2 py-2 whitespace-pre-wrap ${cellAlignClass}`}
+                                >
                                   {row.details}
                                 </td>
-                                <td className="border border-black px-2 py-2 text-left align-top whitespace-pre-wrap">
+                                <td
+                                  className={`border border-black px-2 py-2 whitespace-pre-wrap ${cellAlignClass}`}
+                                >
                                   {row.owner}
                                 </td>
-                                <td className="border border-black px-2 py-2 text-left align-top whitespace-pre-wrap">
+                                <td
+                                  className={`border border-black px-2 py-2 whitespace-pre-wrap ${cellAlignClass}`}
+                                >
                                   {row.dueDate}
                                 </td>
                                 <td className="border border-black p-1.5 align-middle">
                                   {row.images.length > 0 && (
-                                    <table className="border-collapse border-0">
+                                    <table
+                                      className={`border-collapse border-0 ${
+                                        isOps ? 'mx-auto' : ''
+                                      }`}
+                                    >
                                       <tbody>
                                         <tr>
                                           {row.images.slice(0, 3).map((img, i, arr) => {
                                             const slotMaxW = Math.floor(
-                                              (540 - 6 * (arr.length - 1)) / arr.length,
+                                              (dims.previewColFUsableWidthPx -
+                                                6 * (arr.length - 1)) /
+                                                arr.length,
                                             );
                                             const box = computeEmailImageBoxDimensions(
                                               img,
                                               slotMaxW,
                                               metrics.previewMaxImgH,
+                                              isOps,
                                             );
                                             return (
                                               <td
@@ -590,7 +716,9 @@ export const SpreadsheetPreview: React.FC<SpreadsheetPreviewProps> = ({
                                     </table>
                                   )}
                                 </td>
-                                <td className="border border-black px-2 py-2 text-left align-top whitespace-pre-wrap">
+                                <td
+                                  className={`border border-black px-2 py-2 whitespace-pre-wrap ${cellAlignClass}`}
+                                >
                                   {row.notes}
                                 </td>
                               </tr>
@@ -603,7 +731,11 @@ export const SpreadsheetPreview: React.FC<SpreadsheetPreviewProps> = ({
                 </tbody>
               </table>
             ) : (
-              <table className="font-excel w-[1285px] table-fixed border-collapse text-[13px] text-black">
+              <table
+                className={`font-excel w-[1285px] table-fixed border-collapse text-black ${
+                  isOps ? 'text-[12.5px]' : 'text-[13px]'
+                }`}
+              >
                 <colgroup>
                   <col style={{ width: '140px' }} />
                   <col style={{ width: '165px' }} />
@@ -624,25 +756,53 @@ export const SpreadsheetPreview: React.FC<SpreadsheetPreviewProps> = ({
                     </td>
                   </tr>
                   <tr>
-                    <th className="border border-black px-2 py-1 text-center font-bold">
+                    <th
+                      className={`border border-black px-2 py-1.5 text-center font-bold ${
+                        isOps ? 'bg-[#E2E8F0]' : ''
+                      }`}
+                    >
                       Phân loại
                     </th>
-                    <th className="border border-black px-2 py-1 text-center font-bold">
+                    <th
+                      className={`border border-black px-2 py-1.5 text-center font-bold ${
+                        isOps ? 'bg-[#E2E8F0]' : ''
+                      }`}
+                    >
                       Khu vực
                     </th>
-                    <th className="border border-black px-2 py-1 text-center font-bold">
+                    <th
+                      className={`border border-black px-2 py-1.5 text-center font-bold ${
+                        isOps ? 'bg-[#E2E8F0]' : ''
+                      }`}
+                    >
                       Chi tiết
                     </th>
-                    <th className="border border-black px-2 py-1 text-center font-bold">
+                    <th
+                      className={`border border-black px-2 py-1.5 text-center font-bold ${
+                        isOps ? 'bg-[#E2E8F0]' : ''
+                      }`}
+                    >
                       Người thực hiện
                     </th>
-                    <th className="border border-black px-2 py-1 text-center font-bold">
+                    <th
+                      className={`border border-black px-2 py-1.5 text-center font-bold ${
+                        isOps ? 'bg-[#E2E8F0]' : ''
+                      }`}
+                    >
                       Ngày hoàn thành
                     </th>
-                    <th className="border border-black px-2 py-1 text-center font-bold">
+                    <th
+                      className={`border border-black px-2 py-1.5 text-center font-bold ${
+                        isOps ? 'bg-[#E2E8F0]' : ''
+                      }`}
+                    >
                       Hình ảnh
                     </th>
-                    <th className="border border-black px-2 py-1 text-center font-bold">
+                    <th
+                      className={`border border-black px-2 py-1.5 text-center font-bold ${
+                        isOps ? 'bg-[#E2E8F0]' : ''
+                      }`}
+                    >
                       Ghi chú
                     </th>
                   </tr>
@@ -650,25 +810,53 @@ export const SpreadsheetPreview: React.FC<SpreadsheetPreviewProps> = ({
                 <tbody>
                   {draft.checklist.map((item) => (
                     <tr key={item.id}>
-                      <td className="border border-black px-2 py-1.5 text-left align-top font-bold whitespace-pre-wrap">
+                      <td
+                        className={`border border-black px-2 py-1.5 font-bold whitespace-pre-wrap ${
+                          isOps ? 'text-center align-middle' : 'text-left align-top'
+                        }`}
+                      >
                         {item.category}
                       </td>
-                      <td className="border border-black px-2 py-1.5 text-left align-top whitespace-pre-wrap">
+                      <td
+                        className={`border border-black px-2 py-1.5 whitespace-pre-wrap ${
+                          isOps ? 'text-center align-middle' : 'text-left align-top'
+                        }`}
+                      >
                         {item.area}
                       </td>
-                      <td className="border border-black px-2 py-1.5 text-left align-top whitespace-pre-wrap">
+                      <td
+                        className={`border border-black px-2 py-1.5 text-left whitespace-pre-wrap ${
+                          isOps ? 'align-middle' : 'align-top'
+                        }`}
+                      >
                         {item.details}
                       </td>
-                      <td className="border border-black px-2 py-1.5 text-left align-top whitespace-pre-wrap">
+                      <td
+                        className={`border border-black px-2 py-1.5 whitespace-pre-wrap ${
+                          isOps ? 'text-center align-middle' : 'text-left align-top'
+                        }`}
+                      >
                         {item.owner}
                       </td>
-                      <td className="border border-black px-2 py-1.5 text-left align-top whitespace-pre-wrap">
+                      <td
+                        className={`border border-black px-2 py-1.5 whitespace-pre-wrap ${
+                          isOps ? 'text-center align-middle' : 'text-left align-top'
+                        }`}
+                      >
                         {item.dueDate}
                       </td>
-                      <td className="border border-black px-2 py-1.5 text-left align-top whitespace-pre-wrap">
+                      <td
+                        className={`border border-black px-2 py-1.5 text-left whitespace-pre-wrap ${
+                          isOps ? 'align-middle' : 'align-top'
+                        }`}
+                      >
                         {item.imageNote}
                       </td>
-                      <td className="border border-black px-2 py-1.5 text-left align-top whitespace-pre-wrap">
+                      <td
+                        className={`border border-black px-2 py-1.5 whitespace-pre-wrap ${
+                          isOps ? 'text-center align-middle' : 'text-left align-top'
+                        }`}
+                      >
                         {item.notes}
                       </td>
                     </tr>

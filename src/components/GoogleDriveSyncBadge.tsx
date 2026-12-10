@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -6,7 +6,9 @@ import {
   CloudOff,
   Loader2,
   LogOut,
+  Pencil,
   RefreshCw,
+  RotateCcw,
 } from 'lucide-react';
 import { DriveSyncStatus, DriveUserInfo } from '../types/report';
 
@@ -16,11 +18,15 @@ interface GoogleDriveSyncBadgeProps {
   lastSyncedLabel?: string;
   pendingCount: number;
   tourFolderName: string;
+  defaultTourFolderName: string;
+  isCustomFolderName: boolean;
   rootFolderName: string;
   errorMessage?: string | null;
   onConnectOrReconnect: () => void;
   onSyncNow: () => void;
   onDisconnect: () => void;
+  onSetFolderName: (folderName: string) => void;
+  onResetFolderName: () => void;
 }
 
 const GoogleGLogo: React.FC<{ className?: string }> = ({ className = 'h-3.5 w-3.5' }) => (
@@ -50,13 +56,25 @@ export const GoogleDriveSyncBadge: React.FC<GoogleDriveSyncBadgeProps> = ({
   lastSyncedLabel,
   pendingCount,
   tourFolderName,
+  defaultTourFolderName,
+  isCustomFolderName,
   rootFolderName,
   errorMessage,
   onConnectOrReconnect,
   onSyncNow,
   onDisconnect,
+  onSetFolderName,
+  onResetFolderName,
 }) => {
   const [isOpen, setIsOpen] = useState(false);
+  const [isEditingFolder, setIsEditingFolder] = useState(false);
+  const [folderDraftInput, setFolderDraftInput] = useState(tourFolderName);
+
+  useEffect(() => {
+    if (!isEditingFolder) {
+      setFolderDraftInput(tourFolderName);
+    }
+  }, [tourFolderName, isEditingFolder]);
 
   const label = (() => {
     switch (status) {
@@ -98,7 +116,16 @@ export const GoogleDriveSyncBadge: React.FC<GoogleDriveSyncBadgeProps> = ({
       onConnectOrReconnect();
       return;
     }
-    setIsOpen((prev) => !prev);
+    setIsOpen((prev) => {
+      const next = !prev;
+      if (!next) setIsEditingFolder(false);
+      return next;
+    });
+  };
+
+  const handleSaveFolderName = () => {
+    onSetFolderName(folderDraftInput);
+    setIsEditingFolder(false);
   };
 
   return (
@@ -128,10 +155,13 @@ export const GoogleDriveSyncBadge: React.FC<GoogleDriveSyncBadgeProps> = ({
       {isOpen && status !== 'disconnected' && status !== 'token_expired' && (
         <>
           <div
-            className="fixed inset-0 z-20"
-            onClick={() => setIsOpen(false)}
+            className="fixed inset-0 z-30 bg-slate-950/25 sm:bg-transparent"
+            onClick={() => {
+              setIsOpen(false);
+              setIsEditingFolder(false);
+            }}
           />
-          <div className="absolute right-0 z-30 mt-1.5 w-72 max-w-[calc(100vw-1.5rem)] rounded-lg border border-slate-200 bg-white p-3 text-xs shadow-lg dark:border-slate-700 dark:bg-slate-900">
+          <div className="fixed inset-x-3 top-16 z-40 mx-auto w-auto max-w-sm rounded-lg border border-slate-200 bg-white p-3.5 text-xs shadow-xl sm:absolute sm:inset-x-auto sm:top-full sm:right-0 sm:mx-0 sm:mt-1.5 sm:w-80 sm:max-w-[calc(100vw-1.5rem)] dark:border-slate-700 dark:bg-slate-900">
             <div className="flex items-start gap-2.5 border-b border-slate-100 pb-2.5 dark:border-slate-800">
               {user?.photoLink ? (
                 <img
@@ -161,13 +191,89 @@ export const GoogleDriveSyncBadge: React.FC<GoogleDriveSyncBadgeProps> = ({
               </div>
             </div>
 
-            <div className="space-y-1.5 py-2.5 text-[11px] text-slate-600 dark:text-slate-300">
-              <div>
-                <span className="text-slate-400 dark:text-slate-500">Thư mục lưu:</span>{' '}
-                <span className="font-mono-tabular font-semibold text-slate-800 dark:text-slate-200">
-                  {rootFolderName}/{tourFolderName}
-                </span>
+            <div className="space-y-2 py-2.5 text-[11px] text-slate-600 dark:text-slate-300">
+              <div className="rounded-md border border-slate-200/80 bg-slate-50/80 p-2 dark:border-slate-800 dark:bg-slate-950/60">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-medium text-slate-500 dark:text-slate-400">
+                    Thư mục lưu Drive:
+                  </span>
+                  {!isEditingFolder && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFolderDraftInput(tourFolderName);
+                        setIsEditingFolder(true);
+                      }}
+                      className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-slate-600 hover:bg-slate-200/70 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white"
+                    >
+                      <Pencil className="h-3 w-3" />
+                      <span>Đổi tên</span>
+                    </button>
+                  )}
+                </div>
+
+                {!isEditingFolder ? (
+                  <div className="font-mono-tabular mt-1 break-all font-semibold text-slate-800 dark:text-slate-100">
+                    \{rootFolderName}\{tourFolderName}
+                  </div>
+                ) : (
+                  <div className="mt-1.5 space-y-2">
+                    <div className="text-[10px] text-slate-400 dark:text-slate-500">
+                      \{rootFolderName}\
+                    </div>
+                    <input
+                      type="text"
+                      value={folderDraftInput}
+                      onChange={(e) => setFolderDraftInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleSaveFolderName();
+                        } else if (e.key === 'Escape') {
+                          e.preventDefault();
+                          setIsEditingFolder(false);
+                        }
+                      }}
+                      placeholder={defaultTourFolderName}
+                      autoFocus
+                      className="font-mono-tabular w-full rounded border border-slate-300 bg-white px-2 py-1.5 text-xs font-medium text-slate-900 focus:border-slate-900 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:focus:border-slate-400"
+                    />
+                    <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                      Mặc định: <span className="font-mono-tabular">{defaultTourFolderName}</span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={handleSaveFolderName}
+                        className="rounded bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-slate-800 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
+                      >
+                        Lưu tên
+                      </button>
+                      {isCustomFolderName && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onResetFolderName();
+                            setIsEditingFolder(false);
+                          }}
+                          className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                        >
+                          <RotateCcw className="h-3 w-3" />
+                          <span>Mặc định</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setIsEditingFolder(false)}
+                        className="rounded px-2 py-1 text-[11px] text-slate-500 hover:bg-slate-200/60 dark:text-slate-400 dark:hover:bg-slate-800"
+                      >
+                        Hủy
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
+
               <div>
                 <span className="text-slate-400 dark:text-slate-500">Trạng thái:</span>{' '}
                 <span className="font-medium text-slate-800 dark:text-slate-200">
@@ -185,6 +291,11 @@ export const GoogleDriveSyncBadge: React.FC<GoogleDriveSyncBadgeProps> = ({
               {errorMessage && (
                 <div className="rounded bg-red-50 px-2 py-1 text-[11px] text-red-700 dark:bg-red-950/40 dark:text-red-300">
                   {errorMessage}
+                </div>
+              )}
+              {status === 'offline_queued' && (
+                <div className="rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] leading-relaxed text-slate-600 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-300">
+                  Ảnh &amp; lỗi đã lưu an toàn trên máy. Khi có Wi-Fi/4G trở lại, ứng dụng sẽ tự tải phần còn thiếu lên Drive (không tải trùng ảnh cũ).
                 </div>
               )}
             </div>
@@ -206,6 +317,7 @@ export const GoogleDriveSyncBadge: React.FC<GoogleDriveSyncBadgeProps> = ({
                 type="button"
                 onClick={() => {
                   setIsOpen(false);
+                  setIsEditingFolder(false);
                   onDisconnect();
                 }}
                 className="flex w-full items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/40"

@@ -10,6 +10,7 @@ import {
 import { formatTimestampTime } from '../utils/dateHelpers';
 import {
   buildDriveTourFolderName,
+  buildDriveTourKey,
   buildReportSyncPayload,
   deleteDriveFile,
   disconnectDriveToken,
@@ -22,6 +23,7 @@ import {
   getPhotoJpegBlobForUpload,
   hasValidInMemoryDriveToken,
   requestDriveAccessToken,
+  sanitizeDriveFolderName,
   uploadJpegPhotoToDrive,
   upsertReportJsonToDrive,
 } from '../utils/googleDriveSync';
@@ -246,11 +248,15 @@ export interface GoogleDriveSyncHandle {
   lastSyncedLabel?: string;
   pendingCount: number;
   tourFolderName: string;
+  defaultTourFolderName: string;
+  isCustomFolderName: boolean;
   rootFolderName: string;
   errorMessage: string | null;
   connectOrReconnect: () => Promise<void>;
   syncNow: () => Promise<void>;
   disconnect: () => void;
+  setCustomFolderName: (folderName: string) => void;
+  resetCustomFolderName: () => void;
   queuePhotoDeletions: (driveIds: string[]) => void;
   unqueuePhotoDeletions: (driveIds: string[]) => string[];
 }
@@ -282,11 +288,17 @@ export function useGoogleDriveSync({
   const tokenRefreshTimerRef = useRef<number | null>(null);
   const lastFingerprintByTourRef = useRef<Record<string, string>>({});
 
-  const tourFolderName = useMemo(
+  const tourKey = useMemo(
+    () => buildDriveTourKey(draft.inspectionDateIso, draft.factoryId),
+    [draft.inspectionDateIso, draft.factoryId],
+  );
+  const defaultTourFolderName = useMemo(
     () => buildDriveTourFolderName(draft.inspectionDateIso, draft.factoryId),
     [draft.inspectionDateIso, draft.factoryId],
   );
-  const tourKey = tourFolderName;
+  const customFolderOverride = meta.customFolderNames?.[tourKey]?.trim() || '';
+  const tourFolderName = customFolderOverride || defaultTourFolderName;
+  const isCustomFolderName = Boolean(customFolderOverride);
 
   const updateMeta = useCallback(
     (updater: (prev: PersistedDriveSyncState) => PersistedDriveSyncState) => {
@@ -359,7 +371,7 @@ export function useGoogleDriveSync({
     tokenRefreshTimerRef.current = window.setTimeout(() => {
       if (!metaRef.current.isConnected) return;
       if (typeof navigator !== 'undefined' && !navigator.onLine) return;
-      requestDriveAccessToken('silent')
+      requestDriveAccessToken('silent', metaRef.current.user?.emailAddress)
         .then(() => {
           scheduleTokenRenewalCheck();
         })
@@ -401,15 +413,23 @@ export function useGoogleDriveSync({
         setErrorMessage(null);
 
         try {
-          const token = providedToken || (await ensureValidDriveAccessToken());
+          const token =
+            providedToken ||
+            (await ensureValidDriveAccessToken(metaRef.current.user?.emailAddress));
           scheduleTokenRenewalCheck();
 
           const currentDraft = draftRef.current;
-          const activeFolderName = buildDriveTourFolderName(
+          const activeTourKey = buildDriveTourKey(
             currentDraft.inspectionDateIso,
             currentDraft.factoryId,
           );
-          const activeTourKey = activeFolderName;
+          const defaultFolderName = buildDriveTourFolderName(
+            currentDraft.inspectionDateIso,
+            currentDraft.factoryId,
+          );
+          const activeFolderName =
+            metaRef.current.customFolderNames?.[activeTourKey]?.trim() ||
+            defaultFolderName;
 
           const { rootFolderId, tourFolderMeta } = await ensureDriveFolders(
             token,
@@ -639,7 +659,7 @@ export function useGoogleDriveSync({
     const handleVisibility = () => {
       if (document.visibilityState !== 'visible') return;
       if (!metaRef.current.isConnected || !navigator.onLine) return;
-      const activeKey = buildDriveTourFolderName(
+      const activeKey = buildDriveTourKey(
         draftRef.current.inspectionDateIso,
         draftRef.current.factoryId,
       );
@@ -674,7 +694,10 @@ export function useGoogleDriveSync({
     const mode = metaRef.current.isConnected ? 'reconnect' : 'connect';
     try {
       setStatus('syncing');
-      const token = await requestDriveAccessToken(mode);
+      const token = await requestDriveAccessToken(
+        mode,
+        mode === 'reconnect' ? metaRef.current.user?.emailAddress : undefined,
+      );
       const profile = await fetchDriveUserProfile(token).catch(() => undefined);
 
       updateMeta((prev) => ({
@@ -789,6 +812,53 @@ export function useGoogleDriveSync({
     [updateMeta],
   );
 
+  const setCustomFolderName = useCallback(
+    (rawName: string) => {
+      const sanitized = sanitizeDriveFolderName(rawName, defaultTourFolderName);
+      const isSameAsDefault = sanitized === defaultTourFolderName;
+      updateMeta((prev) => {
+        const nextCustomMap = { ...(prev.customFolderNames ?? {}) };
+        if (isSameAsDefault) {
+          delete nextCustomMap[tourKey];
+        } else {
+          nextCustomMap[tourKey] = sanitized;
+        }
+        return {
+          ...prev,
+          customFolderNames: nextCustomMap,
+          reportDirtyByTourKey: {
+            ...prev.reportDirtyByTourKey,
+            [tourKey]: true,
+          },
+        };
+      });
+      onNotify?.(`Đã đặt tên thư mục Drive: ${sanitized}`);
+      if (metaRef.current.isConnected && (typeof navigator === 'undefined' || navigator.onLine)) {
+        void runSync();
+      }
+    },
+    [defaultTourFolderName, onNotify, runSync, tourKey, updateMeta],
+  );
+
+  const resetCustomFolderName = useCallback(() => {
+    updateMeta((prev) => {
+      const nextCustomMap = { ...(prev.customFolderNames ?? {}) };
+      delete nextCustomMap[tourKey];
+      return {
+        ...prev,
+        customFolderNames: nextCustomMap,
+        reportDirtyByTourKey: {
+          ...prev.reportDirtyByTourKey,
+          [tourKey]: true,
+        },
+      };
+    });
+    onNotify?.(`Đã khôi phục tên thư mục mặc định: ${defaultTourFolderName}`);
+    if (metaRef.current.isConnected && (typeof navigator === 'undefined' || navigator.onLine)) {
+      void runSync();
+    }
+  }, [defaultTourFolderName, onNotify, runSync, tourKey, updateMeta]);
+
   const lastSyncedLabel = useMemo(() => {
     if (!meta.lastSyncedAt) return undefined;
     return formatTimestampTime(meta.lastSyncedAt).slice(0, 5);
@@ -801,11 +871,15 @@ export function useGoogleDriveSync({
     lastSyncedLabel,
     pendingCount,
     tourFolderName,
+    defaultTourFolderName,
+    isCustomFolderName,
     rootFolderName: 'KiemTraNhaXuong_Reports',
     errorMessage,
     connectOrReconnect,
     syncNow,
     disconnect,
+    setCustomFolderName,
+    resetCustomFolderName,
     queuePhotoDeletions,
     unqueuePhotoDeletions,
   };

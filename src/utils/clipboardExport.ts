@@ -1,10 +1,10 @@
 import { CHECKLIST_HEADER_NOTE, CHECKLIST_HEADER_TITLE } from '../data/checklistDefaults';
 import { getFactoryOption } from '../data/presets';
-import { CroppedImage, InspectionReportDraft } from '../types/report';
+import { CroppedImage, InspectionReportDraft, ReportLayoutMode } from '../types/report';
 import { formatIsoToDdMmYyyy } from './dateHelpers';
 import { loadImageElement } from './imageHelpers';
 import { computeSectionMergeSpans } from './mergeHelpers';
-import { computeSmartRowMetrics } from './rowSizing';
+import { computeSmartRowMetrics, getLayoutDimensionConfig } from './rowSizing';
 
 function escapeHtml(text: string): string {
   return text
@@ -85,10 +85,12 @@ export function computeEmailImageBoxDimensions(
   img: CroppedImage,
   slotMaxW: number,
   maxH: number,
+  allowUpscale: boolean = false,
 ): { width: number; height: number } {
   const natW = img.width > 0 ? img.width : 800;
   const natH = img.height > 0 ? img.height : 600;
-  const scale = Math.min(slotMaxW / natW, maxH / natH, 1);
+  const rawScale = Math.min(slotMaxW / natW, maxH / natH);
+  const scale = allowUpscale ? rawScale : Math.min(rawScale, 1);
   return {
     width: Math.max(24, Math.round(natW * scale)),
     height: Math.max(24, Math.round(natH * scale)),
@@ -99,12 +101,22 @@ async function buildSheet1OutlookHtml(draft: InspectionReportDraft): Promise<{
   html: string;
   plainText: string;
 }> {
+  const layoutMode: ReportLayoutMode = draft.reportLayoutMode === 'classic' ? 'classic' : 'ops';
+  const isOps = layoutMode === 'ops';
+  const dims = getLayoutDimensionConfig(layoutMode);
+
   const formattedDate = formatIsoToDdMmYyyy(draft.inspectionDateIso);
   const factoryLabel = getFactoryOption(draft.factoryId).label;
-  const cellFont = "font-family:'Times New Roman', Times, serif; font-size:11pt; color:#000000;";
+  const totalIssues = draft.sections.reduce((acc, s) => acc + s.rows.length, 0);
+  const totalPhotos = draft.sections.reduce(
+    (acc, s) => acc + s.rows.reduce((rAcc, r) => rAcc + r.images.length, 0),
+    0,
+  );
+
+  const cellFont = `font-family:'Times New Roman', Times, serif; font-size:${isOps ? '10.5pt' : '11pt'}; color:#000000;`;
   const borderCss = 'border:1px solid #000000; mso-border-alt:solid windowtext .5pt;';
-  const colFInnerWidth = 500;
-  const maxImgHeight = 175;
+  const colFInnerWidth = dims.emailColFUsableWidthPx;
+  const maxImgHeight = isOps ? 216 : 175;
 
   const plainLines: string[] = [
     'BÁO CÁO KIỂM TRA NHÀ XƯỞNG',
@@ -122,7 +134,7 @@ async function buildSheet1OutlookHtml(draft: InspectionReportDraft): Promise<{
 
     rowsHtml.push(`
       <tr>
-        <td colspan="7" align="left" valign="middle" style="${borderCss} ${cellFont} font-weight:bold; padding:3px 6px;">
+        <td colspan="7" align="left" valign="middle"${isOps ? ' bgcolor="#F1F5F9"' : ''} style="${borderCss} ${cellFont} ${isOps ? 'background-color:#F1F5F9; padding:5px 8px;' : 'padding:3px 6px;'} font-weight:bold;">
           ${escapeHtml(secTitle)}
         </td>
       </tr>
@@ -145,7 +157,7 @@ async function buildSheet1OutlookHtml(draft: InspectionReportDraft): Promise<{
     for (let idx = 0; idx < section.rows.length; idx += 1) {
       const finding = section.rows[idx];
       const meta = mergeSpans[idx];
-      const metrics = computeSmartRowMetrics(finding, meta, useSmartSizing);
+      const metrics = computeSmartRowMetrics(finding, meta, useSmartSizing, layoutMode);
 
       plainLines.push(
         [
@@ -177,14 +189,14 @@ async function buildSheet1OutlookHtml(draft: InspectionReportDraft): Promise<{
         const imgCells = prepared
           .map(
             (im, i) => `
-              <td valign="middle" align="left" style="border:none; padding:0 ${i < prepared.length - 1 ? gap : 0}px 0 0;">
+              <td valign="middle" align="center" style="border:none; padding:0 ${i < prepared.length - 1 ? gap : 0}px 0 0;">
                 <img src="${im.dataUrl}" width="${im.width}" height="${im.height}" alt="Ảnh lỗi ${i + 1}" style="display:block; width:${im.width}px; height:${im.height}px; border:0;" />
               </td>
             `,
           )
           .join('');
         imagesHtml = `
-          <table border="0" cellspacing="0" cellpadding="0" style="border-collapse:collapse; border:none;">
+          <table border="0" cellspacing="0" cellpadding="0"${isOps ? ' align="center"' : ''} style="${isOps ? 'margin:0 auto; ' : ''}border-collapse:collapse; border:none;">
             <tr>${imgCells}</tr>
           </table>
         `;
@@ -204,21 +216,25 @@ async function buildSheet1OutlookHtml(draft: InspectionReportDraft): Promise<{
             }</td>`
           : '';
 
+      const textAlign = isOps ? 'center' : 'left';
+      const textValign = isOps ? 'middle' : 'top';
+      const imgAlign = isOps ? 'center' : 'left';
+
       rowsHtml.push(`
         <tr style="height:${metrics.emailHeightPx}px;">
           ${categoryTd}
           ${areaTd}
-          <td align="left" valign="top" style="${borderCss} ${cellFont} padding:6px;">${
+          <td align="${textAlign}" valign="${textValign}" style="${borderCss} ${cellFont} padding:6px;">${
             finding.details.trim() ? escapeHtml(finding.details) : '&nbsp;'
           }</td>
-          <td align="left" valign="top" style="${borderCss} ${cellFont} padding:6px;">${
+          <td align="${textAlign}" valign="${textValign}" style="${borderCss} ${cellFont} padding:6px;">${
             finding.owner.trim() ? escapeHtml(finding.owner) : '&nbsp;'
           }</td>
-          <td align="left" valign="top" style="${borderCss} ${cellFont} padding:6px;">${
+          <td align="${textAlign}" valign="${textValign}" style="${borderCss} ${cellFont} padding:6px;">${
             finding.dueDate.trim() ? escapeHtml(finding.dueDate) : '&nbsp;'
           }</td>
-          <td align="left" valign="middle" style="${borderCss} ${cellFont} padding:6px;">${imagesHtml}</td>
-          <td align="left" valign="top" style="${borderCss} ${cellFont} padding:6px;">${
+          <td align="${imgAlign}" valign="middle" style="${borderCss} ${cellFont} padding:5px;">${imagesHtml}</td>
+          <td align="${textAlign}" valign="${textValign}" style="${borderCss} ${cellFont} padding:6px;">${
             finding.notes.trim() ? escapeHtml(finding.notes) : '&nbsp;'
           }</td>
         </tr>
@@ -226,23 +242,21 @@ async function buildSheet1OutlookHtml(draft: InspectionReportDraft): Promise<{
     }
   }
 
-  const tableHtml = `
-    <table border="1" cellspacing="0" cellpadding="4" width="1140" style="border-collapse:collapse; mso-table-lspace:0pt; mso-table-rspace:0pt; ${borderCss} ${cellFont} width:1140px;">
-      <colgroup>
-        <col width="105" />
-        <col width="135" />
-        <col width="220" />
-        <col width="100" />
-        <col width="105" />
-        <col width="520" />
-        <col width="135" />
-      </colgroup>
-      <thead>
+  const widths = isOps
+    ? { wTotal: 1240, a: 95, b: 115, c: 205, d: 95, e: 95, f: 615, g: 120 }
+    : { wTotal: 1140, a: 105, b: 135, c: 220, d: 100, e: 105, f: 520, g: 135 };
+
+  const metaRowHtml = isOps
+    ? `
         <tr>
-          <th colspan="7" align="center" valign="middle" style="${borderCss} ${cellFont} font-size:13pt; font-weight:bold; padding:6px;">
-            BÁO CÁO KIỂM TRA NHÀ XƯỞNG
-          </th>
+          <td align="center" valign="middle" bgcolor="#F8FAFC" style="${borderCss} ${cellFont} background-color:#F8FAFC; font-weight:bold; padding:5px 6px;">Ngày :</td>
+          <td align="center" valign="middle" bgcolor="#F8FAFC" style="${borderCss} ${cellFont} background-color:#F8FAFC; font-weight:bold; padding:5px 6px;">${escapeHtml(formattedDate)}</td>
+          <td colspan="2" align="center" valign="middle" bgcolor="#F8FAFC" style="${borderCss} ${cellFont} background-color:#F8FAFC; font-weight:bold; padding:5px 6px;">Nhà máy: ${escapeHtml(factoryLabel)}</td>
+          <td colspan="2" align="center" valign="middle" bgcolor="#F8FAFC" style="${borderCss} ${cellFont} background-color:#F8FAFC; font-style:italic; color:#334155; padding:5px 6px;">Tổng hợp: ${totalIssues} hạng mục · ${totalPhotos} ảnh</td>
+          <th rowspan="2" align="center" valign="middle" bgcolor="#E2E8F0" style="${borderCss} ${cellFont} background-color:#E2E8F0; font-weight:bold; padding:5px 6px;">Ghi chú</th>
         </tr>
+      `
+    : `
         <tr>
           <td align="center" valign="middle" style="${borderCss} ${cellFont} font-weight:bold; padding:4px 6px;">Ngày :</td>
           <td align="left" valign="middle" style="${borderCss} ${cellFont} font-weight:bold; padding:4px 6px;">${escapeHtml(formattedDate)}</td>
@@ -252,13 +266,36 @@ async function buildSheet1OutlookHtml(draft: InspectionReportDraft): Promise<{
           <td style="${borderCss} ${cellFont} padding:4px 6px;">&nbsp;</td>
           <th rowspan="2" align="center" valign="middle" style="${borderCss} ${cellFont} font-weight:bold; padding:4px 6px;">Ghi chú</th>
         </tr>
+      `;
+
+  const thBgAttr = isOps ? ' bgcolor="#E2E8F0"' : '';
+  const thBgCss = isOps ? 'background-color:#E2E8F0; ' : '';
+
+  const tableHtml = `
+    <table border="1" cellspacing="0" cellpadding="4" width="${widths.wTotal}" style="border-collapse:collapse; mso-table-lspace:0pt; mso-table-rspace:0pt; ${borderCss} ${cellFont} width:${widths.wTotal}px;">
+      <colgroup>
+        <col width="${widths.a}" />
+        <col width="${widths.b}" />
+        <col width="${widths.c}" />
+        <col width="${widths.d}" />
+        <col width="${widths.e}" />
+        <col width="${widths.f}" />
+        <col width="${widths.g}" />
+      </colgroup>
+      <thead>
         <tr>
-          <th width="105" align="center" valign="middle" style="${borderCss} ${cellFont} width:105px; font-weight:bold; padding:4px 6px;">Phân loại</th>
-          <th width="135" align="center" valign="middle" style="${borderCss} ${cellFont} width:135px; font-weight:bold; padding:4px 6px;">Khu vực</th>
-          <th width="220" align="center" valign="middle" style="${borderCss} ${cellFont} width:220px; font-weight:bold; padding:4px 6px;">Chi tiết</th>
-          <th width="100" align="center" valign="middle" style="${borderCss} ${cellFont} width:100px; font-weight:bold; padding:4px 6px;">Người thực hiện</th>
-          <th width="105" align="center" valign="middle" style="${borderCss} ${cellFont} width:105px; font-weight:bold; padding:4px 6px;">Ngày hoàn thành</th>
-          <th width="520" align="center" valign="middle" style="${borderCss} ${cellFont} width:520px; font-weight:bold; padding:4px 6px;">Hình ảnh</th>
+          <th colspan="7" align="center" valign="middle"${isOps ? ' bgcolor="#F1F5F9"' : ''} style="${borderCss} ${cellFont} ${isOps ? 'background-color:#F1F5F9; ' : ''}font-size:13pt; font-weight:bold; padding:7px 6px;">
+            BÁO CÁO KIỂM TRA NHÀ XƯỞNG
+          </th>
+        </tr>
+        ${metaRowHtml}
+        <tr>
+          <th width="${widths.a}" align="center" valign="middle"${thBgAttr} style="${borderCss} ${cellFont} ${thBgCss}width:${widths.a}px; font-weight:bold; padding:5px 6px;">Phân loại</th>
+          <th width="${widths.b}" align="center" valign="middle"${thBgAttr} style="${borderCss} ${cellFont} ${thBgCss}width:${widths.b}px; font-weight:bold; padding:5px 6px;">Khu vực</th>
+          <th width="${widths.c}" align="center" valign="middle"${thBgAttr} style="${borderCss} ${cellFont} ${thBgCss}width:${widths.c}px; font-weight:bold; padding:5px 6px;">Chi tiết</th>
+          <th width="${widths.d}" align="center" valign="middle"${thBgAttr} style="${borderCss} ${cellFont} ${thBgCss}width:${widths.d}px; font-weight:bold; padding:5px 6px;">Người thực hiện</th>
+          <th width="${widths.e}" align="center" valign="middle"${thBgAttr} style="${borderCss} ${cellFont} ${thBgCss}width:${widths.e}px; font-weight:bold; padding:5px 6px;">Ngày hoàn thành</th>
+          <th width="${widths.f}" align="center" valign="middle"${thBgAttr} style="${borderCss} ${cellFont} ${thBgCss}width:${widths.f}px; font-weight:bold; padding:5px 6px;">Hình ảnh</th>
         </tr>
       </thead>
       <tbody>
@@ -289,7 +326,8 @@ function buildSheet2OutlookHtml(draft: InspectionReportDraft): {
   html: string;
   plainText: string;
 } {
-  const cellFont = "font-family:'Times New Roman', Times, serif; font-size:11pt; color:#000000;";
+  const isOps = draft.reportLayoutMode !== 'classic';
+  const cellFont = `font-family:'Times New Roman', Times, serif; font-size:${isOps ? '10.5pt' : '11pt'}; color:#000000;`;
   const borderCss = 'border:1px solid #000000;';
 
   const plainLines: string[] = [
@@ -313,33 +351,38 @@ function buildSheet2OutlookHtml(draft: InspectionReportDraft): {
           item.notes.replace(/\r?\n/g, ' '),
         ].join('\t'),
       );
+      const shortAlign = isOps ? 'center' : 'left';
+      const valign = isOps ? 'middle' : 'top';
       return `
         <tr>
-          <td align="left" valign="top" style="${borderCss} ${cellFont} font-weight:bold; padding:5px 6px;">${
+          <td align="${shortAlign}" valign="${valign}" style="${borderCss} ${cellFont} font-weight:bold; padding:5px 6px;">${
             item.category.trim() ? escapeHtml(item.category) : '&nbsp;'
           }</td>
-          <td align="left" valign="top" style="${borderCss} ${cellFont} padding:5px 6px;">${
+          <td align="${shortAlign}" valign="${valign}" style="${borderCss} ${cellFont} padding:5px 6px;">${
             item.area.trim() ? escapeHtml(item.area) : '&nbsp;'
           }</td>
-          <td align="left" valign="top" style="${borderCss} ${cellFont} padding:5px 6px;">${
+          <td align="left" valign="${valign}" style="${borderCss} ${cellFont} padding:5px 6px;">${
             item.details.trim() ? escapeHtml(item.details) : '&nbsp;'
           }</td>
-          <td align="left" valign="top" style="${borderCss} ${cellFont} padding:5px 6px;">${
+          <td align="${shortAlign}" valign="${valign}" style="${borderCss} ${cellFont} padding:5px 6px;">${
             item.owner.trim() ? escapeHtml(item.owner) : '&nbsp;'
           }</td>
-          <td align="left" valign="top" style="${borderCss} ${cellFont} padding:5px 6px;">${
+          <td align="${shortAlign}" valign="${valign}" style="${borderCss} ${cellFont} padding:5px 6px;">${
             item.dueDate.trim() ? escapeHtml(item.dueDate) : '&nbsp;'
           }</td>
-          <td align="left" valign="top" style="${borderCss} ${cellFont} padding:5px 6px;">${
+          <td align="left" valign="${valign}" style="${borderCss} ${cellFont} padding:5px 6px;">${
             item.imageNote.trim() ? escapeHtml(item.imageNote) : '&nbsp;'
           }</td>
-          <td align="left" valign="top" style="${borderCss} ${cellFont} padding:5px 6px;">${
+          <td align="${shortAlign}" valign="${valign}" style="${borderCss} ${cellFont} padding:5px 6px;">${
             item.notes.trim() ? escapeHtml(item.notes) : '&nbsp;'
           }</td>
         </tr>
       `;
     })
     .join('\n');
+
+  const thBgAttr = isOps ? ' bgcolor="#E2E8F0"' : '';
+  const thBgCss = isOps ? 'background-color:#E2E8F0; ' : '';
 
   const tableHtml = `
     <table border="1" cellspacing="0" cellpadding="4" width="1080" style="border-collapse:collapse; mso-table-lspace:0pt; mso-table-rspace:0pt; ${borderCss} ${cellFont} width:1080px;">
@@ -351,13 +394,13 @@ function buildSheet2OutlookHtml(draft: InspectionReportDraft): {
           </td>
         </tr>
         <tr>
-          <th align="center" valign="middle" style="${borderCss} ${cellFont} font-weight:bold; padding:5px 6px;">Phân loại</th>
-          <th align="center" valign="middle" style="${borderCss} ${cellFont} font-weight:bold; padding:5px 6px;">Khu vực</th>
-          <th align="center" valign="middle" style="${borderCss} ${cellFont} font-weight:bold; padding:5px 6px;">Chi tiết</th>
-          <th align="center" valign="middle" style="${borderCss} ${cellFont} font-weight:bold; padding:5px 6px;">Người thực hiện</th>
-          <th align="center" valign="middle" style="${borderCss} ${cellFont} font-weight:bold; padding:5px 6px;">Ngày hoàn thành</th>
-          <th align="center" valign="middle" style="${borderCss} ${cellFont} font-weight:bold; padding:5px 6px;">Hình ảnh</th>
-          <th align="center" valign="middle" style="${borderCss} ${cellFont} font-weight:bold; padding:5px 6px;">Ghi chú</th>
+          <th align="center" valign="middle"${thBgAttr} style="${borderCss} ${cellFont} ${thBgCss}font-weight:bold; padding:5px 6px;">Phân loại</th>
+          <th align="center" valign="middle"${thBgAttr} style="${borderCss} ${cellFont} ${thBgCss}font-weight:bold; padding:5px 6px;">Khu vực</th>
+          <th align="center" valign="middle"${thBgAttr} style="${borderCss} ${cellFont} ${thBgCss}font-weight:bold; padding:5px 6px;">Chi tiết</th>
+          <th align="center" valign="middle"${thBgAttr} style="${borderCss} ${cellFont} ${thBgCss}font-weight:bold; padding:5px 6px;">Người thực hiện</th>
+          <th align="center" valign="middle"${thBgAttr} style="${borderCss} ${cellFont} ${thBgCss}font-weight:bold; padding:5px 6px;">Ngày hoàn thành</th>
+          <th align="center" valign="middle"${thBgAttr} style="${borderCss} ${cellFont} ${thBgCss}font-weight:bold; padding:5px 6px;">Hình ảnh</th>
+          <th align="center" valign="middle"${thBgAttr} style="${borderCss} ${cellFont} ${thBgCss}font-weight:bold; padding:5px 6px;">Ghi chú</th>
         </tr>
       </thead>
       <tbody>
@@ -432,4 +475,3 @@ export async function copyReportHtmlToClipboard(
     throw new Error('Trình duyệt chặn quyền ghi Clipboard. Hãy thử lại trên Chrome/Edge.');
   }
 }
-

@@ -502,6 +502,7 @@ export function createDefaultDriveSyncState(): PersistedDriveSyncState {
   return {
     isConnected: false,
     tourFolders: {},
+    customFolderNames: {},
     pendingDeletedFileIds: [],
     reportDirtyByTourKey: {},
   };
@@ -525,6 +526,7 @@ export async function loadDriveSyncMeta(): Promise<PersistedDriveSyncState> {
       user: raw.user,
       rootFolderId: raw.rootFolderId,
       tourFolders: raw.tourFolders ?? {},
+      customFolderNames: raw.customFolderNames ?? {},
       pendingDeletedFileIds: Array.isArray(raw.pendingDeletedFileIds)
         ? raw.pendingDeletedFileIds
         : [],

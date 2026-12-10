@@ -5,6 +5,7 @@ import {
   InspectionReportDraft,
   PersistedDriveSyncState,
 } from '../types/report';
+import { formatIsoToDdMmYyyy } from './dateHelpers';
 import { convertDataUrlToJpegBlob, dataUrlToBlob } from './imageHelpers';
 import { getPhotoBlobFromIndexedDB, savePhotoBlobToIndexedDB } from './storage';
 
@@ -29,13 +30,14 @@ interface GoogleTokenClientError {
 }
 
 interface GoogleTokenClient {
-  requestAccessToken: (overrideConfig?: { prompt?: string }) => void;
+  requestAccessToken: (overrideConfig?: { prompt?: string; hint?: string }) => void;
 }
 
 interface GoogleOAuth2Api {
   initTokenClient: (config: {
     client_id: string;
     scope: string;
+    hint?: string;
     callback: (response: GoogleTokenResponse) => void;
     error_callback?: (error: GoogleTokenClientError) => void;
   }) => GoogleTokenClient;
@@ -94,7 +96,7 @@ export function getInMemoryDriveTokenExpiry(): number {
   return inMemoryTokenExpiresAt;
 }
 
-function getFactoryFolderSlug(factoryId?: string): string {
+function getFactoryKeySlug(factoryId?: string): string {
   switch (factoryId) {
     case 'TI':
       return 'DucThanh1';
@@ -111,15 +113,54 @@ function getFactoryFolderSlug(factoryId?: string): string {
   }
 }
 
-export function buildDriveTourFolderName(
+function getFactoryDriveFolderSuffix(factoryId?: string): string {
+  switch (factoryId) {
+    case 'TI':
+      return 'DT1_TI';
+    case 'KL_A':
+      return 'DT2_KL(A)';
+    case 'KL_B':
+      return 'DT2_KL(B)';
+    case 'EB':
+      return 'DT3_EB';
+    default: {
+      const opt = getFactoryOption(factoryId);
+      const cleanAlias = opt.filePrefix.replace(/[/\\]+/g, '_').trim();
+      return cleanAlias ? `DT_${cleanAlias}` : 'DT1_TI';
+    }
+  }
+}
+
+export function buildDriveTourKey(
   inspectionDateIso: string,
   factoryId?: string,
 ): string {
   const cleanDate = /^\d{4}-\d{2}-\d{2}$/.test(inspectionDateIso)
     ? inspectionDateIso
     : new Date().toISOString().slice(0, 10);
-  const slug = getFactoryFolderSlug(factoryId);
+  const slug = getFactoryKeySlug(factoryId);
   return `${cleanDate}_${slug}`;
+}
+
+export function buildDriveTourFolderName(
+  inspectionDateIso: string,
+  factoryId?: string,
+): string {
+  const cleanIso = /^\d{4}-\d{2}-\d{2}$/.test(inspectionDateIso)
+    ? inspectionDateIso
+    : new Date().toISOString().slice(0, 10);
+  const ddMmYyyy = formatIsoToDdMmYyyy(cleanIso);
+  const suffix = getFactoryDriveFolderSuffix(factoryId);
+  return `${ddMmYyyy}_${suffix}`;
+}
+
+export function sanitizeDriveFolderName(raw: string, fallback: string): string {
+  const cleaned = raw
+    .replace(/[/\\<>:"|?*\x00-\x1f]/g, '_')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 120);
+  return cleaned || fallback;
 }
 
 export function sanitizeDriveFilename(raw: string, fallback = 'photo'): string {
@@ -173,6 +214,7 @@ export async function loadGoogleGsiScript(timeoutMs = 9000): Promise<GoogleOAuth
  */
 export async function requestDriveAccessToken(
   mode: 'connect' | 'reconnect' | 'silent',
+  loginHint?: string,
 ): Promise<string> {
   if (tokenRequestInFlight) {
     return tokenRequestInFlight;
@@ -217,6 +259,7 @@ export async function requestDriveAccessToken(
         const client = oauth2.initTokenClient({
           client_id: GOOGLE_DRIVE_CLIENT_ID,
           scope: GOOGLE_DRIVE_SCOPE,
+          ...(loginHint && mode !== 'connect' ? { hint: loginHint } : {}),
           callback: (resp: GoogleTokenResponse) => {
             if (resp.error || !resp.access_token) {
               clearInMemoryDriveToken();
@@ -266,6 +309,7 @@ export async function requestDriveAccessToken(
 
         client.requestAccessToken({
           prompt: mode === 'silent' ? '' : mode === 'reconnect' ? '' : 'select_account',
+          ...(loginHint && mode !== 'connect' ? { hint: loginHint } : {}),
         });
       } catch (err) {
         finishReject(
@@ -287,14 +331,16 @@ export async function requestDriveAccessToken(
  * Checks if the in-memory OAuth token is valid with >5 minutes left.
  * Attempts silent refresh (`prompt: ''`) if nearing or past 60-minute expiry.
  */
-export async function ensureValidDriveAccessToken(): Promise<string> {
+export async function ensureValidDriveAccessToken(
+  loginHint?: string,
+): Promise<string> {
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
     throw new DriveOfflineError();
   }
   if (hasValidInMemoryDriveToken(TOKEN_EXPIRY_BUFFER_MS) && inMemoryAccessToken) {
     return inMemoryAccessToken;
   }
-  return requestDriveAccessToken('silent');
+  return requestDriveAccessToken('silent', loginHint);
 }
 
 export function disconnectDriveToken(): void {
@@ -427,9 +473,33 @@ async function findOrCreateDriveFolder(
   return createDriveFolder(token, name, parentId);
 }
 
+export async function renameDriveFolder(
+  token: string,
+  folderId: string,
+  newName: string,
+): Promise<boolean> {
+  const res = await driveFetch(
+    `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(folderId)}?fields=id,name`,
+    token,
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json; charset=UTF-8' },
+      body: JSON.stringify({ name: newName }),
+    },
+  );
+  if (res.status === 404) return false;
+  if (!res.ok) {
+    throw new DriveApiError(
+      res.status,
+      `Không thể đổi tên thư mục Drive thành "${newName}" (${res.status})`,
+    );
+  }
+  return true;
+}
+
 /**
- * Ensures KiemTraNhaXuong_Reports/<YYYY-MM-DD>_<FactoryCode> exists on Google Drive,
- * reusing previously cached IDs and querying/recreating only when missing.
+ * Ensures KiemTraNhaXuong_Reports/<dd.mm.yyyy_DT#_ALIAS or custom name> exists on Google Drive,
+ * reusing previously cached IDs, renaming in-place if customized, and querying/creating when missing.
  */
 export async function ensureDriveFolders(
   token: string,
@@ -440,6 +510,7 @@ export async function ensureDriveFolders(
   rootFolderId: string;
   tourFolderMeta: DriveTourFolderMeta;
 }> {
+  const safeFolderName = sanitizeDriveFolderName(folderName, tourKey);
   let rootFolderId = meta.rootFolderId;
   if (rootFolderId) {
     const valid = await verifyDriveFolderExists(token, rootFolderId);
@@ -458,17 +529,23 @@ export async function ensureDriveFolders(
     if (!valid) {
       tourFolderId = undefined;
       reportJsonFileId = undefined;
+    } else if (cachedTour && cachedTour.folderName !== safeFolderName) {
+      const renamed = await renameDriveFolder(token, tourFolderId, safeFolderName);
+      if (!renamed) {
+        tourFolderId = undefined;
+        reportJsonFileId = undefined;
+      }
     }
   }
   if (!tourFolderId) {
-    tourFolderId = await findOrCreateDriveFolder(token, folderName, rootFolderId);
+    tourFolderId = await findOrCreateDriveFolder(token, safeFolderName, rootFolderId);
   }
 
   return {
     rootFolderId,
     tourFolderMeta: {
       tourKey,
-      folderName,
+      folderName: safeFolderName,
       tourFolderId,
       reportJsonFileId,
       lastSyncedAt: cachedTour?.lastSyncedAt,

@@ -17,6 +17,7 @@ import {
   FileText,
   FolderArchive,
   FolderOpen,
+  GitMerge,
   Layers,
   Menu,
   Moon,
@@ -35,6 +36,7 @@ import { AppSplashScreen } from './components/AppSplashScreen';
 import { BulkNotepadImportModal } from './components/BulkNotepadImportModal';
 import { ChecklistView } from './components/ChecklistView';
 import { ClipboardBackupModal } from './components/ClipboardBackupModal';
+import { ColleagueMergeModal } from './components/ColleagueMergeModal';
 import { ConfirmModal } from './components/ConfirmModal';
 import { DictionaryModal } from './components/DictionaryModal';
 import { ExcelCarryOverModal } from './components/ExcelCarryOverModal';
@@ -204,6 +206,7 @@ export default function App() {
   } | null>(null);
   const [isBulkImportOpen, setIsBulkImportOpen] = useState(false);
   const [isCarryOverOpen, setIsCarryOverOpen] = useState(false);
+  const [isColleagueMergeOpen, setIsColleagueMergeOpen] = useState(false);
   const [isDictionaryOpen, setIsDictionaryOpen] = useState(false);
   const [isClipboardBackupOpen, setIsClipboardBackupOpen] = useState(false);
   const [undoStack, setUndoStack] = useState<UndoEntry[]>([]);
@@ -525,6 +528,7 @@ export default function App() {
         inspectSession ||
         isBulkImportOpen ||
         isCarryOverOpen ||
+        isColleagueMergeOpen ||
         isDictionaryOpen ||
         isClipboardBackupOpen ||
         confirmState.isOpen
@@ -555,7 +559,9 @@ export default function App() {
     inspectSession,
     isBulkImportOpen,
     isCarryOverOpen,
+    isColleagueMergeOpen,
     isDictionaryOpen,
+    isClipboardBackupOpen,
     confirmState.isOpen,
   ]);
 
@@ -1749,7 +1755,24 @@ export default function App() {
       showToast(
         nextVal
           ? 'Đã bật Tự giãn cỡ dòng thông minh (áp dụng Xem trước & Excel)'
-          : 'Đã chuyển về Cỡ dòng chuẩn cố định (200pt)',
+          : 'Đã chuyển về Cỡ dòng chuẩn cố định',
+      );
+      return nextDraft;
+    });
+  }, [flushDraftNow, showToast]);
+
+  const handleToggleReportLayoutMode = useCallback(() => {
+    setDraft((prev) => {
+      const nextMode = prev.reportLayoutMode === 'classic' ? 'ops' : 'classic';
+      const nextDraft: InspectionReportDraft = {
+        ...prev,
+        reportLayoutMode: nextMode,
+      };
+      flushDraftNow(nextDraft);
+      showToast(
+        nextMode === 'ops'
+          ? 'Đã bật Bố cục Vận hành (Căn giữa chữ · Ảnh lớn hơn · Tối ưu khoảng trống)'
+          : 'Đã chuyển về Bố cục Chuẩn cũ',
       );
       return nextDraft;
     });
@@ -1809,11 +1832,15 @@ export default function App() {
               lastSyncedLabel={driveSync.lastSyncedLabel}
               pendingCount={driveSync.pendingCount}
               tourFolderName={driveSync.tourFolderName}
+              defaultTourFolderName={driveSync.defaultTourFolderName}
+              isCustomFolderName={driveSync.isCustomFolderName}
               rootFolderName={driveSync.rootFolderName}
               errorMessage={driveSync.errorMessage}
               onConnectOrReconnect={() => void driveSync.connectOrReconnect()}
               onSyncNow={() => void driveSync.syncNow()}
               onDisconnect={driveSync.disconnect}
+              onSetFolderName={driveSync.setCustomFolderName}
+              onResetFolderName={driveSync.resetCustomFolderName}
             />
 
             {activeTab !== 'tour' && (
@@ -2045,6 +2072,17 @@ export default function App() {
               type="button"
               onClick={() => {
                 setIsNavDrawerOpen(false);
+                setIsColleagueMergeOpen(true);
+              }}
+              className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
+            >
+              <GitMerge className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+              <span>Gộp báo cáo đồng nghiệp</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setIsNavDrawerOpen(false);
                 setIsClipboardBackupOpen(true);
               }}
               className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
@@ -2238,6 +2276,25 @@ export default function App() {
                             </div>
                             <div className="text-[11px] text-slate-500 dark:text-slate-400">
                               Tự điền Phân loại xuống các dòng kế tiếp
+                            </div>
+                          </div>
+                        </label>
+                        <label
+                          className="flex cursor-pointer items-start gap-2.5 border-t border-slate-100 px-3 py-2 hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-800"
+                          title="Căn giữa chữ, mở rộng cột Hình ảnh để ảnh to rõ hơn và tối ưu khoảng trống đầu bảng cho đội Vận hành"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={draft.reportLayoutMode !== 'classic'}
+                            onChange={handleToggleReportLayoutMode}
+                            className="mt-0.5 rounded accent-sky-600 dark:accent-sky-400"
+                          />
+                          <div>
+                            <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                              Bố cục Vận hành (Căn giữa · Ảnh lớn)
+                            </div>
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                              Căn giữa nội dung, phóng to ảnh &amp; gọn đầu bảng
                             </div>
                           </div>
                         </label>
@@ -2503,6 +2560,15 @@ export default function App() {
                   >
                     <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
                     Nhập từ Excel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsColleagueMergeOpen(true)}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-medium whitespace-nowrap text-slate-800 transition-colors hover:bg-slate-50 sm:py-1.5 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
+                    title="Gộp báo cáo từ đồng nghiệp đi cùng (file Excel, file Save hoặc Zalo), tự lọc trùng & gom ảnh"
+                  >
+                    <GitMerge className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                    Gộp từ đồng nghiệp
                   </button>
                   <button
                     type="button"
@@ -2861,6 +2927,7 @@ export default function App() {
             isCopyingClipboard={isCopyingClipboard}
             onCopyHtml={(sheet) => handleCopyHtml(sheet)}
             onToggleSmartRowSizing={handleToggleSmartRowSizing}
+            onToggleReportLayoutMode={handleToggleReportLayoutMode}
           />
         )}
 
@@ -2924,6 +2991,19 @@ export default function App() {
         onImportCarryOver={handleImportCarryOverRows}
         onLibraryUpdated={() => void refreshLibrary()}
         onClose={() => setIsCarryOverOpen(false)}
+      />
+
+      {/* Colleague Report Merge & Smart Duplicate Resolver Modal */}
+      <ColleagueMergeModal
+        isOpen={isColleagueMergeOpen}
+        currentDraft={draft}
+        onApplyMerge={({ nextDraft, summaryMessage }) => {
+          pushUndo('Gộp báo cáo từ đồng nghiệp', latestDraftRef.current);
+          setDraft(nextDraft);
+          flushDraftNow(nextDraft);
+          showToast(summaryMessage, { canUndo: true });
+        }}
+        onClose={() => setIsColleagueMergeOpen(false)}
       />
 
       {/* Bulk Notepad + Photo Import Modal */}
@@ -3033,6 +3113,7 @@ export default function App() {
             isBulkImportOpen ||
             isDictionaryOpen ||
             isCarryOverOpen ||
+            isColleagueMergeOpen ||
             isClipboardBackupOpen ||
             confirmState.isOpen,
         )}

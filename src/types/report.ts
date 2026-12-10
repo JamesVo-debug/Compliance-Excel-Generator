@@ -59,6 +59,8 @@ export interface TourPendingComposer {
   updatedAt: number;
 }
 
+export type ReportLayoutMode = 'ops' | 'classic';
+
 export interface InspectionReportDraft {
   version: 1;
   inspectionDateIso: string; // YYYY-MM-DD
@@ -68,6 +70,7 @@ export interface InspectionReportDraft {
   stagingPhotos: StagingPhoto[];
   tourComposer?: TourPendingComposer;
   smartRowSizing?: boolean;
+  reportLayoutMode?: ReportLayoutMode;
   updatedAt: number;
 }
 
@@ -99,6 +102,7 @@ export interface PersistedDriveSyncState {
   user?: DriveUserInfo;
   rootFolderId?: string;
   tourFolders: Record<string, DriveTourFolderMeta>;
+  customFolderNames?: Record<string, string>;
   pendingDeletedFileIds: string[];
   reportDirtyByTourKey: Record<string, boolean>;
   lastSyncedAt?: number;
