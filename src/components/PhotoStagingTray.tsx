@@ -203,13 +203,13 @@ const PhotoStagingTrayComponent: React.FC<PhotoStagingTrayProps> = ({
                   Chạm để chọn hoặc kéo thả hàng loạt ảnh vào đây
                 </p>
                 <p className="mt-0.5 text-[10px] text-slate-500 dark:text-slate-400">
-                  Hỗ trợ Ctrl+V dán ảnh · Sắp xếp thứ tự trước khi gắn vào lỗi
+                  Hỗ trợ .HEIC (iPhone), .JPG, .PNG, .WEBP · Ctrl+V dán ảnh
                 </p>
                 <input
                   ref={fileInputRef}
                   type="file"
                   multiple
-                  accept="image/*,.webp"
+                  accept="image/*,.webp,.heic,.heif"
                   className="hidden"
                   onChange={(e) => {
                     if (e.target.files && e.target.files.length > 0) {

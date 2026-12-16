@@ -16,6 +16,7 @@ import {
   FileSpreadsheet,
   FileText,
   Filter,
+  FlaskConical,
   FolderArchive,
   FolderOpen,
   GitMerge,
@@ -103,9 +104,14 @@ import {
   incrementTrailingNumberInText,
 } from './utils/dateHelpers';
 import { copyReportHtmlToClipboard } from './utils/clipboardExport';
-import { downloadInspectionExcelWithResult } from './utils/excelExport';
+import {
+  downloadInspectionExcelWithResult,
+  triggerExcelDownload,
+} from './utils/excelExport';
 import { ParsedExcelFinding, parseFindingsFromExcelFile } from './utils/excelImport';
 import {
+  formatImageBatchFeedback,
+  ImageBatchReport,
   PhotoSortMode,
   processImageBatch,
   sortStagingPhotos,
@@ -614,28 +620,48 @@ export default function App() {
     confirmState.isOpen,
   ]);
 
-  // Batch photo ingestion (supports 40+ .webp/.jpg/.png files smoothly)
+  // Batch photo ingestion (supports 70+ .heic/.webp/.jpg/.png files smoothly)
   const handleStageFiles = useCallback(
     async (files: FileList | File[]): Promise<StagingPhoto[]> => {
       const fileArray = Array.from(files);
       if (fileArray.length === 0) return [];
 
       setUploadProgress({ done: 0, total: fileArray.length });
-      const converted = await processImageBatch(fileArray, (done, total) => {
-        setUploadProgress({ done, total });
-      });
+      let batchReport: ImageBatchReport | null = null;
+      const converted = await processImageBatch(
+        fileArray,
+        (done, total) => {
+          setUploadProgress({ done, total });
+        },
+        (report) => {
+          batchReport = report;
+        },
+      );
       setUploadProgress(null);
 
-      if (converted.length === 0) return [];
-      setDraft((prev) => {
-        const next: InspectionReportDraft = {
-          ...prev,
-          stagingPhotos: [...prev.stagingPhotos, ...converted],
-        };
-        flushDraftNow(next);
-        return next;
-      });
-      showToast(`Đã thêm ${converted.length} ảnh vào Khay ảnh`);
+      if (converted.length > 0) {
+        setDraft((prev) => {
+          const next: InspectionReportDraft = {
+            ...prev,
+            stagingPhotos: [...prev.stagingPhotos, ...converted],
+          };
+          flushDraftNow(next);
+          return next;
+        });
+      }
+
+      const feedback = batchReport
+        ? formatImageBatchFeedback(batchReport, 'Khay ảnh')
+        : converted.length > 0
+          ? { message: `Đã thêm ${converted.length} ảnh vào Khay ảnh`, hasIssues: false }
+          : null;
+
+      if (feedback) {
+        showToast(feedback.message, {
+          durationMs: feedback.hasIssues ? 6000 : 3600,
+        });
+      }
+
       return converted;
     },
     [showToast, flushDraftNow],
@@ -1771,6 +1797,27 @@ export default function App() {
     });
   };
 
+  const handleDownloadZaloDiagnostic = async () => {
+    setIsExporting(true);
+    try {
+      const { buildZaloDiagnosticWorkbook } = await import('./utils/zaloDiagnosticExport');
+      const buffer = await buildZaloDiagnosticWorkbook();
+      const filename = 'Zalo_Preview_Diagnostic_Test.xlsx';
+      triggerExcelDownload(buffer, filename);
+      showToast(`Đã tạo ${filename} — gửi vào "Cloud của tôi" trên Zalo để kiểm tra`, {
+        durationMs: 5500,
+      });
+    } catch (err) {
+      showToast(
+        err instanceof Error
+          ? `Lỗi tạo file test Zalo: ${err.message}`
+          : 'Không thể tạo file test Zalo',
+      );
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
   // Excel Library operations
   const handleUploadExcelToLibrary = async (files: FileList) => {
     let savedCount = 0;
@@ -2860,6 +2907,24 @@ export default function App() {
                           </div>
                           <div className="text-[11px] text-slate-500 dark:text-slate-400">
                             Mở lại tiến độ từ File Save đã tải
+                          </div>
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowSettingsMenu(false);
+                          void handleDownloadZaloDiagnostic();
+                        }}
+                        className="flex w-full items-start gap-2.5 border-t border-slate-100 px-3 py-2 text-left hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-800"
+                      >
+                        <FlaskConical className="mt-0.5 h-4 w-4 shrink-0 text-violet-600 dark:text-violet-400" />
+                        <div>
+                          <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                            Tạo file test Zalo Preview (.xlsx)
+                          </div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                            10 mẫu iPhone QuickLook + lưới ngẫu nhiên
                           </div>
                         </div>
                       </button>

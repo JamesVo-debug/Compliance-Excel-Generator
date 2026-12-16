@@ -76,7 +76,25 @@ function mergeBuiltInDictionaryDefaults(dict: ComplianceDictionary): ComplianceD
   }
 
   const existingRuleIds = new Set(dict.phraseRules.map((r) => r.id));
-  const phraseRules = [...dict.phraseRules];
+  const phraseRules = dict.phraseRules.map((rule) => {
+    if (
+      rule.id === 'rule_bo_sung_lich_may_phat_dien' &&
+      rule.rewriteDetails === 'Bổ sung lịch chạy thử và kiểm tra máy phát điện'
+    ) {
+      const defRule = DEFAULT_COMPLIANCE_DICTIONARY.phraseRules.find(
+        (r) => r.id === 'rule_bo_sung_lich_may_phat_dien',
+      );
+      if (defRule) {
+        return {
+          ...rule,
+          name: defRule.name,
+          rewriteDetails: defRule.rewriteDetails,
+          defaultCategory: defRule.defaultCategory,
+        };
+      }
+    }
+    return rule;
+  });
   for (const defPhrase of DEFAULT_COMPLIANCE_DICTIONARY.phraseRules) {
     if (!existingRuleIds.has(defPhrase.id)) {
       phraseRules.push(JSON.parse(JSON.stringify(defPhrase)) as typeof defPhrase);

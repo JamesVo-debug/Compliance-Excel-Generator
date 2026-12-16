@@ -1026,7 +1026,7 @@ const FindingRowCardComponent: React.FC<FindingRowCardProps> = ({
             ref={localFileInputRef}
             type="file"
             multiple
-            accept="image/*,.webp"
+            accept="image/*,.webp,.heic,.heif"
             className="hidden"
             onChange={(e) => {
               if (e.target.files && e.target.files.length > 0) {
@@ -1043,7 +1043,7 @@ const FindingRowCardComponent: React.FC<FindingRowCardProps> = ({
             >
               <ImagePlus className="h-4 w-4 shrink-0 text-slate-400 dark:text-slate-500" />
               <span className="text-xs text-slate-500 dark:text-slate-400">
-                Kéo ảnh vào đây hoặc bấm chọn ảnh (.webp, .jpg)
+                Kéo ảnh vào đây hoặc bấm chọn ảnh (.heic, .jpg, .webp)
               </span>
             </div>
           ) : (

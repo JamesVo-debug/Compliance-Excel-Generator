@@ -8,6 +8,19 @@ const SINGLE_PASS_JPEG_QUALITY = 0.8;
 
 export type PhotoSortMode = 'custom' | 'name-asc' | 'name-desc' | 'time-asc' | 'time-desc';
 
+export function isHeicFile(file: File): boolean {
+  const mime = (file.type || '').toLowerCase();
+  if (
+    mime === 'image/heic' ||
+    mime === 'image/heif' ||
+    mime === 'image/heic-sequence' ||
+    mime === 'image/heif-sequence'
+  ) {
+    return true;
+  }
+  return /\.(heic|heif)$/i.test(file.name);
+}
+
 export function isSupportedImageFile(file: File): boolean {
   if (file.type && file.type.startsWith('image/')) return true;
   return /\.(webp|jpe?g|png|gif|bmp|avif|heic|heif)$/i.test(file.name);
@@ -75,7 +88,7 @@ export function dataUrlToBlob(dataUrl: string): Blob {
   return new Blob([bytes], { type: mime });
 }
 
-async function decodeFileRespectingExif(file: File): Promise<{
+async function decodeBlobWithBrowser(blob: Blob): Promise<{
   source: CanvasImageSource;
   width: number;
   height: number;
@@ -83,7 +96,7 @@ async function decodeFileRespectingExif(file: File): Promise<{
 }> {
   if (typeof createImageBitmap === 'function') {
     try {
-      const bitmap = await createImageBitmap(file, {
+      const bitmap = await createImageBitmap(blob, {
         imageOrientation: 'from-image',
       });
       return {
@@ -99,17 +112,64 @@ async function decodeFileRespectingExif(file: File): Promise<{
         },
       };
     } catch {
-      // Fall through to HTMLImageElement fallback
+      // Fall through to HTMLImageElement object URL fallback
     }
   }
 
-  const rawDataUrl = await readFileAsDataUrl(file);
-  const img = await loadImageElement(rawDataUrl);
-  return {
-    source: img,
-    width: Math.max(1, img.naturalWidth || 800),
-    height: Math.max(1, img.naturalHeight || 600),
-  };
+  const objectUrl = URL.createObjectURL(blob);
+  try {
+    const img = await loadImageElement(objectUrl);
+    return {
+      source: img,
+      width: Math.max(1, img.naturalWidth || 800),
+      height: Math.max(1, img.naturalHeight || 600),
+      cleanup: () => {
+        URL.revokeObjectURL(objectUrl);
+      },
+    };
+  } catch (err) {
+    URL.revokeObjectURL(objectUrl);
+    throw err;
+  }
+}
+
+async function convertHeicToJpegBlob(file: File): Promise<Blob> {
+  const heicModule = await import('heic2any');
+  const heic2anyFn =
+    typeof heicModule.default === 'function'
+      ? heicModule.default
+      : (heicModule as unknown as (opts: {
+          blob: Blob;
+          toType?: string;
+          quality?: number;
+        }) => Promise<Blob | Blob[]>);
+  const converted = await heic2anyFn({
+    blob: file,
+    toType: 'image/jpeg',
+    quality: 0.85,
+  });
+  const resultBlob = Array.isArray(converted) ? converted[0] : converted;
+  if (!(resultBlob instanceof Blob) || resultBlob.size === 0) {
+    throw new Error('Không thể giải mã ảnh HEIC/HEIF');
+  }
+  return resultBlob;
+}
+
+async function decodeFileRespectingExif(file: File): Promise<{
+  source: CanvasImageSource;
+  width: number;
+  height: number;
+  cleanup?: () => void;
+}> {
+  try {
+    return await decodeBlobWithBrowser(file);
+  } catch (nativeErr) {
+    if (!isHeicFile(file)) {
+      throw nativeErr;
+    }
+    const jpegBlob = await convertHeicToJpegBlob(file);
+    return decodeBlobWithBrowser(jpegBlob);
+  }
 }
 
 /**
@@ -413,6 +473,7 @@ export async function fileToStagingPhoto(
   quality = SINGLE_PASS_JPEG_QUALITY,
 ): Promise<StagingPhoto> {
   const decoded = await decodeFileRespectingExif(file);
+  let canvas: HTMLCanvasElement | null = null;
 
   try {
     let targetW = decoded.width;
@@ -423,7 +484,7 @@ export async function fileToStagingPhoto(
       targetH = Math.max(1, Math.round(targetH * ratio));
     }
 
-    const canvas = document.createElement('canvas');
+    canvas = document.createElement('canvas');
     canvas.width = targetW;
     canvas.height = targetH;
     const ctx = canvas.getContext('2d');
@@ -451,6 +512,10 @@ export async function fileToStagingPhoto(
       lastModified: file.lastModified || Date.now(),
     };
   } finally {
+    if (canvas) {
+      canvas.width = 0;
+      canvas.height = 0;
+    }
     decoded.cleanup?.();
   }
 }
@@ -479,16 +544,37 @@ export async function processCameraCaptureFile(file: File): Promise<{
   return { stagingPhoto: staged, croppedImage: cropped };
 }
 
+export interface ImageBatchReport {
+  totalInput: number;
+  supportedCount: number;
+  convertedCount: number;
+  failedFiles: string[];
+  ignoredCount: number;
+}
+
 /**
- * Processes a large batch of photos (e.g. 40+ .webp/.jpg files) in small chunks
- * so the browser UI remains responsive and displays live progress.
+ * Processes a large batch of photos (e.g. 70+ .heic/.webp/.jpg files) in small chunks (2 at a time)
+ * so mobile RAM stays safe, the browser UI remains responsive, and skipped/failed files are reported.
  */
 export async function processImageBatch(
   files: FileList | File[],
   onProgress?: (completed: number, total: number) => void,
+  onReport?: (report: ImageBatchReport) => void,
 ): Promise<StagingPhoto[]> {
-  const imageFiles = Array.from(files).filter(isSupportedImageFile);
-  if (imageFiles.length === 0) return [];
+  const allFiles = Array.from(files);
+  const imageFiles = allFiles.filter(isSupportedImageFile);
+  const ignoredCount = allFiles.length - imageFiles.length;
+
+  if (imageFiles.length === 0) {
+    onReport?.({
+      totalInput: allFiles.length,
+      supportedCount: 0,
+      convertedCount: 0,
+      failedFiles: [],
+      ignoredCount,
+    });
+    return [];
+  }
 
   // Default initial order: natural filename ascending so IMG_2 comes before IMG_10
   imageFiles.sort((a, b) =>
@@ -496,24 +582,84 @@ export async function processImageBatch(
   );
 
   const results: StagingPhoto[] = [];
-  const chunkSize = 4;
+  const failedFiles: string[] = [];
+  const chunkSize = 2;
 
   for (let i = 0; i < imageFiles.length; i += chunkSize) {
     const chunk = imageFiles.slice(i, i + chunkSize);
     const processed = await Promise.all(
-      chunk.map((file) =>
-        fileToStagingPhoto(file).catch(() => null),
-      ),
+      chunk.map(async (file) => {
+        try {
+          return await fileToStagingPhoto(file);
+        } catch {
+          failedFiles.push(file.name || 'ảnh không rõ tên');
+          return null;
+        }
+      }),
     );
     for (const item of processed) {
       if (item) results.push(item);
     }
     onProgress?.(Math.min(i + chunk.length, imageFiles.length), imageFiles.length);
-    // Yield to browser paint
+    // Yield to browser paint & GC between chunks
     await new Promise((r) => setTimeout(r, 0));
   }
 
+  onReport?.({
+    totalInput: allFiles.length,
+    supportedCount: imageFiles.length,
+    convertedCount: results.length,
+    failedFiles,
+    ignoredCount,
+  });
+
   return results;
+}
+
+export function formatImageBatchFeedback(
+  report: ImageBatchReport,
+  destinationLabel = 'Khay ảnh',
+): { message: string; hasIssues: boolean } | null {
+  if (report.totalInput === 0) return null;
+
+  const sampleFailed =
+    report.failedFiles.length > 0
+      ? report.failedFiles.slice(0, 2).join(', ') +
+        (report.failedFiles.length > 2 ? ` (+${report.failedFiles.length - 2})` : '')
+      : '';
+
+  if (report.convertedCount === 0) {
+    if (report.failedFiles.length > 0) {
+      return {
+        hasIssues: true,
+        message: `Không thể đọc ${report.failedFiles.length} ảnh (${sampleFailed}). Vui lòng kiểm tra định dạng hoặc thử lại.`,
+      };
+    }
+    return {
+      hasIssues: true,
+      message: `Không tìm thấy tệp ảnh hợp lệ (hỗ trợ .heic, .jpg, .png, .webp).`,
+    };
+  }
+
+  const issueParts: string[] = [];
+  if (report.failedFiles.length > 0) {
+    issueParts.push(`${report.failedFiles.length} ảnh lỗi (${sampleFailed})`);
+  }
+  if (report.ignoredCount > 0) {
+    issueParts.push(`${report.ignoredCount} tệp không phải ảnh`);
+  }
+
+  if (issueParts.length > 0) {
+    return {
+      hasIssues: true,
+      message: `Đã nạp ${report.convertedCount}/${report.totalInput} ảnh vào ${destinationLabel} (bỏ qua ${issueParts.join(', ')}).`,
+    };
+  }
+
+  return {
+    hasIssues: false,
+    message: `Đã thêm ${report.convertedCount} ảnh vào ${destinationLabel}`,
+  };
 }
 
 export function sortStagingPhotos(photos: StagingPhoto[], mode: PhotoSortMode): StagingPhoto[] {

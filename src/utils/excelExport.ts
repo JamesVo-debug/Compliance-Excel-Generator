@@ -62,11 +62,87 @@ const OPS_SECTION_FILL: ExcelJS.Fill = {
 };
 
 const EMU_PER_PX = 9525;
+const EMU_PER_PT = 12700;
+
+export interface SheetGridMetrics {
+  getColStartEmu: (col0: number) => number;
+  getRowStartEmu: (row0: number) => number;
+}
+
+export function parseSheetGridMetrics(sheetXml: string): SheetGridMetrics {
+  const defaultRowMatch = sheetXml.match(/defaultRowHeight="([\d.]+)"/i);
+  const defaultRowPt = defaultRowMatch ? Number(defaultRowMatch[1]) || 15 : 15;
+  const defaultColMatch = sheetXml.match(/defaultColWidth="([\d.]+)"/i);
+  const defaultColWidthChars = defaultColMatch ? Number(defaultColMatch[1]) || 8.43 : 8.43;
+
+  const colWidths = new Map<number, number>();
+  const colRegex = /<col\b([^>]*)\/>/gi;
+  let colMatch: RegExpExecArray | null;
+  while ((colMatch = colRegex.exec(sheetXml)) !== null) {
+    const attrs = colMatch[1];
+    const minM = attrs.match(/\bmin="(\d+)"/i);
+    const maxM = attrs.match(/\bmax="(\d+)"/i);
+    const widthM = attrs.match(/\bwidth="([\d.]+)"/i);
+    if (minM && maxM && widthM) {
+      const min = Number(minM[1]);
+      const max = Number(maxM[1]);
+      const w = Number(widthM[1]);
+      if (Number.isFinite(w) && w > 0) {
+        for (let c = min; c <= max && c <= 200; c += 1) {
+          colWidths.set(c - 1, w);
+        }
+      }
+    }
+  }
+
+  const rowHeightsPt = new Map<number, number>();
+  const rowRegex = /<row\b([^>]*)>/gi;
+  let rowMatch: RegExpExecArray | null;
+  while ((rowMatch = rowRegex.exec(sheetXml)) !== null) {
+    const attrs = rowMatch[1];
+    const rM = attrs.match(/\br="(\d+)"/i);
+    const htM = attrs.match(/\bht="([\d.]+)"/i);
+    if (rM && htM) {
+      const r1 = Number(rM[1]);
+      const ht = Number(htM[1]);
+      if (r1 >= 1 && Number.isFinite(ht) && ht > 0) {
+        rowHeightsPt.set(r1 - 1, ht);
+      }
+    }
+  }
+
+  const colWidthCharsToEmu = (w: number): number => {
+    // iOS QuickLook (OfficeImport) renders Excel column widths at ~8px per char unit (+ ~2px cell chrome),
+    // matching screenshot measurements across narrow and wide columns cleanly.
+    const px = w >= 1 ? Math.round(w * 8 + 2) : Math.round(w * 12);
+    return Math.max(EMU_PER_PX, px * EMU_PER_PX);
+  };
+
+  return {
+    getColStartEmu(col0: number): number {
+      let total = 0;
+      for (let c = 0; c < col0; c += 1) {
+        const w = colWidths.get(c) ?? defaultColWidthChars;
+        total += colWidthCharsToEmu(w);
+      }
+      return total;
+    },
+    getRowStartEmu(row0: number): number {
+      let total = 0;
+      for (let r = 0; r < row0; r += 1) {
+        const pt = rowHeightsPt.get(r) ?? defaultRowPt;
+        total += Math.round(pt * EMU_PER_PT);
+      }
+      return total;
+    },
+  };
+}
 
 /**
  * Patches ExcelJS's generated .xlsx archive so strict mobile viewers (Zalo Mobile Preview,
  * iOS QuickLook, Android document previewers, LibreOffice) render embedded images reliably:
- * 1) Populates non-zero <a:xfrm><a:ext cx="..." cy="..."/></a:xfrm> dimensions (ExcelJS leaves 0x0).
+ * 1) Populates true sheet-global <a:off x="..." y="..."/> and non-zero <a:ext cx="..." cy="..."/>
+ *    inside <a:xfrm> (ExcelJS leaves 0,0,0,0, causing iOS QuickLook to stack all images at (0,0)).
  * 2) Normalizes xl/media/*.jpeg -> .jpg across media entries, drawing rels, and [Content_Types].xml.
  * 3) Strips redundant a16:creationId extLst blocks inside <xdr:cNvPr>.
  */
@@ -104,37 +180,70 @@ async function patchExcelBufferForMobileViewers(rawBuffer: ArrayBuffer): Promise
     }
   }
 
-  // 2. Patch zeroed <a:xfrm><a:ext cx="0" cy="0"/></a:xfrm> inside drawing XML
+  // 2. Map each xl/drawings/drawingN.xml back to its worksheet's column/row dimensions
+  const drawingToSheetMetrics = new Map<string, SheetGridMetrics>();
+  const sheetRelsPaths = Object.keys(zip.files).filter((name) =>
+    /^xl\/worksheets\/_rels\/sheet\d+\.xml\.rels$/i.test(name),
+  );
+  for (const relsPath of sheetRelsPaths) {
+    const relsFile = zip.file(relsPath);
+    if (!relsFile) continue;
+    const relsXml = await relsFile.async('string');
+    const targetMatch = relsXml.match(/Target="\.\.\/drawings\/(drawing\d+\.xml)"/i);
+    if (!targetMatch) continue;
+    const drawingZipPath = `xl/drawings/${targetMatch[1]}`;
+    const sheetZipPath = relsPath
+      .replace(/^xl\/worksheets\/_rels\//, 'xl/worksheets/')
+      .replace(/\.rels$/, '');
+    const sheetFile = zip.file(sheetZipPath);
+    if (!sheetFile) continue;
+    const sheetXml = await sheetFile.async('string');
+    drawingToSheetMetrics.set(drawingZipPath, parseSheetGridMetrics(sheetXml));
+  }
+
+  // 3. Patch <a:xfrm><a:off x="..." y="..."/><a:ext cx="..." cy="..."/></a:xfrm> inside drawing XML
   const drawingPaths = Object.keys(zip.files).filter((name) =>
     /^xl\/drawings\/drawing\d+\.xml$/i.test(name),
   );
   for (const drawingPath of drawingPaths) {
     const drawingFile = zip.file(drawingPath);
     if (!drawingFile) continue;
+    const metrics = drawingToSheetMetrics.get(drawingPath);
     let xml = await drawingFile.async('string');
 
     xml = xml.replace(
       /<xdr:twoCellAnchor([^>]*)>([\s\S]*?)<\/xdr:twoCellAnchor>/g,
       (_full, attrs: string, inner: string) => {
         const fromMatch = inner.match(
-          /<xdr:from>[\s\S]*?<xdr:colOff>(\d+)<\/xdr:colOff>[\s\S]*?<xdr:rowOff>(\d+)<\/xdr:rowOff>[\s\S]*?<\/xdr:from>/,
+          /<xdr:from>[\s\S]*?<xdr:col>(\d+)<\/xdr:col>[\s\S]*?<xdr:colOff>(\d+)<\/xdr:colOff>[\s\S]*?<xdr:row>(\d+)<\/xdr:row>[\s\S]*?<xdr:rowOff>(\d+)<\/xdr:rowOff>[\s\S]*?<\/xdr:from>/,
         );
         const toMatch = inner.match(
-          /<xdr:to>[\s\S]*?<xdr:colOff>(\d+)<\/xdr:colOff>[\s\S]*?<xdr:rowOff>(\d+)<\/xdr:rowOff>[\s\S]*?<\/xdr:to>/,
+          /<xdr:to>[\s\S]*?<xdr:col>(\d+)<\/xdr:col>[\s\S]*?<xdr:colOff>(\d+)<\/xdr:colOff>[\s\S]*?<xdr:row>(\d+)<\/xdr:row>[\s\S]*?<xdr:rowOff>(\d+)<\/xdr:rowOff>[\s\S]*?<\/xdr:to>/,
         );
 
         let patchedInner = inner;
         if (fromMatch && toMatch) {
-          const fromX = Number(fromMatch[1]);
-          const fromY = Number(fromMatch[2]);
-          const toX = Number(toMatch[1]);
-          const toY = Number(toMatch[2]);
-          const cx = Math.max(EMU_PER_PX, toX - fromX);
-          const cy = Math.max(EMU_PER_PX, toY - fromY);
+          const fromCol = Number(fromMatch[1]);
+          const fromColOff = Number(fromMatch[2]);
+          const fromRow = Number(fromMatch[3]);
+          const fromRowOff = Number(fromMatch[4]);
+
+          const toCol = Number(toMatch[1]);
+          const toColOff = Number(toMatch[2]);
+          const toRow = Number(toMatch[3]);
+          const toRowOff = Number(toMatch[4]);
+
+          const globalFromX = metrics ? metrics.getColStartEmu(fromCol) + fromColOff : fromColOff;
+          const globalFromY = metrics ? metrics.getRowStartEmu(fromRow) + fromRowOff : fromRowOff;
+          const globalToX = metrics ? metrics.getColStartEmu(toCol) + toColOff : toColOff;
+          const globalToY = metrics ? metrics.getRowStartEmu(toRow) + toRowOff : toRowOff;
+
+          const cx = Math.max(EMU_PER_PX, globalToX - globalFromX);
+          const cy = Math.max(EMU_PER_PX, globalToY - globalFromY);
 
           patchedInner = patchedInner.replace(
             /<a:xfrm>\s*<a:off[^>]*\/>\s*<a:ext[^>]*\/>\s*<\/a:xfrm>/,
-            `<a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm>`,
+            `<a:xfrm><a:off x="${globalFromX}" y="${globalFromY}"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm>`,
           );
         }
 
@@ -150,14 +259,23 @@ async function patchExcelBufferForMobileViewers(rawBuffer: ArrayBuffer): Promise
     xml = xml.replace(
       /<xdr:oneCellAnchor([^>]*)>([\s\S]*?)<\/xdr:oneCellAnchor>/g,
       (_full, attrs: string, inner: string) => {
+        const fromMatch = inner.match(
+          /<xdr:from>[\s\S]*?<xdr:col>(\d+)<\/xdr:col>[\s\S]*?<xdr:colOff>(\d+)<\/xdr:colOff>[\s\S]*?<xdr:row>(\d+)<\/xdr:row>[\s\S]*?<xdr:rowOff>(\d+)<\/xdr:rowOff>[\s\S]*?<\/xdr:from>/,
+        );
         const extMatch = inner.match(/<xdr:ext\s+cx="(\d+)"\s+cy="(\d+)"\s*\/>/);
         let patchedInner = inner;
         if (extMatch) {
+          const fromCol = fromMatch ? Number(fromMatch[1]) : 0;
+          const fromColOff = fromMatch ? Number(fromMatch[2]) : 0;
+          const fromRow = fromMatch ? Number(fromMatch[3]) : 0;
+          const fromRowOff = fromMatch ? Number(fromMatch[4]) : 0;
+          const globalFromX = metrics ? metrics.getColStartEmu(fromCol) + fromColOff : fromColOff;
+          const globalFromY = metrics ? metrics.getRowStartEmu(fromRow) + fromRowOff : fromRowOff;
           const cx = Math.max(EMU_PER_PX, Number(extMatch[1]));
           const cy = Math.max(EMU_PER_PX, Number(extMatch[2]));
           patchedInner = patchedInner.replace(
             /<a:xfrm>\s*<a:off[^>]*\/>\s*<a:ext[^>]*\/>\s*<\/a:xfrm>/,
-            `<a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm>`,
+            `<a:xfrm><a:off x="${globalFromX}" y="${globalFromY}"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm>`,
           );
         }
 

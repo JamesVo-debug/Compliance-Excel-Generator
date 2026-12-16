@@ -465,6 +465,21 @@ function expandSingleClauseToVietnamese(
     };
   }
 
+  const missingMaintPeriodMatch = clean.match(
+    /^(?:(.+?)(?:\s*,\s*|\s+))?missing\s+(?:maint\.?\s*sheet|maint\.?\s*sh|maintenance\s*sheet|maintenance|maint\.?)\s*(?:,\s*|\s+)(?:(?:for|in|of|on)\s+)?((?:(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|tháng\s*\d+|t\.?\s*\d{1,2}|q[1-4]|quý\s*\d)\b).*)$/i,
+  );
+  if (missingMaintPeriodMatch) {
+    const subj = missingMaintPeriodMatch[1]
+      ? translateBilingualTokens(missingMaintPeriodMatch[1])
+      : '';
+    const period = translateBilingualTokens(missingMaintPeriodMatch[2]);
+    return {
+      text: subj
+        ? `${capitalizeFirst(subj)} chưa cập nhật phiếu kiểm tra định kỳ ${period}`
+        : `Chưa cập nhật phiếu kiểm tra định kỳ ${period}`,
+    };
+  }
+
   const missingInFrontMatch = clean.match(/^missing\s+(.+?)\s+in\s+front\s+of\s+(.+)$/i);
   if (missingInFrontMatch) {
     const item = translateBilingualTokens(missingInFrontMatch[1]);
@@ -601,6 +616,28 @@ function expandSingleClauseToVietnamese(
     // e.g. "Fire alarm, missing"
     if (translatedParts.length === 2 && lowerParts[1] === 'missing') {
       return { text: `Thiếu ${translatedParts[0].toLowerCase()}` };
+    }
+
+    // e.g. "Electrical box, missing, maintenance, Nov & Dec" -> behind on specific months
+    if (
+      translatedParts.length >= 4 &&
+      lowerParts[1] === 'missing' &&
+      /^(?:maint\.?\s*sheet|maint\.?\s*sh|maintenance\s*sheet|maintenance|maint\.?|ktdk|kt)$/i.test(
+        lowerParts[2],
+      )
+    ) {
+      const periodRaw = commaParts.slice(3).join(', ');
+      if (
+        /^(?:(?:for|in|of|on)\s+)?(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|tháng\s*\d+|t\.?\s*\d{1,2}|q[1-4]|quý\s*\d)/i.test(
+          periodRaw,
+        )
+      ) {
+        const subject = capitalizeFirst(translatedParts[0]);
+        const period = translateBilingualTokens(periodRaw.replace(/^(?:for|in|of|on)\s+/i, ''));
+        return {
+          text: `${subject} chưa cập nhật phiếu kiểm tra định kỳ ${period}`,
+        };
+      }
     }
 
     // e.g. "Fire alarm, missing, KT" or "Boostbar door, missing, label"

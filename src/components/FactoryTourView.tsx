@@ -524,28 +524,40 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
     try {
       const addedCropped: CroppedImage[] = [];
       const addedStaged: StagingPhoto[] = [];
+      const failedNames: string[] = [];
       for (const f of picked) {
-        const pair = await processCameraCaptureFile(f);
-        addedCropped.push(pair.croppedImage);
-        addedStaged.push(pair.stagingPhoto);
+        try {
+          const pair = await processCameraCaptureFile(f);
+          addedCropped.push(pair.croppedImage);
+          addedStaged.push(pair.stagingPhoto);
+        } catch {
+          failedNames.push(f.name || 'ảnh');
+        }
       }
-      if (editingRow && activeSection) {
-        onUpdateSavedRow(activeSection.id, editingRow.id, {
-          images: [...editingRow.images, ...addedCropped].slice(0, 3),
-        });
-      } else {
-        stagedBatchRef.current = [...stagedBatchRef.current, ...addedStaged];
-        onUpdateComposer(
-          (prev) => ({
-            ...prev,
-            images: [...prev.images, ...addedCropped].slice(0, 3),
-            updatedAt: Date.now(),
-          }),
-          true,
+      if (addedCropped.length > 0) {
+        if (editingRow && activeSection) {
+          onUpdateSavedRow(activeSection.id, editingRow.id, {
+            images: [...editingRow.images, ...addedCropped].slice(0, 3),
+          });
+        } else {
+          stagedBatchRef.current = [...stagedBatchRef.current, ...addedStaged];
+          onUpdateComposer(
+            (prev) => ({
+              ...prev,
+              images: [...prev.images, ...addedCropped].slice(0, 3),
+              updatedAt: Date.now(),
+            }),
+            true,
+          );
+        }
+        if (source === 'camera') {
+          recordPhotosCapturedForReminder(addedCropped.length);
+        }
+      }
+      if (failedNames.length > 0) {
+        setPhotoBackupNotice(
+          `Không thể đọc ${failedNames.length} ảnh (${failedNames.slice(0, 2).join(', ')}). Vui lòng thử chọn lại ảnh khác.`,
         );
-      }
-      if (source === 'camera' && addedCropped.length > 0) {
-        recordPhotosCapturedForReminder(addedCropped.length);
       }
     } finally {
       setIsProcessingPhoto(false);
@@ -906,7 +918,7 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
       <input
         ref={cameraInputRef}
         type="file"
-        accept="image/*"
+        accept="image/*,.webp,.heic,.heif"
         capture="environment"
         className="hidden"
         onChange={(e) => {
@@ -918,7 +930,7 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
         ref={galleryInputRef}
         type="file"
         multiple
-        accept="image/*,.webp"
+        accept="image/*,.webp,.heic,.heif"
         className="hidden"
         onChange={(e) => {
           void handleCaptureFiles(e.target.files, 'gallery');
