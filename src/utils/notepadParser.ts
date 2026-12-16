@@ -253,16 +253,22 @@ function translateLabelText(raw: string): string {
   return clean;
 }
 
+const MONTH_BEFORE =
+  /(?:\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)|tháng\s*\d{1,2})\s*(?:[,&+/-]|and)\s*$/i;
+
 /**
- * "may" is also the Vietnamese word for sewing ("máy may", "công nhân may"), so it only means the
- * month when the words around it say so: "for May", "in May 2025", or a capitalised ", May".
+ * This is a garment factory: "may" means sewing ("máy may", "Cắt & May") and an accent-free "sep"
+ * means the boss. They are read as months only when the note is plainly about a date: "for May",
+ * "May 2025", "April, May", or directly after a maintenance sheet. Otherwise they stay as typed.
  */
-function isMayTheMonth(text: string, offset: number, word: string): boolean {
+function isReallyAMonth(text: string, offset: number, word: string): boolean {
   const before = text.slice(0, offset);
   const after = text.slice(offset + word.length);
-  if (!/^\s*(?:$|[,.;:)&+/-]|\d{4}\b)/.test(after)) return false;
+  if (/^[\s,/-]*20\d{2}\b/.test(after)) return true;
+  if (!/^\s*(?:$|[,.;:)&+/-])/.test(after)) return false;
   if (/\b(?:for|in|of|since|until|month)\s+$/i.test(before)) return true;
-  return word === 'May' && /(?:[,&+/-]|\b(?:sheet|maint\.?|KT|KTDK|missing))\s*$/i.test(before);
+  if (!/^[A-Z]/.test(word)) return false;
+  return MONTH_BEFORE.test(before) || /\b(?:sheet|maint\.?)[\s,:]*(?:missing[\s,:]*)?$/i.test(before);
 }
 
 function normalizeMonthsInText(text: string): string {
@@ -280,7 +286,7 @@ function normalizeMonthsInText(text: string): string {
   out = out.replace(
     /\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b/gi,
     (m: string, _name: string, offset: number, whole: string) =>
-      m.toLowerCase() === 'may' && !isMayTheMonth(whole, offset, m)
+      /^(?:may|sep)$/i.test(m) && !isReallyAMonth(whole, offset, m)
         ? m
         : MONTH_MAP[m.toLowerCase()] || m,
   );

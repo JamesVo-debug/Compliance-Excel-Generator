@@ -39,6 +39,17 @@ describe('messy notes', () => {
     }
   });
 
+  it('reads "May" as sewing unless the note is plainly about a date', () => {
+    const out = (t: string) => findings(t).map((e) => `${e.area} ${e.details}`).join(' ');
+    for (const note of ['Máy May', 'MÁY MAY hỏng', 'Cắt & May', 'Cắt/May', 'Khu Cắt, May', 'Công đoạn: Cắt, May, Ủi', 'KT May', 'Thiếu May']) {
+      expect(out(note)).not.toMatch(/tháng/i);
+    }
+    expect(out('sep nhac don dep')).not.toMatch(/tháng/i);
+    for (const note of ['maint. sheet, missing, for May', 'KT May 2025', 'KT tháng 4, May', 'maint. sheet, missing, for Apr & May']) {
+      expect(out(note)).toMatch(/tháng 5/i);
+    }
+  });
+
   it('keeps measurements, times and phone numbers', () => {
     const out = (t: string) => findings(t).map((e) => `${e.area} ${e.details}`).join(' ');
     expect(out('3.5m dây điện hở ở kho vải')).toContain('3.5m');
