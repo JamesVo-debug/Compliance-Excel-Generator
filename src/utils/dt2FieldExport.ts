@@ -1,10 +1,33 @@
 import ExcelJS from 'exceljs';
-import { CHECKLIST_HEADER_NOTE, CHECKLIST_HEADER_TITLE } from '../data/checklistDefaults';
-import { getFactoryOption } from '../data/presets';
-import { CroppedImage, FindingRow, InspectionReportDraft } from '../types/report';
+import {
+  CHECKLIST_HEADER_NOTE,
+  CHECKLIST_HEADER_TITLE,
+  PRE_AUDIT_BADGE_TEXT,
+  prepareChecklistItemsForExport,
+} from '../data/checklistDefaults';
+import {
+  ALL_SEMANTIC_ZONE_GROUPS,
+  classifyAreaZoneGroup,
+  ZoneGroupClassification,
+} from '../data/factoryZones';
+import {
+  getEffectiveDt2PhotoOrientation,
+  getEffectiveDt2Sheet2OrderMode,
+  getFactoryOption,
+} from '../data/presets';
+import {
+  CroppedImage,
+  Dt2PhotoOrientation,
+  FindingRow,
+  InspectionReportDraft,
+} from '../types/report';
 import { formatIsoToDdMmYyyy, formatIsoToSheetTabName } from './dateHelpers';
-import { ensureExcelCompatibleDataUrl } from './imageHelpers';
+import {
+  applyInkSaverFilterToDataUrl,
+  ensureExcelCompatibleDataUrl,
+} from './imageHelpers';
 import { getSectionRowsForRender } from './mergeHelpers';
+import { getZoneGroupVisualStyle } from './reportColors';
 
 const EMU_PER_PX = 9525;
 
@@ -44,19 +67,68 @@ const BW_WHITE_FILL: ExcelJS.Fill = {
   fgColor: { argb: 'FFFFFFFF' },
 };
 
-// Sheet 2 A4 Landscape grid: 6 columns summing to ~1080 px (printable A4 landscape width)
-const SHEET2_COL_WIDTHS = [14, 24, 36, 24, 24, 28];
-const SHEET2_COL_WIDTHS_PX = [103, 173, 257, 173, 173, 201];
-const SHEET2_PHOTO_ROW_HEIGHT_PT = 150; // 3 merged rows * 150pt = 450pt (600px, ~80% of A4 page)
-const SHEET2_PHOTO_ROW_HEIGHT_PX = (SHEET2_PHOTO_ROW_HEIGHT_PT * 96) / 72; // 200px
+const PRIORITY_ROW_FILL: ExcelJS.Fill = {
+  type: 'pattern',
+  pattern: 'solid',
+  fgColor: { argb: 'FFFFF1F2' },
+};
+
+export interface Dt2Sheet2Geometry {
+  orientation: Dt2PhotoOrientation;
+  colWidths: number[];
+  colWidthsPx: number[];
+  photoRowHeightPt: number;
+  photoRowHeightPx: number;
+  canvasWidthPx: number;
+  canvasHeightPx: number;
+}
+
+export function getDt2Sheet2Geometry(
+  orientation: Dt2PhotoOrientation = 'portrait',
+): Dt2Sheet2Geometry {
+  if (orientation === 'landscape') {
+    const colWidths = [14, 24, 36, 24, 24, 28];
+    const colWidthsPx = [103, 173, 257, 173, 173, 201]; // sum = 1080px
+    const photoRowHeightPt = 150;
+    const photoRowHeightPx = (photoRowHeightPt * 96) / 72; // 200px
+    return {
+      orientation: 'landscape',
+      colWidths,
+      colWidthsPx,
+      photoRowHeightPt,
+      photoRowHeightPx,
+      canvasWidthPx: 1080,
+      canvasHeightPx: Math.round(photoRowHeightPx * 3), // 600px
+    };
+  }
+
+  // Default A4 Portrait: 6 columns summing to 760px, 3 photo rows * 195pt = 780px
+  const colWidths = [11.5, 17.5, 24, 16, 16, 20];
+  const colWidthsPx = [85, 125, 170, 115, 115, 150]; // sum = 760px
+  const photoRowHeightPt = 195;
+  const photoRowHeightPx = (photoRowHeightPt * 96) / 72; // 260px
+  return {
+    orientation: 'portrait',
+    colWidths,
+    colWidthsPx,
+    photoRowHeightPt,
+    photoRowHeightPx,
+    canvasWidthPx: 760,
+    canvasHeightPx: Math.round(photoRowHeightPx * 3), // 780px
+  };
+}
+
+// Legacy exports kept for backwards compatibility
 export const DT2_PHOTO_CANVAS_WIDTH_PX = 1080;
-export const DT2_PHOTO_CANVAS_HEIGHT_PX = Math.round(SHEET2_PHOTO_ROW_HEIGHT_PX * 3); // 600px
+export const DT2_PHOTO_CANVAS_HEIGHT_PX = 600;
 
 export interface Dt2FlattenedFinding {
-  index: number; // 1-based
+  index: number; // 1-based Sheet 1 order
   code: string; // e.g. '#01'
+  sheet2Page: number; // 1-based Sheet 2 printed page order (clustered globally by Area when enabled)
   sectionTitle: string;
   row: FindingRow;
+  zoneGroup: ZoneGroupClassification;
   cardStartRow: number; // 1-based row on Sheet 2
 }
 
@@ -114,7 +186,6 @@ export function computeDt2PhotoPlacements(
   }
 
   if (count === 2) {
-    // Candidate A: 2 side-by-side
     const sideSlotW = (innerW - gapPx) / 2;
     const sideBoxes = imgs.map((im) => fitBox(im, sideSlotW, innerH));
     const sideTotalW = sideBoxes[0].width + gapPx + sideBoxes[1].width;
@@ -131,7 +202,6 @@ export function computeDt2PhotoPlacements(
       return p;
     });
 
-    // Candidate B: 2 stacked vertically (better for wide panoramic photos)
     const stackSlotH = (innerH - gapPx) / 2;
     const stackBoxes = imgs.map((im) => fitBox(im, innerW, stackSlotH));
     const stackTotalH = stackBoxes[0].height + gapPx + stackBoxes[1].height;
@@ -170,7 +240,6 @@ export function computeDt2PhotoPlacements(
     return p;
   });
 
-  // Candidate 2-top + 1-bottom
   const topSlotW = (innerW - gapPx) / 2;
   const halfH = (innerH - gapPx) / 2;
   const topBoxes = [fitBox(imgs[0], topSlotW, halfH), fitBox(imgs[1], topSlotW, halfH)];
@@ -207,8 +276,37 @@ export function computeDt2PhotoPlacements(
     : row3Placements;
 }
 
-export function flattenDraftFindingsForDt2(draft: InspectionReportDraft): Dt2FlattenedFinding[] {
+export function computeDt2AreaMergeSpans(
+  rows: FindingRow[],
+): Array<{ areaSpan: number }> {
+  const spans = rows.map(() => ({ areaSpan: 1 }));
+  let i = 0;
+  while (i < rows.length) {
+    const areaKey = rows[i].area.trim().toLowerCase();
+    if (!areaKey) {
+      i += 1;
+      continue;
+    }
+    let j = i + 1;
+    while (j < rows.length && rows[j].area.trim().toLowerCase() === areaKey) {
+      j += 1;
+    }
+    const span = j - i;
+    spans[i] = { areaSpan: span };
+    for (let k = i + 1; k < j; k += 1) {
+      spans[k] = { areaSpan: 0 };
+    }
+    i = j;
+  }
+  return spans;
+}
+
+export function flattenDraftFindingsForDt2(
+  draft: InspectionReportDraft,
+  rowsPerCard = 6,
+): Dt2FlattenedFinding[] {
   const useGroupByArea = draft.groupByAreaInExport ?? true;
+  const sheet2OrderMode = getEffectiveDt2Sheet2OrderMode(draft);
   const result: Dt2FlattenedFinding[] = [];
   let idx = 1;
 
@@ -218,26 +316,72 @@ export function flattenDraftFindingsForDt2(draft: InspectionReportDraft): Dt2Fla
     for (const row of renderRows) {
       result.push({
         index: idx,
-        code: `#${String(idx).padStart(2, '0')}`,
+        code: String(idx).padStart(2, '0'),
+        sheet2Page: idx,
         sectionTitle,
         row,
-        cardStartRow: 1 + (idx - 1) * 6,
+        zoneGroup: classifyAreaZoneGroup(row.area, draft.factoryId),
+        cardStartRow: 1 + (idx - 1) * rowsPerCard,
       });
       idx += 1;
+    }
+  }
+
+  if (sheet2OrderMode === 'auto_area' && result.length > 1) {
+    // Cluster all A4 photo pages globally by Area across sections (grouped by Zone Group order)
+    // so printed sheets for each Khu vực stay consecutive for easy hand-off to supervisors.
+    const areaBuckets = new Map<string, Dt2FlattenedFinding[]>();
+    for (const item of result) {
+      const key = item.row.area.trim().toLowerCase();
+      const bucket = areaBuckets.get(key) ?? [];
+      bucket.push(item);
+      areaBuckets.set(key, bucket);
+    }
+
+    const sortedKeys = Array.from(areaBuckets.keys()).sort((a, b) => {
+      if (a === '' && b !== '') return 1;
+      if (b === '' && a !== '') return -1;
+      const firstA = areaBuckets.get(a)![0];
+      const firstB = areaBuckets.get(b)![0];
+      if (firstA.zoneGroup.sortOrder !== firstB.zoneGroup.sortOrder) {
+        return firstA.zoneGroup.sortOrder - firstB.zoneGroup.sortOrder;
+      }
+      return firstA.index - firstB.index;
+    });
+
+    let pageNum = 1;
+    for (const key of sortedKeys) {
+      const bucket = areaBuckets.get(key)!;
+      for (const item of bucket) {
+        item.sheet2Page = pageNum;
+        item.cardStartRow = 1 + (pageNum - 1) * rowsPerCard;
+        pageNum += 1;
+      }
     }
   }
 
   return result;
 }
 
-function resolveSheet2Anchor(xPx: number, yPx: number, photoStartRow1Based: number) {
+export function orderDt2FindingsForSheet2(
+  flattened: Dt2FlattenedFinding[],
+): Dt2FlattenedFinding[] {
+  return [...flattened].sort((a, b) => a.sheet2Page - b.sheet2Page);
+}
+
+export function resolveDt2Sheet2Anchor(
+  xPx: number,
+  yPx: number,
+  photoStartRow1Based: number,
+  geometry: Dt2Sheet2Geometry,
+) {
   let accX = 0;
   let nativeCol = 0;
   let nativeColOffPx = xPx;
 
-  for (let c = 0; c < SHEET2_COL_WIDTHS_PX.length; c += 1) {
-    const w = SHEET2_COL_WIDTHS_PX[c];
-    if (xPx < accX + w || c === SHEET2_COL_WIDTHS_PX.length - 1) {
+  for (let c = 0; c < geometry.colWidthsPx.length; c += 1) {
+    const w = geometry.colWidthsPx[c];
+    if (xPx < accX + w || c === geometry.colWidthsPx.length - 1) {
       nativeCol = c;
       nativeColOffPx = Math.max(0, xPx - accX);
       break;
@@ -245,9 +389,9 @@ function resolveSheet2Anchor(xPx: number, yPx: number, photoStartRow1Based: numb
     accX += w;
   }
 
-  const rowOffsetIdx = Math.min(2, Math.max(0, Math.floor(yPx / SHEET2_PHOTO_ROW_HEIGHT_PX)));
+  const rowOffsetIdx = Math.min(2, Math.max(0, Math.floor(yPx / geometry.photoRowHeightPx)));
   const nativeRow = photoStartRow1Based - 1 + rowOffsetIdx;
-  const nativeRowOffPx = Math.max(0, yPx - rowOffsetIdx * SHEET2_PHOTO_ROW_HEIGHT_PX);
+  const nativeRowOffPx = Math.max(0, yPx - rowOffsetIdx * geometry.photoRowHeightPx);
 
   return {
     nativeCol,
@@ -257,13 +401,14 @@ function resolveSheet2Anchor(xPx: number, yPx: number, photoStartRow1Based: numb
   };
 }
 
-function estimateIssueTextRowHeightPt(details: string): number {
+function estimateIssueTextRowHeightPt(details: string, isPortrait: boolean): number {
   const trimmed = details.trim();
   if (!trimmed) return 32;
+  const charsPerLine = isPortrait ? 76 : 108;
   const lines = trimmed
     .split(/\r?\n/)
-    .reduce((sum, p) => sum + Math.max(1, Math.ceil(p.trim().length / 108)), 0);
-  return Math.min(82, Math.max(32, lines * 18 + 12));
+    .reduce((sum, p) => sum + Math.max(1, Math.ceil(p.trim().length / charsPerLine)), 0);
+  return Math.min(86, Math.max(32, lines * 18 + 12));
 }
 
 export async function buildDt2FieldWorkbook(
@@ -286,12 +431,17 @@ export async function buildDt2FieldWorkbook(
   const factoryLabel = getFactoryOption(draft.factoryId).label;
   const formattedDate = formatIsoToDdMmYyyy(draft.inspectionDateIso);
   const sheetTabDate = formatIsoToSheetTabName(draft.inspectionDateIso);
-  const flattened = flattenDraftFindingsForDt2(draft);
+  const orientation = getEffectiveDt2PhotoOrientation(draft);
+  const geometry = getDt2Sheet2Geometry(orientation);
+  const useInkSaver = Boolean(draft.dt2InkSaverImages);
+
+  const flattened = flattenDraftFindingsForDt2(draft, 6);
+  const sheet2Items = orderDt2FindingsForSheet2(flattened);
   const totalIssues = flattened.length;
   const totalPhotos = flattened.reduce((acc, item) => acc + item.row.images.length, 0);
 
   // =========================================================================
-  // SHEET 1: Tóm tắt (1-Page B&W Executive Walk-around Summary)
+  // SHEET 1: Tóm tắt (Walk-around Summary with Zone Group Color Coding)
   // =========================================================================
   const summarySheetName = `${sheetTabDate} - Tóm tắt`;
   const photoSheetName = 'Ảnh hiện trường';
@@ -318,27 +468,25 @@ export async function buildDt2FieldWorkbook(
     },
   });
 
-  ws1.getColumn(1).width = 8.5; // A: Mã (#01)
-  ws1.getColumn(2).width = 20.0; // B: Khu vực
+  ws1.getColumn(1).width = 7.5; // A: Mã (01, 02)
+  ws1.getColumn(2).width = 22.0; // B: Khu vực (merged + color-coded)
   ws1.getColumn(3).width = 14.0; // C: Phân loại
-  ws1.getColumn(4).width = 45.0; // D: Chi tiết vấn đề
-  ws1.getColumn(5).width = 16.0; // E: Người thực hiện
-  ws1.getColumn(6).width = 14.0; // F: Ngày hoàn thành
-  ws1.getColumn(7).width = 15.0; // G: Trang ảnh
-  ws1.getColumn(8).width = 26.0; // H: Xác nhận tại chỗ / Ghi chú
+  ws1.getColumn(4).width = 44.0; // D: Chi tiết
+  ws1.getColumn(5).width = 10.0; // E: Ảnh (Trang 1, Trang 2...)
+  ws1.getColumn(6).width = 56.0; // F: Ghi chú & trạng thái hoàn thành
 
   // Row 1: Title
-  ws1.mergeCells('A1:H1');
+  ws1.mergeCells('A1:F1');
   const ws1Title = ws1.getRow(1);
   ws1Title.height = 28;
-  for (let c = 1; c <= 8; c += 1) {
+  for (let c = 1; c <= 6; c += 1) {
     const cell = ws1Title.getCell(c);
     cell.border = THIN_BLACK_BORDER;
     cell.fill = BW_HEADER_FILL;
     cell.font = { ...boldFont, size: 14 };
     cell.alignment = { horizontal: 'center', vertical: 'middle' };
   }
-  ws1Title.getCell(1).value = 'BÁO CÁO KIỂM TRA NHÀ XƯỞNG — BẢNG TÓM TẮT HIỆN TRƯỜNG';
+  ws1Title.getCell(1).value = 'BÁO CÁO KIỂM TRA NHÀ XƯỞNG — BẢNG TÓM TẮT';
 
   // Row 2: Metadata
   const ws1Meta = ws1.getRow(2);
@@ -348,11 +496,9 @@ export async function buildDt2FieldWorkbook(
   ws1.mergeCells('C2:D2');
   ws1Meta.getCell(3).value = `Nhà máy: ${factoryLabel}`;
   ws1.mergeCells('E2:F2');
-  ws1Meta.getCell(5).value = `Tổng hợp: ${totalIssues} vấn đề · ${totalPhotos} ảnh`;
-  ws1.mergeCells('G2:H2');
-  ws1Meta.getCell(7).value = 'Người đi kiểm tra: ..........................................';
+  ws1Meta.getCell(5).value = `Tổng hợp: ${totalIssues} hạng mục · ${totalPhotos} ảnh · Khổ ảnh: ${orientation === 'portrait' ? 'A4 Dọc' : 'A4 Ngang'}`;
 
-  for (let c = 1; c <= 8; c += 1) {
+  for (let c = 1; c <= 6; c += 1) {
     const cell = ws1Meta.getCell(c);
     cell.border = THIN_BLACK_BORDER;
     cell.fill = BW_WHITE_FILL;
@@ -360,45 +506,53 @@ export async function buildDt2FieldWorkbook(
     cell.alignment = { horizontal: c === 1 || c === 2 ? 'center' : 'left', vertical: 'middle' };
   }
 
-  // Row 3: Quick Area Distribution Summary ("Big Picture" at a glance)
+  // Row 3: Zone Group Color Legend & Area Distribution
+  const zoneGroupCounts = new Map<string, number>();
   const areaCounts = new Map<string, number>();
   for (const item of flattened) {
+    zoneGroupCounts.set(item.zoneGroup.id, (zoneGroupCounts.get(item.zoneGroup.id) ?? 0) + 1);
     const key = item.row.area.trim() || 'Chưa phân khu vực';
     areaCounts.set(key, (areaCounts.get(key) ?? 0) + 1);
   }
+
+  const ws1AreaRow = ws1.getRow(3);
+  ws1AreaRow.height = 24;
+  for (let idx = 0; idx < ALL_SEMANTIC_ZONE_GROUPS.length; idx += 1) {
+    const grp = ALL_SEMANTIC_ZONE_GROUPS[idx];
+    const zStyle = getZoneGroupVisualStyle(grp.id);
+    const count = zoneGroupCounts.get(grp.id) ?? 0;
+    const cell = ws1AreaRow.getCell(idx + 1);
+    cell.value = `${grp.shortLabel}${count > 0 ? ` (${count})` : ''}`;
+    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: zStyle.argbBg } };
+    cell.font = { ...boldFont, size: 9.5, color: { argb: zStyle.argbText } };
+    cell.border = THIN_BLACK_BORDER;
+    cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+  }
   const areaSummaryText =
     areaCounts.size > 0
-      ? `Phân bổ theo khu vực: ${Array.from(areaCounts.entries())
+      ? `Khu vực: ${Array.from(areaCounts.entries())
           .map(([k, v]) => `${k} (${v})`)
-          .join('  ·  ')}`
+          .join(' · ')}`
       : 'Phân bổ theo khu vực: (Chưa có dữ liệu)';
-
-  ws1.mergeCells('A3:H3');
-  const ws1AreaRow = ws1.getRow(3);
-  ws1AreaRow.height = areaSummaryText.length > 110 ? 30 : 21;
-  for (let c = 1; c <= 8; c += 1) {
-    const cell = ws1AreaRow.getCell(c);
-    cell.border = THIN_BLACK_BORDER;
-    cell.fill = BW_WHITE_FILL;
-    cell.font = { ...baseFont, size: 10.5, italic: true };
-    cell.alignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
-  }
-  ws1AreaRow.getCell(1).value = areaSummaryText;
+  const areaCellF3 = ws1AreaRow.getCell(6);
+  areaCellF3.border = THIN_BLACK_BORDER;
+  areaCellF3.fill = BW_WHITE_FILL;
+  areaCellF3.font = { ...baseFont, size: 9.5, italic: true };
+  areaCellF3.alignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
+  areaCellF3.value = areaSummaryText;
 
   // Row 4: Table Headers
   const ws1Headers = [
     'Mã',
     'Khu vực',
     'Phân loại',
-    'Chi tiết',
-    'Người thực hiện',
-    'Ngày hoàn thành',
-    'Trang ảnh',
-    'Kiểm tra tại chỗ / Ghi chú',
+    'Miêu tả',
+    'Ảnh',
+    'Ghi chú',
   ];
   const ws1HeaderRow = ws1.getRow(4);
   ws1HeaderRow.height = 24;
-  for (let c = 1; c <= 8; c += 1) {
+  for (let c = 1; c <= 6; c += 1) {
     const cell = ws1HeaderRow.getCell(c);
     cell.value = ws1Headers[c - 1];
     cell.border = THIN_BLACK_BORDER;
@@ -414,10 +568,10 @@ export async function buildDt2FieldWorkbook(
 
   for (const section of draft.sections) {
     const secTitle = section.title.trim() || 'LỖI MỚI';
-    ws1.mergeCells(`A${ws1RowNum}:H${ws1RowNum}`);
+    ws1.mergeCells(`A${ws1RowNum}:F${ws1RowNum}`);
     const secRow = ws1.getRow(ws1RowNum);
     secRow.height = 21;
-    for (let c = 1; c <= 8; c += 1) {
+    for (let c = 1; c <= 6; c += 1) {
       const cell = secRow.getCell(c);
       cell.border = THIN_BLACK_BORDER;
       cell.fill = BW_BADGE_FILL;
@@ -429,70 +583,102 @@ export async function buildDt2FieldWorkbook(
 
     const renderRows = getSectionRowsForRender(section.rows, useGroupByArea);
     if (renderRows.length === 0) {
-      ws1.mergeCells(`A${ws1RowNum}:H${ws1RowNum}`);
+      ws1.mergeCells(`A${ws1RowNum}:F${ws1RowNum}`);
       const emptyRow = ws1.getRow(ws1RowNum);
-      emptyRow.height = 22;
-      for (let c = 1; c <= 8; c += 1) {
+      emptyRow.height = 24;
+      for (let c = 1; c <= 6; c += 1) {
         const cell = emptyRow.getCell(c);
         cell.border = THIN_BLACK_BORDER;
         cell.fill = BW_WHITE_FILL;
         cell.font = { ...baseFont, italic: true };
         cell.alignment = { horizontal: 'center', vertical: 'middle' };
       }
-      emptyRow.getCell(1).value = '(Chưa có dòng lỗi nào trong mục này)';
+      emptyRow.getCell(1).value = '(Chưa có hạng mục nào trong mục này)';
       ws1RowNum += 1;
       continue;
     }
 
-    for (const r of renderRows) {
+    const areaMergeSpans = computeDt2AreaMergeSpans(renderRows);
+    const sectionStartRowNum = ws1RowNum;
+
+    for (let rIdx = 0; rIdx < renderRows.length; rIdx += 1) {
+      const r = renderRows[rIdx];
       const item = flattened[globalIdx];
       globalIdx += 1;
       const row = ws1.getRow(ws1RowNum);
-      const detailLines = Math.max(1, Math.ceil((r.details.trim().length || 1) / 42));
-      const noteLines = Math.max(1, Math.ceil((r.notes.trim().length || 1) / 24));
-      row.height = Math.max(24, Math.max(detailLines, noteLines) * 16 + 8);
+      const detailLines = Math.max(1, Math.ceil((r.details.trim().length || 1) / 40));
+      const noteLines = Math.max(1, Math.ceil((r.notes.trim().length || 1) / 48));
+      // Generous vertical space (>= 50pt) for legible oversized checkboxes and handwritten notes
+      row.height = Math.max(50, Math.max(detailLines, noteLines + 1) * 16 + 14);
+
+      const zoneStyle = getZoneGroupVisualStyle(item.zoneGroup.id);
+      const hasArea = Boolean(r.area.trim());
 
       row.getCell(1).value = item.code;
       row.getCell(2).value = r.area;
       row.getCell(3).value = r.category;
       row.getCell(4).value = r.details;
-      row.getCell(5).value = r.owner;
-      row.getCell(6).value = r.dueDate;
-      row.getCell(7).value = {
-        text: `Trang ${item.index} (${r.images.length} ảnh) →`,
+      row.getCell(5).value = {
+        text: `Trang ${item.sheet2Page}`,
         hyperlink: `#'${photoSheetName}'!A${item.cardStartRow}`,
       };
-      row.getCell(8).value = r.notes.trim() ? `[  ] Đạt · ${r.notes.trim()}` : '[  ] Đạt   |   [  ] Chưa';
+      const checkboxRichParts: ExcelJS.RichText[] = [
+        { font: { name: 'Segoe UI Symbol', size: 15, bold: true, color: { argb: 'FF000000' } }, text: '☐' },
+        { font: { ...boldFont, size: 10.5 }, text: ' Đã hoàn thành      ' },
+        { font: { name: 'Segoe UI Symbol', size: 15, bold: true, color: { argb: 'FF000000' } }, text: '☐' },
+        { font: { ...boldFont, size: 10.5 }, text: ' Chưa hoàn thành' },
+      ];
+      if (r.notes.trim()) {
+        checkboxRichParts.push({
+          font: baseFont,
+          text: `\nGhi chú: ${r.notes.trim()}`,
+        });
+      }
+      row.getCell(6).value = { richText: checkboxRichParts };
 
-      for (let c = 1; c <= 8; c += 1) {
+      for (let c = 1; c <= 6; c += 1) {
         const cell = row.getCell(c);
         cell.border = THIN_BLACK_BORDER;
-        cell.fill = BW_WHITE_FILL;
-        cell.font =
-          c === 1 || c === 2
-            ? boldFont
-            : c === 7
-              ? { ...baseFont, underline: true }
-              : baseFont;
+        if (c === 2 && hasArea) {
+          cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: zoneStyle.argbBg } };
+          cell.font = { ...boldFont, color: { argb: zoneStyle.argbText } };
+        } else {
+          cell.fill = BW_WHITE_FILL;
+          cell.font =
+            c === 1
+              ? boldFont
+              : c === 5
+                ? { ...baseFont, size: 10, bold: true, underline: true, color: { argb: 'FF1D4ED8' } }
+                : baseFont;
+        }
         cell.alignment = {
-          horizontal: c === 4 || c === 8 ? 'left' : 'center',
-          vertical: 'middle',
+          horizontal: c === 4 || c === 6 ? 'left' : 'center',
+          vertical: c === 6 ? 'top' : 'middle',
           wrapText: true,
         };
       }
 
       ws1RowNum += 1;
     }
+
+    // Merge consecutive Khu vực cells with the same name
+    for (let rIdx = 0; rIdx < renderRows.length; rIdx += 1) {
+      const span = areaMergeSpans[rIdx].areaSpan;
+      if (span > 1) {
+        const topRow = sectionStartRowNum + rIdx;
+        ws1.mergeCells(`B${topRow}:B${topRow + span - 1}`);
+      }
+    }
   }
 
   // =========================================================================
-  // SHEET 2: Ảnh hiện trường (1 Finding = 1 Dedicated A4 Landscape Page, ~80% Photo)
+  // SHEET 2: Ảnh hiện trường (1 Finding = 1 Dedicated A4 Page, Portrait default)
   // =========================================================================
   const ws2 = wb.addWorksheet(photoSheetName, {
     views: [{ showGridLines: true }],
     pageSetup: {
       paperSize: 9, // A4
-      orientation: 'landscape',
+      orientation: geometry.orientation,
       fitToPage: true,
       fitToWidth: 1,
       fitToHeight: 0,
@@ -510,11 +696,11 @@ export async function buildDt2FieldWorkbook(
     },
   });
 
-  for (let c = 0; c < SHEET2_COL_WIDTHS.length; c += 1) {
-    ws2.getColumn(c + 1).width = SHEET2_COL_WIDTHS[c];
+  for (let c = 0; c < geometry.colWidths.length; c += 1) {
+    ws2.getColumn(c + 1).width = geometry.colWidths[c];
   }
 
-  if (flattened.length === 0) {
+  if (sheet2Items.length === 0) {
     ws2.mergeCells('A1:F6');
     const emptyCell = ws2.getCell('A1');
     emptyCell.value = 'Chưa có lỗi nào để hiển thị trang ảnh hiện trường.';
@@ -522,8 +708,9 @@ export async function buildDt2FieldWorkbook(
     emptyCell.alignment = { horizontal: 'center', vertical: 'middle' };
     emptyCell.border = THIN_BLACK_BORDER;
   } else {
-    for (let i = 0; i < flattened.length; i += 1) {
-      const item = flattened[i];
+    for (let i = 0; i < sheet2Items.length; i += 1) {
+      const item = sheet2Items[i];
+      const zoneStyle = getZoneGroupVisualStyle(item.zoneGroup.id);
       const rStart = item.cardStartRow;
       const rMeta = rStart;
       const rDetails = rStart + 1;
@@ -532,37 +719,52 @@ export async function buildDt2FieldWorkbook(
       const rPhoto3 = rStart + 4;
       const rFooter = rStart + 5;
 
-      // Row 1: Compact Identity Header Strip
+      // Row 1: Identity Header Strip — Mã on top-left, Page Number on top-right flip corner
+      ws2.mergeCells(`C${rMeta}:D${rMeta}`);
       const metaRow = ws2.getRow(rMeta);
-      metaRow.height = 25;
-      metaRow.getCell(1).value = `${item.code} / ${String(totalIssues).padStart(2, '0')}`;
+      metaRow.height = orientation === 'portrait' ? 30 : 27;
+      metaRow.getCell(1).value = `Mã ${item.code}`;
       metaRow.getCell(2).value = `Mục: ${item.sectionTitle}`;
-      metaRow.getCell(3).value = `KHU VỰC: ${item.row.area.trim() || '(Chưa chọn)'}`;
-      metaRow.getCell(4).value = `Loại: ${item.row.category.trim() || '—'}`;
-      metaRow.getCell(5).value = `Phụ trách: ${item.row.owner.trim() || '............'}`;
-      metaRow.getCell(6).value = `Hạn: ${item.row.dueDate.trim() || '.../...'} · ${formattedDate}`;
+      metaRow.getCell(3).value = `KHU VỰC: ${item.row.area.trim() || '—'}`;
+      metaRow.getCell(5).value = `${item.row.category.trim() || '—'} · ${formattedDate}`;
+      metaRow.getCell(6).value = `Trang ${item.sheet2Page} / ${totalIssues}`;
 
       for (let c = 1; c <= 6; c += 1) {
         const cell = metaRow.getCell(c);
-        cell.fill = c === 1 ? BW_BADGE_FILL : BW_HEADER_FILL;
+        if ((c === 3 || c === 4) && item.row.area.trim()) {
+          cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: zoneStyle.argbBg } };
+          cell.font = { ...boldFont, size: 11, color: { argb: zoneStyle.argbText } };
+        } else {
+          cell.fill = c === 1 || c === 6 ? BW_BADGE_FILL : BW_HEADER_FILL;
+          cell.font =
+            c === 6
+              ? { ...boldFont, size: orientation === 'portrait' ? 12.5 : 13 }
+              : c === 1
+                ? { ...boldFont, size: 11.5 }
+                : c <= 4
+                  ? boldFont
+                  : { ...baseFont, size: 10 };
+        }
         cell.border = {
           top: MEDIUM_BLACK_BORDER_SIDE,
           left: THIN_BLACK_BORDER_SIDE,
           bottom: THIN_BLACK_BORDER_SIDE,
           right: THIN_BLACK_BORDER_SIDE,
         };
-        cell.font = c === 1 ? { ...boldFont, size: 13 } : c <= 4 ? boldFont : { ...baseFont, size: 10.5 };
         cell.alignment = {
-          horizontal: c === 1 || c === 4 || c === 6 ? 'center' : 'left',
+          horizontal: c === 1 || c === 5 || c === 6 ? 'center' : 'left',
           vertical: 'middle',
           wrapText: true,
         };
       }
 
-      // Row 2: Issue Description Strip (A:F merged)
+      // Row 2: Description Strip (A:F merged)
       ws2.mergeCells(`A${rDetails}:F${rDetails}`);
       const detailsRow = ws2.getRow(rDetails);
-      detailsRow.height = estimateIssueTextRowHeightPt(item.row.details);
+      detailsRow.height = estimateIssueTextRowHeightPt(
+        item.row.details,
+        orientation === 'portrait',
+      );
       for (let c = 1; c <= 6; c += 1) {
         const cell = detailsRow.getCell(c);
         cell.fill = BW_WHITE_FILL;
@@ -571,18 +773,18 @@ export async function buildDt2FieldWorkbook(
       }
       detailsRow.getCell(1).value = {
         richText: [
-          { font: { ...boldFont, size: 12 }, text: 'VẤN ĐỀ: ' },
+          { font: { ...boldFont, size: 11.5 }, text: 'MIÊU TẢ: ' },
           {
-            font: { ...baseFont, size: 12.5, bold: true },
-            text: item.row.details.trim() || '(Chưa nhập mô tả chi tiết)',
+            font: { ...baseFont, size: 12, bold: true },
+            text: item.row.details.trim() || '—',
           },
         ],
       };
 
-      // Rows 3-5: 80% A4 Hero Photo Zone (3 merged rows * 150pt = 450pt / 600px)
+      // Rows 3-5: 80% A4 Hero Photo Zone
       for (const rNum of [rPhoto1, rPhoto2, rPhoto3]) {
         const pRow = ws2.getRow(rNum);
-        pRow.height = SHEET2_PHOTO_ROW_HEIGHT_PT;
+        pRow.height = geometry.photoRowHeightPt;
         for (let c = 1; c <= 6; c += 1) {
           const cell = pRow.getCell(c);
           cell.fill = BW_WHITE_FILL;
@@ -593,20 +795,23 @@ export async function buildDt2FieldWorkbook(
 
       const photoCell = ws2.getCell(`A${rPhoto1}`);
       if (item.row.images.length === 0) {
-        photoCell.value =
-          '(Chưa có ảnh hiện trường — Dùng khung trắng này để vẽ sơ đồ hoặc ghi chú trực tiếp khi đi kiểm tra)';
+        photoCell.value = '(Không có ảnh đính kèm)';
         photoCell.font = { ...baseFont, size: 12, italic: true, color: { argb: 'FF64748B' } };
         photoCell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
       } else {
         const placements = computeDt2PhotoPlacements(
           item.row.images,
-          DT2_PHOTO_CANVAS_WIDTH_PX,
-          DT2_PHOTO_CANVAS_HEIGHT_PX,
+          geometry.canvasWidthPx,
+          geometry.canvasHeightPx,
           14,
           12,
         );
         const compatible = await Promise.all(
-          placements.map((p) => ensureExcelCompatibleDataUrl(p.image.dataUrl)),
+          placements.map((p) =>
+            useInkSaver
+              ? applyInkSaverFilterToDataUrl(p.image.dataUrl)
+              : ensureExcelCompatibleDataUrl(p.image.dataUrl),
+          ),
         );
 
         for (let pIdx = 0; pIdx < placements.length; pIdx += 1) {
@@ -616,7 +821,7 @@ export async function buildDt2FieldWorkbook(
             base64: safe.dataUrl,
             extension: safe.extension,
           });
-          const tl = resolveSheet2Anchor(pl.x, pl.y, rPhoto1);
+          const tl = resolveDt2Sheet2Anchor(pl.x, pl.y, rPhoto1, geometry);
           ws2.addImage(imageId, {
             tl,
             ext: { width: pl.width, height: pl.height },
@@ -625,11 +830,10 @@ export async function buildDt2FieldWorkbook(
         }
       }
 
-      // Row 6: Field Markup & Sign-off Box
-      ws2.mergeCells(`A${rFooter}:D${rFooter}`);
-      ws2.mergeCells(`E${rFooter}:F${rFooter}`);
+      // Row 6: Full-width Notes Box with oversized easy-to-tick checkboxes
+      ws2.mergeCells(`A${rFooter}:F${rFooter}`);
       const footerRow = ws2.getRow(rFooter);
-      footerRow.height = 44;
+      footerRow.height = orientation === 'portrait' ? 74 : 66;
 
       for (let c = 1; c <= 6; c += 1) {
         const cell = footerRow.getCell(c);
@@ -646,7 +850,22 @@ export async function buildDt2FieldWorkbook(
       notesCell.alignment = { horizontal: 'left', vertical: 'top', wrapText: true };
       notesCell.value = {
         richText: [
-          { font: { ...boldFont, size: 10.5 }, text: 'Ghi chú hiện trường / Khoanh vùng xử lý: ' },
+          {
+            font: { name: 'Segoe UI Symbol', size: 17, bold: true, color: { argb: 'FF000000' } },
+            text: '☐',
+          },
+          {
+            font: { ...boldFont, size: 11 },
+            text: ' Đã hoàn thành       ',
+          },
+          {
+            font: { name: 'Segoe UI Symbol', size: 17, bold: true, color: { argb: 'FF000000' } },
+            text: '☐',
+          },
+          {
+            font: { ...boldFont, size: 11 },
+            text: ' Chưa hoàn thành       |       Ghi chú: ',
+          },
           {
             font: { ...baseFont, size: 11 },
             text: item.row.notes.trim() || '',
@@ -654,20 +873,14 @@ export async function buildDt2FieldWorkbook(
         ],
       };
 
-      const signCell = footerRow.getCell(5);
-      signCell.alignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
-      signCell.font = { ...boldFont, size: 10.5 };
-      signCell.value = '[  ] Đạt (Đã xử lý)    [  ] Chưa đạt\nNgười kiểm tra / Ký: .......................';
-
-      // Explicit A4 page break after each finding card (except the last)
-      if (i < flattened.length - 1) {
+      if (i < sheet2Items.length - 1) {
         footerRow.addPageBreak();
       }
     }
   }
 
   // =========================================================================
-  // SHEET 3: Lỗi khắc phục khi kiểm tra (B&W Ink-Saver Edition)
+  // SHEET 3: Lỗi khắc phục khi kiểm tra (Filtered + Pinned @ Pre-Audit Priority)
   // =========================================================================
   const ws3 = wb.addWorksheet('Lỗi khắc phục khi kiểm tra', {
     views: [{ state: 'frozen', ySplit: 2, showGridLines: true }],
@@ -688,12 +901,12 @@ export async function buildDt2FieldWorkbook(
     },
   });
 
-  ws3.getColumn(1).width = 15.0;
+  ws3.getColumn(1).width = 16.0;
   ws3.getColumn(2).width = 19.0;
-  ws3.getColumn(3).width = 40.0;
+  ws3.getColumn(3).width = 42.0;
   ws3.getColumn(4).width = 16.0;
   ws3.getColumn(5).width = 15.0;
-  ws3.getColumn(6).width = 26.0;
+  ws3.getColumn(6).width = 25.0;
   ws3.getColumn(7).width = 22.0;
 
   ws3.mergeCells('A1:G1');
@@ -732,34 +945,68 @@ export async function buildDt2FieldWorkbook(
     cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
   }
 
+  const exportChecklist = prepareChecklistItemsForExport(draft.checklist);
   let ws3RowIdx = 3;
-  for (const item of draft.checklist) {
-    const row = ws3.getRow(ws3RowIdx);
-    row.getCell(1).value = item.category;
-    row.getCell(2).value = item.area;
-    row.getCell(3).value = item.details;
-    row.getCell(4).value = item.owner;
-    row.getCell(5).value = item.dueDate;
-    row.getCell(6).value = item.imageNote;
-    row.getCell(7).value = item.notes;
 
-    const maxChars = Math.max(item.details.length, item.area.length);
-    const estLines = Math.max(1, Math.ceil(maxChars / 40));
-    row.height = Math.max(22, estLines * 17 + 6);
-
+  if (exportChecklist.length === 0) {
+    ws3.mergeCells('A3:G3');
+    const emptyRow = ws3.getRow(3);
+    emptyRow.height = 28;
     for (let c = 1; c <= 7; c += 1) {
-      const cell = row.getCell(c);
-      cell.font = c === 1 ? boldFont : baseFont;
-      cell.fill = BW_WHITE_FILL;
+      const cell = emptyRow.getCell(c);
       cell.border = THIN_BLACK_BORDER;
-      cell.alignment = {
-        horizontal: c === 3 || c === 6 ? 'left' : 'center',
-        vertical: 'middle',
-        wrapText: true,
-      };
+      cell.fill = BW_WHITE_FILL;
+      cell.font = { ...baseFont, italic: true };
+      cell.alignment = { horizontal: 'center', vertical: 'middle' };
     }
+    emptyRow.getCell(1).value =
+      '(Chưa chọn mục nào trong danh sách "Lỗi khắc phục khi kiểm tra" để đưa vào báo cáo)';
+  } else {
+    for (const entry of exportChecklist) {
+      const { item, resolvedCategory, isPreAuditPriority } = entry;
+      const row = ws3.getRow(ws3RowIdx);
+      row.getCell(1).value = resolvedCategory || item.category;
+      row.getCell(2).value = item.area;
+      row.getCell(3).value = isPreAuditPriority
+        ? {
+            richText: [
+              {
+                font: { ...boldFont, color: { argb: 'FFB91C1C' } },
+                text: `${PRE_AUDIT_BADGE_TEXT} `,
+              },
+              {
+                font: boldFont,
+                text: item.details,
+              },
+            ],
+          }
+        : item.details;
+      row.getCell(4).value = item.owner;
+      row.getCell(5).value = item.dueDate;
+      row.getCell(6).value = item.imageNote;
+      row.getCell(7).value = item.notes;
 
-    ws3RowIdx += 1;
+      const maxChars = Math.max(
+        item.details.length + (isPreAuditPriority ? PRE_AUDIT_BADGE_TEXT.length + 2 : 0),
+        item.area.length,
+      );
+      const estLines = Math.max(1, Math.ceil(maxChars / 40));
+      row.height = Math.max(24, estLines * 17 + 8);
+
+      for (let c = 1; c <= 7; c += 1) {
+        const cell = row.getCell(c);
+        cell.font = c === 1 || isPreAuditPriority ? boldFont : baseFont;
+        cell.fill = isPreAuditPriority ? PRIORITY_ROW_FILL : BW_WHITE_FILL;
+        cell.border = THIN_BLACK_BORDER;
+        cell.alignment = {
+          horizontal: c === 3 || c === 6 ? 'left' : 'center',
+          vertical: 'middle',
+          wrapText: true,
+        };
+      }
+
+      ws3RowIdx += 1;
+    }
   }
 
   const rawBuffer = (await wb.xlsx.writeBuffer()) as ArrayBuffer;

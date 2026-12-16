@@ -948,7 +948,7 @@ export const BulkNotepadImportModal: React.FC<BulkNotepadImportModalProps> = ({
         {/* Footer Actions */}
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2.5 border-t border-slate-200 bg-slate-50 px-3.5 py-2.5 sm:px-5 sm:py-3 dark:border-slate-800 dark:bg-slate-950/60">
           <span className="text-[11px] text-slate-500 sm:text-xs dark:text-slate-400">
-            Dòng có tiền tố <code className="font-mono-tabular font-semibold">@</code> sẽ vào Checklist; sau khi tạo lỗi bạn có thể bấm Cắt trên từng ảnh để khoanh đỏ.
+            Dòng có tiền tố <code className="font-mono-tabular font-semibold">@</code> tự động tick vào báo cáo &amp; ghim <span className="font-semibold text-red-600 dark:text-red-400">[TRƯỚC NGÀY AUDIT]</span>; sau khi tạo lỗi bạn có thể bấm Cắt trên từng ảnh để khoanh đỏ.
           </span>
           <div className="flex w-full items-center gap-2 sm:w-auto">
             <button

@@ -2,10 +2,12 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowUpRight,
   Circle,
+  Contrast,
   Move,
   RotateCcw,
   RotateCw,
   Square,
+  Sun,
   Trash2,
   Undo2,
   X,
@@ -14,6 +16,7 @@ import {
   Check,
 } from 'lucide-react';
 import {
+  applyBrightnessContrastToCanvas,
   blobToDataUrl,
   canvasToJpegBlob,
   encodeCanvasOptimized,
@@ -168,9 +171,14 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
   const [zoom, setZoom] = useState<number>(1);
   const [rotDeg, setRotDeg] = useState<number>(0);
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [brightness, setBrightness] = useState<number>(100);
+  const [contrast, setContrast] = useState<number>(100);
   const [strokeWidth, setStrokeWidth] = useState<number>(3);
   const [shapes, setShapes] = useState<AnnotationShape[]>([]);
   const [activeShape, setActiveShape] = useState<Omit<AnnotationShape, 'id'> | null>(null);
+
+  const isInkSaverPresetActive = brightness === 120 && contrast === 126;
+  const hasToneAdjustment = brightness !== 100 || contrast !== 100;
 
   const pointerStateRef = useRef<{
     isDragging: boolean;
@@ -203,6 +211,8 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
         setZoom(1);
         setRotDeg(0);
         setPan({ x: 0, y: 0 });
+        setBrightness(100);
+        setContrast(100);
         setShapes([]);
         setActiveShape(null);
         setToolModeState(readStoredToolMode());
@@ -311,7 +321,7 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
     );
     ctx.restore();
 
-    // Draw crisp photo inside crop box
+    // Draw crisp photo inside crop box (with brightness & contrast before annotations)
     ctx.save();
     ctx.beginPath();
     ctx.rect(cropRect.x, cropRect.y, cropRect.w, cropRect.h);
@@ -326,6 +336,18 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
       imgEl.naturalHeight * scale,
     );
     ctx.restore();
+
+    if (hasToneAdjustment) {
+      applyBrightnessContrastToCanvas(
+        ctx,
+        cropRect.x * dpr,
+        cropRect.y * dpr,
+        cropRect.w * dpr,
+        cropRect.h * dpr,
+        brightness,
+        contrast,
+      );
+    }
 
     // Rule-of-thirds guides
     ctx.save();
@@ -365,7 +387,7 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
     ctx.restore();
 
     ctx.restore();
-  }, [isOpen, imgEl, cropRect, pan, rotDeg, scale, shapes, activeShape]);
+  }, [isOpen, imgEl, cropRect, pan, rotDeg, scale, shapes, activeShape, brightness, contrast, hasToneAdjustment]);
 
   const getCanvasPoint = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const canvas = canvasRef.current;
@@ -492,6 +514,10 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
     );
     ctx.restore();
 
+    if (hasToneAdjustment) {
+      applyBrightnessContrastToCanvas(ctx, 0, 0, outW, outH, brightness, contrast);
+    }
+
     for (const s of shapes) {
       drawShape(ctx, s, 0, 0, outW, outH, exportFactor);
     }
@@ -504,7 +530,7 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
       const dataUrl = encodeCanvasOptimized(offscreen, 0.8);
       onConfirm({ dataUrl, width: outW, height: outH });
     }
-  }, [imgEl, cropRect, scale, pan, rotDeg, shapes, onConfirm]);
+  }, [imgEl, cropRect, scale, pan, rotDeg, shapes, onConfirm, brightness, contrast, hasToneAdjustment]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -630,6 +656,83 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
                 </button>
               ))}
             </div>
+          </div>
+
+          {/* Ink-Saver Contrast & Brightness Strip for Dark Factory Photos */}
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white px-3 py-2 text-xs sm:px-5 dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  if (isInkSaverPresetActive) {
+                    setBrightness(100);
+                    setContrast(100);
+                  } else {
+                    setBrightness(120);
+                    setContrast(126);
+                  }
+                }}
+                aria-pressed={isInkSaverPresetActive}
+                className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded border px-2.5 py-1 text-xs font-semibold transition-colors ${
+                  isInkSaverPresetActive
+                    ? 'border-amber-600 bg-amber-50 text-amber-900 dark:border-amber-500/70 dark:bg-amber-950/60 dark:text-amber-300'
+                    : 'border-slate-300 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700'
+                }`}
+                title="Tăng sáng và tương phản cho ảnh chụp thiếu sáng để in laser đen-trắng rõ nét và tiết kiệm mực"
+              >
+                <Sun className="h-3.5 w-3.5" />
+                In ĐT · Sáng rõ
+              </button>
+
+              <label className="flex items-center gap-1.5 text-slate-600 dark:text-slate-300">
+                <Sun className="h-3.5 w-3.5 text-slate-400" />
+                <span className="hidden sm:inline">Sáng:</span>
+                <input
+                  type="range"
+                  min={80}
+                  max={160}
+                  step={2}
+                  value={brightness}
+                  onChange={(e) => setBrightness(Number(e.target.value))}
+                  className="w-20 accent-slate-900 dark:accent-slate-100"
+                  aria-label="Độ sáng ảnh"
+                />
+                <span className="font-mono-tabular w-9 text-[11px] font-semibold">
+                  {brightness}%
+                </span>
+              </label>
+
+              <label className="flex items-center gap-1.5 text-slate-600 dark:text-slate-300">
+                <Contrast className="h-3.5 w-3.5 text-slate-400" />
+                <span className="hidden sm:inline">Tương phản:</span>
+                <input
+                  type="range"
+                  min={80}
+                  max={160}
+                  step={2}
+                  value={contrast}
+                  onChange={(e) => setContrast(Number(e.target.value))}
+                  className="w-20 accent-slate-900 dark:accent-slate-100"
+                  aria-label="Độ tương phản ảnh"
+                />
+                <span className="font-mono-tabular w-9 text-[11px] font-semibold">
+                  {contrast}%
+                </span>
+              </label>
+            </div>
+
+            {hasToneAdjustment && (
+              <button
+                type="button"
+                onClick={() => {
+                  setBrightness(100);
+                  setContrast(100);
+                }}
+                className="whitespace-nowrap rounded border border-slate-200 px-2 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+              >
+                Đặt lại ánh sáng
+              </button>
+            )}
           </div>
 
           {/* Interactive Canvas Viewport */}

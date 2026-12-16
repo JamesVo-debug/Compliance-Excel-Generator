@@ -164,6 +164,14 @@ const DEFAULT_CHECKLIST_SEED: DefaultChecklistSeed[] = [
   },
 ];
 
+export const PRE_AUDIT_BADGE_TEXT = '[TRƯỚC NGÀY AUDIT]';
+
+export interface PreparedChecklistItem {
+  item: ChecklistItem;
+  resolvedCategory: string;
+  isPreAuditPriority: boolean;
+}
+
 export function createDefaultChecklist(): ChecklistItem[] {
   return DEFAULT_CHECKLIST_SEED.map((item, index) => ({
     id: `chk_${index + 1}_${Math.random().toString(36).slice(2, 7)}`,
@@ -174,5 +182,33 @@ export function createDefaultChecklist(): ChecklistItem[] {
     dueDate: item.dueDate ?? '',
     imageNote: item.imageNote ?? '',
     notes: item.notes ?? '',
+    included: false,
+    isPreAuditPriority: false,
   }));
+}
+
+/**
+ * Resolves inherited categories across the full checklist BEFORE filtering to `included === true`,
+ * then pins `isPreAuditPriority` items (e.g. from `@` notes) to the top for export & preview.
+ */
+export function prepareChecklistItemsForExport(
+  items: ChecklistItem[],
+): PreparedChecklistItem[] {
+  let lastCategory = '';
+  const enriched: PreparedChecklistItem[] = items.map((item) => {
+    const trimmedCat = item.category.trim();
+    if (trimmedCat) {
+      lastCategory = trimmedCat;
+    }
+    return {
+      item,
+      resolvedCategory: trimmedCat || lastCategory,
+      isPreAuditPriority: Boolean(item.isPreAuditPriority),
+    };
+  });
+
+  const includedOnly = enriched.filter((entry) => Boolean(entry.item.included));
+  const priorityItems = includedOnly.filter((entry) => entry.isPreAuditPriority);
+  const standardItems = includedOnly.filter((entry) => !entry.isPreAuditPriority);
+  return [...priorityItems, ...standardItems];
 }

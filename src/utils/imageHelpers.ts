@@ -149,6 +149,81 @@ export async function ensureExcelCompatibleDataUrl(dataUrl: string): Promise<{
   };
 }
 
+/**
+ * Applies brightness and contrast adjustments directly on canvas pixels (works identically
+ * across Chrome, Edge, and iOS Safari where ctx.filter may vary).
+ */
+export function applyBrightnessContrastToCanvas(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  brightnessPct: number,
+  contrastPct: number,
+): void {
+  if (brightnessPct === 100 && contrastPct === 100) return;
+  const rx = Math.max(0, Math.round(x));
+  const ry = Math.max(0, Math.round(y));
+  const rw = Math.max(1, Math.round(w));
+  const rh = Math.max(1, Math.round(h));
+
+  const imgData = ctx.getImageData(rx, ry, rw, rh);
+  const data = imgData.data;
+  const bFactor = brightnessPct / 100;
+  const cFactor = contrastPct / 100;
+
+  // Build 256-entry LUT for ultra-fast O(1) lookup per channel
+  const lut = new Uint8ClampedArray(256);
+  for (let v = 0; v < 256; v += 1) {
+    lut[v] = Math.round((v * bFactor - 128) * cFactor + 128);
+  }
+
+  for (let i = 0; i < data.length; i += 4) {
+    data[i] = lut[data[i]];
+    data[i + 1] = lut[data[i + 1]];
+    data[i + 2] = lut[data[i + 2]];
+  }
+  ctx.putImageData(imgData, rx, ry);
+}
+
+/**
+ * Enhances a finding image for black-and-white laser printing (opens up dark shadows in
+ * factory floors and increases edge contrast to save toner and keep defects clearly legible).
+ */
+export async function applyInkSaverFilterToDataUrl(
+  dataUrl: string,
+  brightnessPct = 120,
+  contrastPct = 126,
+): Promise<{
+  dataUrl: string;
+  extension: 'jpeg' | 'png' | 'gif';
+}> {
+  const safe = await ensureExcelCompatibleDataUrl(dataUrl);
+  try {
+    const img = await loadImageElement(safe.dataUrl);
+    const w = Math.max(1, img.naturalWidth || 800);
+    const h = Math.max(1, img.naturalHeight || 600);
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return safe;
+
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, w, h);
+    ctx.drawImage(img, 0, 0, w, h);
+    applyBrightnessContrastToCanvas(ctx, 0, 0, w, h, brightnessPct, contrastPct);
+
+    return {
+      dataUrl: canvas.toDataURL('image/jpeg', 0.85),
+      extension: 'jpeg',
+    };
+  } catch {
+    return safe;
+  }
+}
+
 export async function convertDataUrlToJpegBlob(dataUrl: string, quality = 0.88): Promise<Blob> {
   const safe = await ensureExcelCompatibleDataUrl(dataUrl);
   const finalDataUrl =

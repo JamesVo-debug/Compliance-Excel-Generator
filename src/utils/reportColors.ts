@@ -340,3 +340,81 @@ export function getZoneToneStyleSet(
   return ZONE_TONE_STYLES[tone];
 }
 
+export interface ZoneGroupVisualStyle {
+  bgHex: string;
+  softTintHex: string;
+  accentHex: string;
+  textHex: string;
+  argbBg: string;
+  argbSoftTint: string;
+  argbAccent: string;
+  argbText: string;
+}
+
+const ZONE_GROUP_VISUAL_STYLES: Record<string, ZoneGroupVisualStyle> = {
+  prod_cutting: {
+    bgHex: '#E0F2FE',
+    softTintHex: '#F0F9FF',
+    accentHex: '#0369A1',
+    textHex: '#0C4A6E',
+    argbBg: 'FFE0F2FE',
+    argbSoftTint: 'FFF0F9FF',
+    argbAccent: 'FF0369A1',
+    argbText: 'FF0C4A6E',
+  },
+  warehouse: {
+    bgHex: '#DCFCE7',
+    softTintHex: '#F0FDF4',
+    accentHex: '#15803D',
+    textHex: '#14532D',
+    argbBg: 'FFDCFCE7',
+    argbSoftTint: 'FFF0FDF4',
+    argbAccent: 'FF15803D',
+    argbText: 'FF14532D',
+  },
+  tech_safety: {
+    bgHex: '#FEF3C7',
+    softTintHex: '#FFFBEB',
+    accentHex: '#B45309',
+    textHex: '#78350F',
+    argbBg: 'FFFEF3C7',
+    argbSoftTint: 'FFFFFBEB',
+    argbAccent: 'FFB45309',
+    argbText: 'FF78350F',
+  },
+  admin_welfare: {
+    bgHex: '#EDE9FE',
+    softTintHex: '#F5F3FF',
+    accentHex: '#6D28D9',
+    textHex: '#4C1D95',
+    argbBg: 'FFEDE9FE',
+    argbSoftTint: 'FFF5F3FF',
+    argbAccent: 'FF6D28D9',
+    argbText: 'FF4C1D95',
+  },
+  perimeter: {
+    bgHex: '#FFE4E6',
+    softTintHex: '#FFF1F2',
+    accentHex: '#BE123C',
+    textHex: '#881337',
+    argbBg: 'FFFFE4E6',
+    argbSoftTint: 'FFFFF1F2',
+    argbAccent: 'FFBE123C',
+    argbText: 'FF881337',
+  },
+  unassigned: {
+    bgHex: '#F1F5F9',
+    softTintHex: '#F8FAFC',
+    accentHex: '#475569',
+    textHex: '#1E293B',
+    argbBg: 'FFF1F5F9',
+    argbSoftTint: 'FFF8FAFC',
+    argbAccent: 'FF475569',
+    argbText: 'FF1E293B',
+  },
+};
+
+export function getZoneGroupVisualStyle(groupId: string): ZoneGroupVisualStyle {
+  return ZONE_GROUP_VISUAL_STYLES[groupId] ?? ZONE_GROUP_VISUAL_STYLES.unassigned;
+}
+

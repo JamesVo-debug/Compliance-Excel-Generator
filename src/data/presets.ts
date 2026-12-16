@@ -1,4 +1,9 @@
-import { InspectionReportDraft } from '../types/report';
+import {
+  Dt2PhotoOrientation,
+  Dt2Sheet2OrderMode,
+  InspectionReportDraft,
+  ReportLayoutMode,
+} from '../types/report';
 import { createDefaultChecklist } from './checklistDefaults';
 import { getFactoryZoneNames, isTightenedFactoryZones } from './factoryZones';
 
@@ -20,7 +25,7 @@ export function getFactoryOption(factoryId?: string): FactoryOption {
 }
 
 export interface ReportLayoutOption {
-  id: 'ops' | 'classic' | 'dt2_field';
+  id: ReportLayoutMode;
   label: string;
   shortLabel: string;
   description: string;
@@ -35,9 +40,15 @@ export const REPORT_LAYOUT_OPTIONS: ReportLayoutOption[] = [
   },
   {
     id: 'dt2_field',
-    label: 'In A4 Ảnh lớn (DT2 · Xưởng B)',
-    shortLabel: 'A4 Ảnh lớn (DT2-B)',
-    description: 'Trang 1 Tóm tắt + mỗi lỗi 1 trang A4 ảnh ~80% trang, đen-trắng tiết kiệm mực',
+    label: 'In A4 Ảnh lớn (DT2 · Chuẩn cũ)',
+    shortLabel: 'DT2 · Chuẩn cũ (A4)',
+    description: 'Trang 1 Tóm tắt phân màu nhóm Khu vực + mỗi lỗi 1 trang A4 ảnh lớn tiết kiệm mực',
+  },
+  {
+    id: 'dt2_modern',
+    label: 'DT2 Hiện đại · Audit Pro (Mới)',
+    shortLabel: 'DT2 · Hiện đại (Audit Pro)',
+    description: 'Bảng điều khiển hiện đại, thẻ ảnh A4 kiểu Dossier sắc nét & ghim [TRƯỚC NGÀY AUDIT]',
   },
   {
     id: 'classic',
@@ -47,19 +58,39 @@ export const REPORT_LAYOUT_OPTIONS: ReportLayoutOption[] = [
   },
 ];
 
+export function isDt2LayoutMode(mode: ReportLayoutMode): boolean {
+  return mode === 'dt2_field' || mode === 'dt2_modern';
+}
+
 export function getDefaultReportLayoutModeForFactory(
   factoryId?: string,
-): 'ops' | 'classic' | 'dt2_field' {
+): ReportLayoutMode {
   if (factoryId === 'KL_B') return 'dt2_field';
   return 'ops';
 }
 
 export function getEffectiveReportLayoutMode(draft: {
   factoryId?: string;
-  reportLayoutMode?: 'ops' | 'classic' | 'dt2_field';
-}): 'ops' | 'classic' | 'dt2_field' {
+  reportLayoutMode?: ReportLayoutMode;
+}): ReportLayoutMode {
   if (draft.reportLayoutMode) return draft.reportLayoutMode;
   return getDefaultReportLayoutModeForFactory(draft.factoryId);
+}
+
+export function getEffectiveDt2PhotoOrientation(draft: {
+  dt2PhotoOrientation?: Dt2PhotoOrientation;
+}): Dt2PhotoOrientation {
+  return draft.dt2PhotoOrientation ?? 'portrait';
+}
+
+export function getEffectiveDt2Sheet2OrderMode(draft: {
+  dt2Sheet2OrderMode?: Dt2Sheet2OrderMode;
+  groupByAreaInExport?: boolean;
+}): Dt2Sheet2OrderMode {
+  if (draft.dt2Sheet2OrderMode === 'sequential' || draft.dt2Sheet2OrderMode === 'auto_area') {
+    return draft.dt2Sheet2OrderMode;
+  }
+  return (draft.groupByAreaInExport ?? true) ? 'auto_area' : 'sequential';
 }
 
 export const CATEGORY_PRESETS: string[] = [
@@ -81,6 +112,7 @@ export const AREA_PRESETS: string[] = [
   'Tổ cắt',
   'Kho vải',
   'Kho chỉ',
+  'Kho máy',
   'Kho bán thành phẩm',
   'Kho thành phẩm',
   'Phối hàng',

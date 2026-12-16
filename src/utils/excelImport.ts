@@ -205,10 +205,17 @@ export async function parseFindingsFromExcelBuffer(
       const text = extractCellString(cell.value).toLowerCase();
       if (text.includes('phân loại')) foundCatCol = colNumber;
       else if (text.includes('khu vực')) foundAreaCol = colNumber;
-      else if (text.includes('chi tiết')) foundDetailsCol = colNumber;
+      else if (text.includes('chi tiết') || text.includes('miêu tả')) foundDetailsCol = colNumber;
       else if (text.includes('người thực hiện') || text.includes('phụ trách')) foundOwnerCol = colNumber;
       else if (text.includes('ngày hoàn thành') || text.includes('hạn ht')) foundDueCol = colNumber;
-      else if (text.includes('ghi chú')) foundNotesCol = colNumber;
+      else if (
+        text.includes('ghi chú') ||
+        text.includes('xác nhận') ||
+        text.includes('kiểm tra tại chỗ') ||
+        text.includes('trạng thái')
+      ) {
+        foundNotesCol = colNumber;
+      }
     });
 
     if (foundCatCol && foundDetailsCol) {
@@ -217,9 +224,9 @@ export async function parseFindingsFromExcelBuffer(
         category: foundCatCol,
         area: foundAreaCol || 2,
         details: foundDetailsCol,
-        owner: foundOwnerCol || 4,
-        dueDate: foundDueCol || 5,
-        notes: foundNotesCol || 7,
+        owner: foundOwnerCol,
+        dueDate: foundDueCol,
+        notes: foundNotesCol,
       };
       break;
     }
@@ -265,7 +272,7 @@ export async function parseFindingsFromExcelBuffer(
     imagesByRow.set(excelRow, list);
   }
 
-  // Fallback for DT2 Visual Field Print workbooks where images live on Sheet "Ảnh hiện trường"
+  // Fallback for DT2 Visual Field Print / Modern workbooks where images live on Sheet "Ảnh hiện trường"
   const dt2PhotoSheet = wb.worksheets.find((sheet) =>
     sheet.name.toLowerCase().includes('ảnh hiện trường'),
   );
@@ -274,6 +281,15 @@ export async function parseFindingsFromExcelBuffer(
     { sortY: number; sortX: number; buffer: ArrayBuffer | Uint8Array; ext?: string }[]
   >();
   if (dt2PhotoSheet && imagesByRow.size === 0) {
+    // Detect whether cards are 6 rows (dt2_field) or 7 rows (dt2_modern) by checking row 7 merge/footer
+    const firstRow7Val = extractCellString(dt2PhotoSheet.getRow(7).getCell(1).value).toLowerCase();
+    const rowsPerCard =
+      firstRow7Val.includes('đã hoàn thành') ||
+      firstRow7Val.includes('ghi chú') ||
+      firstRow7Val.includes('biện pháp xử lý') ||
+      firstRow7Val.includes('ghi chú hiện trường')
+        ? 7
+        : 6;
     for (const imgRef of dt2PhotoSheet.getImages()) {
       const tl = imgRef.range?.tl as
         | { nativeRow?: number; row?: number; nativeCol?: number; col?: number; nativeColOff?: number }
@@ -281,7 +297,7 @@ export async function parseFindingsFromExcelBuffer(
       if (!tl) continue;
       const zeroRow = typeof tl.nativeRow === 'number' ? tl.nativeRow : Math.floor(tl.row ?? -1);
       if (zeroRow < 0) continue;
-      const cardIndex = Math.floor(zeroRow / 6) + 1;
+      const cardIndex = Math.floor(zeroRow / rowsPerCard) + 1;
       const media = wb.getImage(Number(imgRef.imageId)) as
         | { buffer?: ArrayBuffer | Uint8Array; extension?: string }
         | undefined;
@@ -320,14 +336,19 @@ export async function parseFindingsFromExcelBuffer(
     const catCell = row.getCell(colMap.category);
     const areaCell = row.getCell(colMap.area);
     const detailsText = extractCellString(row.getCell(colMap.details).value);
-    const ownerText = extractCellString(row.getCell(colMap.owner).value);
-    const dueDateText = extractCellString(row.getCell(colMap.dueDate).value);
-    let notesText = extractCellString(row.getCell(colMap.notes).value);
-    if (notesText === '[  ] Đạt   |   [  ] Chưa') {
-      notesText = '';
-    } else if (notesText.startsWith('[  ] Đạt · ')) {
-      notesText = notesText.slice('[  ] Đạt · '.length).trim();
-    }
+    const ownerText = colMap.owner > 0 ? extractCellString(row.getCell(colMap.owner).value) : '';
+    const dueDateText =
+      colMap.dueDate > 0 ? extractCellString(row.getCell(colMap.dueDate).value) : '';
+    let notesText = colMap.notes > 0 ? extractCellString(row.getCell(colMap.notes).value) : '';
+    const strippedNotes = notesText
+      .replace(
+        /^(\[\s*\]|☐|□)\s*(Đạt|Đã hoàn thành)\s*(\|\s*)?(\[\s*\]|☐|□)\s*(Chưa|Chưa hoàn thành)\s*\|?\s*/i,
+        '',
+      )
+      .replace(/^Ghi chú:\s*/i, '')
+      .replace(/^(\[\s*\]|☐|□)\s*(Đạt|Đã hoàn thành)\s*·\s*/i, '')
+      .trim();
+    notesText = strippedNotes;
 
     // Handle merged Category/Area cells in ExcelJS (master cell holds value)
     let categoryText = extractCellString(
@@ -340,7 +361,9 @@ export async function parseFindingsFromExcelBuffer(
     // Skip empty section placeholder rows
     if (
       detailsText.includes('Chưa có dòng lỗi nào') ||
-      categoryText.includes('Chưa có dòng lỗi nào')
+      categoryText.includes('Chưa có dòng lỗi nào') ||
+      detailsText.includes('Chưa có hạng mục nào') ||
+      categoryText.includes('Chưa có hạng mục nào')
     ) {
       continue;
     }

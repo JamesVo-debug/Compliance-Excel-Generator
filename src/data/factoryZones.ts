@@ -555,3 +555,145 @@ export function findLegacyAreaMismatches(
 
   return { count, examples: Array.from(examples) };
 }
+
+export type SemanticZoneGroupId =
+  | 'prod_cutting'
+  | 'warehouse'
+  | 'tech_safety'
+  | 'admin_welfare'
+  | 'perimeter'
+  | 'unassigned';
+
+export interface ZoneGroupClassification {
+  id: SemanticZoneGroupId;
+  label: string;
+  shortLabel: string;
+  sortOrder: number;
+}
+
+const SEMANTIC_ZONE_GROUPS: Record<SemanticZoneGroupId, ZoneGroupClassification> = {
+  prod_cutting: {
+    id: 'prod_cutting',
+    label: 'Sản xuất & Cắt may',
+    shortLabel: 'Sản xuất',
+    sortOrder: 1,
+  },
+  warehouse: {
+    id: 'warehouse',
+    label: 'Kho & Xuất nhập',
+    shortLabel: 'Kho hàng',
+    sortOrder: 2,
+  },
+  tech_safety: {
+    id: 'tech_safety',
+    label: 'Kỹ thuật, PCCC & Hạ tầng',
+    shortLabel: 'Kỹ thuật / PCCC',
+    sortOrder: 3,
+  },
+  admin_welfare: {
+    id: 'admin_welfare',
+    label: 'Văn phòng, Y tế & Sinh hoạt',
+    shortLabel: 'VP / Sinh hoạt',
+    sortOrder: 4,
+  },
+  perimeter: {
+    id: 'perimeter',
+    label: 'Cổng, Bãi xe & Ngoại vi',
+    shortLabel: 'Cổng / Bãi xe',
+    sortOrder: 5,
+  },
+  unassigned: {
+    id: 'unassigned',
+    label: 'Khu vực khác',
+    shortLabel: 'Khác',
+    sortOrder: 6,
+  },
+};
+
+export const ALL_SEMANTIC_ZONE_GROUPS: ZoneGroupClassification[] = [
+  SEMANTIC_ZONE_GROUPS.prod_cutting,
+  SEMANTIC_ZONE_GROUPS.warehouse,
+  SEMANTIC_ZONE_GROUPS.tech_safety,
+  SEMANTIC_ZONE_GROUPS.admin_welfare,
+  SEMANTIC_ZONE_GROUPS.perimeter,
+];
+
+export function classifyAreaZoneGroup(
+  rawArea: string,
+  factoryId?: string,
+): ZoneGroupClassification {
+  const trimmed = rawArea.trim();
+  if (!trimmed) return SEMANTIC_ZONE_GROUPS.unassigned;
+
+  if (factoryId === 'TI') {
+    const dt1Match = resolveFactoryZoneMatch(trimmed, 'TI');
+    if (dt1Match) {
+      if (dt1Match.zone.groupId === 't1_sx') return SEMANTIC_ZONE_GROUPS.prod_cutting;
+      if (dt1Match.zone.groupId === 't1_kho_hc') {
+        if (/y tế|sảnh|lễ tân/i.test(dt1Match.zone.name)) {
+          return SEMANTIC_ZONE_GROUPS.admin_welfare;
+        }
+        return SEMANTIC_ZONE_GROUPS.warehouse;
+      }
+      if (dt1Match.zone.groupId === 't1_phutro') {
+        if (/wc/i.test(dt1Match.zone.name)) return SEMANTIC_ZONE_GROUPS.admin_welfare;
+        if (/nhà xe|bảo vệ/i.test(dt1Match.zone.name)) return SEMANTIC_ZONE_GROUPS.perimeter;
+        return SEMANTIC_ZONE_GROUPS.tech_safety;
+      }
+      if (dt1Match.zone.groupId === 't2') {
+        if (/xưởng 2/i.test(dt1Match.zone.name)) return SEMANTIC_ZONE_GROUPS.prod_cutting;
+        if (/nhà xe/i.test(dt1Match.zone.name)) return SEMANTIC_ZONE_GROUPS.perimeter;
+        return SEMANTIC_ZONE_GROUPS.admin_welfare;
+      }
+    }
+  }
+
+  const norm = `${trimmed.toLowerCase()} ${stripVietnameseDiacritics(trimmed)}`;
+
+  // 1. Technical / PCCC / Utilities (check before general "kho" so "kho rác / kho nhiên liệu" hits here)
+  if (
+    /pccc|tram dien|trạm điện|phong dien|phòng điện|may phat|máy phát|nhien lieu|nhiên liệu|noi hoi|nồi hơi|xu ly nuoc|x\.?\s*ly nuoc|xử lý nước|rac nguy hai|rác nguy hại|kho rac|kho rác|nha rac|nhà rác|co dien|cơ điện|bao tri|bảo trì|electrical|boiler|water treatment|waste/.test(
+      norm,
+    )
+  ) {
+    return SEMANTIC_ZONE_GROUPS.tech_safety;
+  }
+
+  // 2. Perimeter / Gate / Parking
+  if (
+    /nha xe|nhà xe|bai xe|bãi xe|cong chinh|cổng|bao ve|bảo vệ|parking|guard|main gate/.test(
+      norm,
+    )
+  ) {
+    return SEMANTIC_ZONE_GROUPS.perimeter;
+  }
+
+  // 3. Warehouse & Shipping
+  if (
+    /kho\b|xuat hang|xuất hàng|nhap hang|nhập hàng|warehouse|shipping|finished goods|fabric/.test(
+      norm,
+    )
+  ) {
+    return SEMANTIC_ZONE_GROUPS.warehouse;
+  }
+
+  // 4. Admin / Welfare / Canteen / WC / Medical
+  if (
+    /van phong|văn phòng|dai sanh|đại sảnh|le tan|lễ tân|y te|y tế|can tin|căn tin|cang tin|căng tin|bep an|bếp ăn|nha an|nhà ăn|kitchen|\bwc\b|ve sinh|vệ sinh|toilet|office|canteen|medical|reception/.test(
+      norm,
+    )
+  ) {
+    return SEMANTIC_ZONE_GROUPS.admin_welfare;
+  }
+
+  // 5. Production & Cutting & Finishing
+  if (
+    /xuong|xưởng|to cat|tổ cắt|cat phoi|cắt phối|cat\s*\/\s*xa|cắt|may|chuyen|chuyền|phoi hang|phối hàng|thay than|thay thân|lap trinh|lập trình|dong goi|đóng gói|hoan thanh|hoàn thành|\bui\b|ủi|\bqc\b|kcs|cutting|sewing|packing|production|unravel/.test(
+      norm,
+    )
+  ) {
+    return SEMANTIC_ZONE_GROUPS.prod_cutting;
+  }
+
+  return SEMANTIC_ZONE_GROUPS.unassigned;
+}

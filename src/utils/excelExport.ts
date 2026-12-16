@@ -1,10 +1,16 @@
 import ExcelJS from 'exceljs';
 import JSZip from 'jszip';
-import { CHECKLIST_HEADER_NOTE, CHECKLIST_HEADER_TITLE } from '../data/checklistDefaults';
+import {
+  CHECKLIST_HEADER_NOTE,
+  CHECKLIST_HEADER_TITLE,
+  PRE_AUDIT_BADGE_TEXT,
+  prepareChecklistItemsForExport,
+} from '../data/checklistDefaults';
 import { getEffectiveReportLayoutMode, getFactoryOption } from '../data/presets';
 import { CroppedImage, InspectionReportDraft, ReportLayoutMode } from '../types/report';
 import { formatIsoToDdMmYyyy, formatIsoToSheetTabName } from './dateHelpers';
 import { buildDt2FieldWorkbook } from './dt2FieldExport';
+import { buildDt2ModernWorkbook } from './dt2ModernExport';
 import { ensureExcelCompatibleDataUrl } from './imageHelpers';
 import { computeSectionMergeSpans, getSectionRowsForRender } from './mergeHelpers';
 import { getAreaBandColorStyle, getCategoryColorStyle } from './reportColors';
@@ -279,6 +285,9 @@ export async function buildInspectionWorkbook(draft: InspectionReportDraft): Pro
   const layoutMode: ReportLayoutMode = getEffectiveReportLayoutMode(draft);
   if (layoutMode === 'dt2_field') {
     return buildDt2FieldWorkbook(draft, patchExcelBufferForMobileViewers);
+  }
+  if (layoutMode === 'dt2_modern') {
+    return buildDt2ModernWorkbook(draft, patchExcelBufferForMobileViewers);
   }
 
   const isOps = layoutMode === 'ops';
@@ -586,54 +595,91 @@ export async function buildInspectionWorkbook(draft: InspectionReportDraft): Pro
     if (isOps) cell.fill = OPS_HEADER_FILL;
   }
 
-  // Row 3+: Checklist rows
+  // Row 3+: Checklist rows (filtered to auditor-checked items, @ priority pinned at top)
+  const exportChecklist = prepareChecklistItemsForExport(draft.checklist);
   let ws2RowIdx = 3;
-  for (const item of draft.checklist) {
-    const row = ws2.getRow(ws2RowIdx);
-    row.getCell(1).value = item.category;
-    row.getCell(2).value = item.area;
-    row.getCell(3).value = item.details;
-    row.getCell(4).value = item.owner;
-    row.getCell(5).value = item.dueDate;
-    row.getCell(6).value = item.imageNote;
-    row.getCell(7).value = item.notes;
 
-    const maxChars = Math.max(item.details.length, item.area.length);
-    const estLines = Math.max(1, Math.ceil(maxChars / (isOps ? 40 : 44)));
-    row.height = Math.max(isOps ? 24 : 22, estLines * 18 + 6);
-
-    const catColor = getCategoryColorStyle(item.category);
-
+  if (exportChecklist.length === 0) {
+    ws2.mergeCells('A3:G3');
+    const emptyRow = ws2.getRow(3);
+    emptyRow.height = 28;
     for (let c = 1; c <= 7; c += 1) {
-      const cell = row.getCell(c);
-      cell.font =
-        c === 1 && isOps && item.category.trim()
-          ? { ...boldFont, color: { argb: catColor.argbText } }
-          : c === 1
-            ? boldFont
-            : baseFont;
-      if (c === 1 && isOps && item.category.trim()) {
-        cell.fill = {
-          type: 'pattern',
-          pattern: 'solid',
-          fgColor: { argb: catColor.argbBg },
-        };
-      }
-      cell.alignment = isOps
-        ? {
-            horizontal: c === 3 || c === 6 ? 'left' : 'center',
-            vertical: 'middle',
-            wrapText: true,
-          }
-        : {
-            horizontal: 'left',
-            vertical: 'top',
-            wrapText: true,
-          };
+      const cell = emptyRow.getCell(c);
       cell.border = THIN_BORDER;
+      cell.font = { ...baseFont, italic: true, color: { argb: 'FF64748B' } };
+      cell.alignment = { horizontal: 'center', vertical: 'middle' };
     }
+    emptyRow.getCell(1).value =
+      '(Chưa chọn mục nào trong danh sách "Lỗi khắc phục khi kiểm tra" để đưa vào báo cáo)';
+  } else {
+    for (const entry of exportChecklist) {
+      const { item, resolvedCategory, isPreAuditPriority } = entry;
+      const row = ws2.getRow(ws2RowIdx);
+      const effectiveCat = resolvedCategory || item.category;
+      row.getCell(1).value = effectiveCat;
+      row.getCell(2).value = item.area;
+      row.getCell(3).value = isPreAuditPriority
+        ? {
+            richText: [
+              {
+                font: { ...boldFont, color: { argb: 'FFB91C1C' } },
+                text: `${PRE_AUDIT_BADGE_TEXT} `,
+              },
+              { font: boldFont, text: item.details },
+            ],
+          }
+        : item.details;
+      row.getCell(4).value = item.owner;
+      row.getCell(5).value = item.dueDate;
+      row.getCell(6).value = item.imageNote;
+      row.getCell(7).value = item.notes;
 
-    ws2RowIdx += 1;
+      const maxChars = Math.max(
+        item.details.length + (isPreAuditPriority ? PRE_AUDIT_BADGE_TEXT.length + 2 : 0),
+        item.area.length,
+      );
+      const estLines = Math.max(1, Math.ceil(maxChars / (isOps ? 40 : 44)));
+      row.height = Math.max(isOps ? 24 : 22, estLines * 18 + 6);
+
+      const catColor = getCategoryColorStyle(effectiveCat);
+
+      for (let c = 1; c <= 7; c += 1) {
+        const cell = row.getCell(c);
+        cell.font =
+          c === 1 && isOps && effectiveCat.trim()
+            ? { ...boldFont, color: { argb: catColor.argbText } }
+            : c === 1 || isPreAuditPriority
+              ? boldFont
+              : baseFont;
+        if (c === 1 && isOps && effectiveCat.trim()) {
+          cell.fill = {
+            type: 'pattern',
+            pattern: 'solid',
+            fgColor: { argb: catColor.argbBg },
+          };
+        } else if (isPreAuditPriority) {
+          cell.fill = {
+            type: 'pattern',
+            pattern: 'solid',
+            fgColor: { argb: 'FFFFF1F2' },
+          };
+        }
+        cell.alignment = isOps
+          ? {
+              horizontal: c === 3 || c === 6 ? 'left' : 'center',
+              vertical: 'middle',
+              wrapText: true,
+            }
+          : {
+              horizontal: 'left',
+              vertical: 'top',
+              wrapText: true,
+            };
+        cell.border = THIN_BORDER;
+      }
+
+      ws2RowIdx += 1;
+    }
   }
 
   const rawBuffer = (await wb.xlsx.writeBuffer()) as ArrayBuffer;

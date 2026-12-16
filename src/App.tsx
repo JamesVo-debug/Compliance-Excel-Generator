@@ -25,6 +25,7 @@ import {
   Moon,
   MoreVertical,
   Plus,
+  Printer,
   RotateCcw,
   Save,
   Settings,
@@ -42,6 +43,10 @@ import { ClipboardBackupModal } from './components/ClipboardBackupModal';
 import { ColleagueMergeModal } from './components/ColleagueMergeModal';
 import { ConfirmModal } from './components/ConfirmModal';
 import { DictionaryModal } from './components/DictionaryModal';
+import {
+  BatchOptimizedImageResult,
+  Dt2BwBatchOptimizerModal,
+} from './components/Dt2BwBatchOptimizerModal';
 import { ExcelCarryOverModal } from './components/ExcelCarryOverModal';
 import { ExcelLibraryView } from './components/ExcelLibraryView';
 import { FactoryTourView } from './components/FactoryTourView';
@@ -69,8 +74,11 @@ import {
   FACTORY_OPTIONS,
   getAreaPresetsForFactory,
   getDefaultReportLayoutModeForFactory,
+  getEffectiveDt2PhotoOrientation,
+  getEffectiveDt2Sheet2OrderMode,
   getEffectiveReportLayoutMode,
   getFactoryOption,
+  isDt2LayoutMode,
   REPORT_LAYOUT_OPTIONS,
 } from './data/presets';
 import { ComplianceDictionary } from './types/dictionary';
@@ -78,6 +86,7 @@ import {
   ActiveViewTab,
   ChecklistItem,
   CroppedImage,
+  Dt2Sheet2OrderMode,
   FindingRow,
   InspectionReportDraft,
   ReportLayoutMode,
@@ -227,6 +236,8 @@ export default function App() {
   const [isColleagueMergeOpen, setIsColleagueMergeOpen] = useState(false);
   const [isDictionaryOpen, setIsDictionaryOpen] = useState(false);
   const [isClipboardBackupOpen, setIsClipboardBackupOpen] = useState(false);
+  const [isBatchBwModalOpen, setIsBatchBwModalOpen] = useState(false);
+  const [bwPreviewRequestToken, setBwPreviewRequestToken] = useState(0);
   const [isEvacMapOpen, setIsEvacMapOpen] = useState(false);
   const [areaFilter, setAreaFilter] = useState<string>('__all__');
   const [pinnedFilterRowIds, setPinnedFilterRowIds] = useState<Set<string>>(
@@ -1379,6 +1390,49 @@ export default function App() {
     setCropSession(null);
   };
 
+  const handleApplyBatchBwImages = useCallback(
+    (
+      updates: Map<string, BatchOptimizedImageResult>,
+      options: { disableDuplicateExportFilter: boolean },
+    ) => {
+      if (updates.size === 0) return;
+      const prevSnapshot = latestDraftRef.current;
+      pushUndo('Tối ưu ảnh in Đen–Trắng hàng loạt', prevSnapshot);
+
+      updates.forEach((updated, imageId) => {
+        void savePhotoBlobToIndexedDB(imageId, updated.blob, updated.width, updated.height);
+      });
+
+      const nextDraft: InspectionReportDraft = {
+        ...prevSnapshot,
+        ...(options.disableDuplicateExportFilter ? { dt2InkSaverImages: false } : {}),
+        sections: prevSnapshot.sections.map((s) => ({
+          ...s,
+          rows: s.rows.map((r) => ({
+            ...r,
+            images: r.images.map((im) => {
+              const updated = updates.get(im.id);
+              if (!updated) return im;
+              return {
+                ...im,
+                dataUrl: updated.dataUrl,
+                width: updated.width,
+                height: updated.height,
+                driveFileId: undefined,
+                driveUploadedAt: undefined,
+              };
+            }),
+          })),
+        })),
+      };
+
+      setDraft(nextDraft);
+      flushDraftNow(nextDraft);
+      showToast(`Đã tối ưu ${updates.size} ảnh cho máy in Đen–Trắng`, { canUndo: true });
+    },
+    [flushDraftNow, pushUndo, showToast],
+  );
+
   const handleMoveRowImage = useCallback(
     (sectionId: string, rowId: string, imgIdx: number, dir: -1 | 1) => {
       setDraft((prev) => ({
@@ -1498,8 +1552,24 @@ export default function App() {
       dueDate: '',
       imageNote: '',
       notes: '',
+      included: true,
+      isPreAuditPriority: false,
     };
     setDraft((prev) => ({ ...prev, checklist: [newItem, ...prev.checklist] }));
+  };
+
+  const handleBulkSetChecklistIncluded = (ids: string[], included: boolean) => {
+    const idSet = new Set(ids);
+    setDraft((prev) => {
+      const nextDraft: InspectionReportDraft = {
+        ...prev,
+        checklist: prev.checklist.map((item) =>
+          idSet.has(item.id) ? { ...item, included } : item,
+        ),
+      };
+      flushDraftNow(nextDraft);
+      return nextDraft;
+    });
   };
 
   const handleDeleteChecklistItem = (id: string) => {
@@ -1828,8 +1898,9 @@ export default function App() {
   const handleCopyHtml = useCallback(
     (sheet: 'sheet1' | 'sheet2' | 'sheet3' = 'sheet1') => {
       const effectiveMode = getEffectiveReportLayoutMode(draft);
-      const isChecklistSheet =
-        effectiveMode === 'dt2_field' ? sheet === 'sheet3' : sheet === 'sheet2';
+      const isChecklistSheet = isDt2LayoutMode(effectiveMode)
+        ? sheet === 'sheet3'
+        : sheet === 'sheet2';
       if (isChecklistSheet) {
         void performCopyHtml(sheet);
         return;
@@ -1889,6 +1960,60 @@ export default function App() {
         nextVal
           ? 'Đã bật tự động gom các lỗi cùng Khu vực đứng cạnh nhau khi Xem trước & xuất Excel'
           : 'Đã tắt tự động gom Khu vực (giữ đúng thứ tự thủ công trong trình soạn)',
+      );
+      return nextDraft;
+    });
+  }, [flushDraftNow, showToast]);
+
+  const handleToggleDt2PhotoOrientation = useCallback(() => {
+    setDraft((prev) => {
+      const current = getEffectiveDt2PhotoOrientation(prev);
+      const nextOrientation = current === 'portrait' ? 'landscape' : 'portrait';
+      const nextDraft: InspectionReportDraft = {
+        ...prev,
+        dt2PhotoOrientation: nextOrientation,
+      };
+      flushDraftNow(nextDraft);
+      showToast(
+        nextOrientation === 'portrait'
+          ? 'Đã chuyển Ảnh hiện trường (Sheet 2) sang khổ A4 Dọc (Mặc định)'
+          : 'Đã chuyển Ảnh hiện trường (Sheet 2) sang khổ A4 Ngang',
+      );
+      return nextDraft;
+    });
+  }, [flushDraftNow, showToast]);
+
+  const handleSetDt2Sheet2OrderMode = useCallback(
+    (nextMode: Dt2Sheet2OrderMode) => {
+      setDraft((prev) => {
+        const nextDraft: InspectionReportDraft = {
+          ...prev,
+          dt2Sheet2OrderMode: nextMode,
+        };
+        flushDraftNow(nextDraft);
+        showToast(
+          nextMode === 'sequential'
+            ? 'Đã chuyển Ảnh hiện trường (Sheet 2) sang thứ tự 1 → N (khớp 1-1 với Bảng tóm tắt)'
+            : 'Đã chuyển Ảnh hiện trường (Sheet 2) sang Tự động gom cùng Khu vực đứng cạnh nhau',
+        );
+        return nextDraft;
+      });
+    },
+    [flushDraftNow, showToast],
+  );
+
+  const handleToggleDt2InkSaverImages = useCallback(() => {
+    setDraft((prev) => {
+      const nextVal = !prev.dt2InkSaverImages;
+      const nextDraft: InspectionReportDraft = {
+        ...prev,
+        dt2InkSaverImages: nextVal,
+      };
+      flushDraftNow(nextDraft);
+      showToast(
+        nextVal
+          ? 'Đã bật Tăng sáng & tương phản ảnh cho in đen-trắng (ĐT2)'
+          : 'Đã tắt tự động tăng sáng ảnh khi xuất ĐT2',
       );
       return nextDraft;
     });
@@ -2540,6 +2665,79 @@ export default function App() {
                             </div>
                           </div>
                         </label>
+                        {isDt2LayoutMode(getEffectiveReportLayoutMode(draft)) && (
+                          <>
+                            <div className="border-t border-slate-100 px-3 py-2 dark:border-slate-800">
+                              <label
+                                htmlFor="settings-dt2-orientation"
+                                className="block text-xs font-semibold text-slate-900 dark:text-slate-100"
+                              >
+                                Khổ giấy Ảnh hiện trường (Sheet 2)
+                              </label>
+                              <select
+                                id="settings-dt2-orientation"
+                                value={getEffectiveDt2PhotoOrientation(draft)}
+                                onChange={(e) => {
+                                  const nextOri = e.target.value as 'portrait' | 'landscape';
+                                  setDraft((prev) => {
+                                    const nextDraft: InspectionReportDraft = {
+                                      ...prev,
+                                      dt2PhotoOrientation: nextOri,
+                                    };
+                                    flushDraftNow(nextDraft);
+                                    return nextDraft;
+                                  });
+                                }}
+                                className="mt-1.5 w-full rounded border border-slate-300 bg-white px-2 py-1.5 text-xs font-medium text-slate-900 focus:border-slate-900 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                              >
+                                <option value="portrait">A4 Dọc (Portrait · Mặc định)</option>
+                                <option value="landscape">A4 Ngang (Landscape)</option>
+                              </select>
+                            </div>
+                            <div className="border-t border-slate-100 px-3 py-2 dark:border-slate-800">
+                              <label
+                                htmlFor="settings-dt2-sheet2-order"
+                                className="block text-xs font-semibold text-slate-900 dark:text-slate-100"
+                              >
+                                Thứ tự trang Ảnh hiện trường (Sheet 2)
+                              </label>
+                              <select
+                                id="settings-dt2-sheet2-order"
+                                value={getEffectiveDt2Sheet2OrderMode(draft)}
+                                onChange={(e) =>
+                                  handleSetDt2Sheet2OrderMode(e.target.value as Dt2Sheet2OrderMode)
+                                }
+                                className="mt-1.5 w-full rounded border border-slate-300 bg-white px-2 py-1.5 text-xs font-medium text-slate-900 focus:border-slate-900 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                              >
+                                <option value="auto_area">
+                                  Tự động (Gom cùng Khu vực đứng cạnh nhau)
+                                </option>
+                                <option value="sequential">
+                                  Theo thứ tự 1 → N (Khớp Bảng tóm tắt)
+                                </option>
+                              </select>
+                            </div>
+                            <label
+                              className="flex cursor-pointer items-start gap-2.5 border-t border-slate-100 px-3 py-2 hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-800"
+                              title="Tăng sáng và tương phản cho ảnh hiện trường khi xuất ĐT2 để in laser đen-trắng rõ nét"
+                            >
+                              <input
+                                type="checkbox"
+                                checked={Boolean(draft.dt2InkSaverImages)}
+                                onChange={handleToggleDt2InkSaverImages}
+                                className="mt-0.5 rounded accent-amber-600 dark:accent-amber-400"
+                              />
+                              <div>
+                                <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                                  Tăng sáng &amp; tương phản in ĐT2
+                                </div>
+                                <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                                  Ảnh sáng rõ hơn khi in máy laser đen–trắng
+                                </div>
+                              </div>
+                            </label>
+                          </>
+                        )}
                       </div>
 
                       {factorySummaries.length > 0 && (
@@ -2805,6 +3003,45 @@ export default function App() {
                   </button>
                 </div>
               </div>
+
+              {/* DT2 (B) B&W Printing Utility Bar */}
+              {selectedFactory.id === 'KL_B' && (
+                <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-slate-200 bg-white px-3 py-2 sm:px-4 dark:border-slate-800 dark:bg-slate-900">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-600 dark:text-slate-400">
+                    <Printer className="h-3.5 w-3.5 shrink-0 text-slate-700 dark:text-slate-300" />
+                    <span className="font-semibold text-slate-900 dark:text-slate-100">
+                      Công cụ in Đen–Trắng · ĐT2 (B)
+                    </span>
+                    <span className="hidden sm:inline" aria-hidden="true">·</span>
+                    <span className="hidden text-slate-500 sm:inline dark:text-slate-400">
+                      Tối ưu độ tương phản ảnh &amp; xem trước bản in trước khi xuất Excel
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setIsBatchBwModalOpen(true)}
+                      className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold whitespace-nowrap text-slate-800 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
+                      title="Tăng sáng & tương phản hàng loạt tất cả ảnh gắn trong biên bản để in laser rõ nét"
+                    >
+                      <Sparkles className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
+                      <span>Tối ưu ảnh ĐT hàng loạt ({totalPhotosAttached})</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setBwPreviewRequestToken((prev) => prev + 1);
+                        setActiveTab('preview');
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-md bg-slate-900 px-3 py-1.5 text-xs font-semibold whitespace-nowrap text-white transition-colors hover:bg-slate-800 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
+                      title="Mở màn hình xuất Excel ở chế độ mô phỏng bản in Đen–Trắng"
+                    >
+                      <Printer className="h-3.5 w-3.5" />
+                      <span>Xem bản in Đen–Trắng (Excel)</span>
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {/* Zone / Area Filter & DT1 Map Bar */}
               <div className="flex flex-col gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 sm:px-4 dark:border-slate-800 dark:bg-slate-900">
@@ -3380,10 +3617,17 @@ export default function App() {
           <SpreadsheetPreview
             draft={draft}
             isCopyingClipboard={isCopyingClipboard}
+            isExporting={isExporting}
+            bwPrintPreviewRequestToken={bwPreviewRequestToken}
             onCopyHtml={(sheet) => handleCopyHtml(sheet)}
+            onExportExcel={() => void handleExportExcel()}
+            onOpenBatchBwOptimizer={() => setIsBatchBwModalOpen(true)}
             onToggleSmartRowSizing={handleToggleSmartRowSizing}
             onSelectReportLayoutMode={handleSelectReportLayoutMode}
             onToggleGroupByAreaInExport={handleToggleGroupByAreaInExport}
+            onToggleDt2PhotoOrientation={handleToggleDt2PhotoOrientation}
+            onSetDt2Sheet2OrderMode={handleSetDt2Sheet2OrderMode}
+            onToggleDt2InkSaverImages={handleToggleDt2InkSaverImages}
           />
         )}
 
@@ -3392,6 +3636,7 @@ export default function App() {
             items={draft.checklist}
             onUpdateItem={handleUpdateChecklistItem}
             onAddItem={handleAddChecklistItem}
+            onBulkSetIncluded={handleBulkSetChecklistIncluded}
             onDeleteItem={handleDeleteChecklistItem}
             onPromoteToReport={handlePromoteChecklistToReport}
             onRequestResetDefaults={handleResetChecklistDefaults}
@@ -3494,6 +3739,14 @@ export default function App() {
         onChangeDictionary={handleUpdateDictionary}
         onNotify={showToast}
         onClose={() => setIsDictionaryOpen(false)}
+      />
+
+      {/* DT2 (B) Batch B&W Print Photo Optimizer Modal */}
+      <Dt2BwBatchOptimizerModal
+        isOpen={isBatchBwModalOpen}
+        draft={draft}
+        onApplyBatch={handleApplyBatchBwImages}
+        onClose={() => setIsBatchBwModalOpen(false)}
       />
 
       {/* DT1 Evacuation Site Map Lightbox */}

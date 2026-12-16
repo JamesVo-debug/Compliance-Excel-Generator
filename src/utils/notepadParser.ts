@@ -54,7 +54,7 @@ const FILLER_LEADING_PARENS = new Set([
 const CONTINUATION_TOKENS = new Set(['kế tiếp', 'ke tiep', 'tiếp', 'nt', 'như trên']);
 
 const KNOWN_AREA_PREFIX_REGEX =
-  /^(khu vực [^,:\n]+|nhà vệ sinh(?:\s*\([^)]+\))?|wc(?:\s*(?:nam|nữ))?|cắt\s+phối\s+hàng|cắt\s*\/\s*xả\s*vải|cutting\s*(?:&|and)\s*unravel\s*(?:area)?|cutting\s+area(?:\s+b)?|guard\s+post(?:\s*,\s*main\s+gate)?|main\s+gate|electrical\s+station|parking\s+area|water\s+treatment(?:\s+plant)?|hoàn\s+thành\s+\d+|packaging(?:\s+b)?|finished\s+(?:goods\s+)?warehouse|xưởng\s+may(?:\s+b)?(?:\s*,\s*f\d+)?|xưởng\s+sản\s+xuất\s+\d+|xưởng\s+2(?:\s*[·\-]\s*tầng\s*2)?|xưởng\s+\S+|xuong\s+\S+|nhà ăn|bếp ăn|căn\s*tin(?:\s*(?:&|và)\s*may\s*mẫu)?|nhà\s+xe(?:\s*[·\-]?\s*tầng\s*\d+)?|văn\s+phòng(?:\s*tầng\s*\d+)?|đại\s+sảnh(?:\s*[·\-]\s*lễ\s*tân)?|phòng\s+y\s+tế|phòng\s+bảo\s+vệ(?:\s*-\s*cổng\s+chính)?|trạm\s+pccc|trạm\s+điện|x\.?\s*lý\s+nước(?:\s*thải)?|xử\s+lý\s+nước(?:\s*thải)?|máy\s+phát\s+điện(?:\s*[·\-]\s*kho\s*nhiên\s*liệu)?|đóng\s+gói(?:\s*\d+)?|tổ\s+lập\s+trình(?:\s*-\s*kho\s*máy)?|tổ\s+thay\s+thân|tổ\s+phối\s+hàng|tổ\s+\S+|kho\s+[^,:\n]+|cổng(?:\s+[^,:\n]+)?)/i;
+  /^(khu vực [^,:\n]+|nhà vệ sinh(?:\s*\([^)]+\))?|wc(?:\s*(?:nam|nữ))?|cắt\s+phối\s+hàng|cắt\s*\/\s*xả\s*vải|cutting\s*(?:&|and)\s*unravel\s*(?:area)?|cutting\s+area(?:\s+b)?|guard\s+post(?:\s*,\s*main\s+gate)?|main\s+gate|electrical\s+station|parking\s+area|water\s+treatment(?:\s+plant)?|machine(?:ry)?\s+warehouse|kitchen|hoàn\s+thành\s+\d+|packaging(?:\s+b)?|finished\s+(?:goods\s+)?warehouse|xưởng\s+may(?:\s+b)?(?:\s*,\s*f\d+)?|xưởng\s+sản\s+xuất\s+\d+|xưởng\s+2(?:\s*[·\-]\s*tầng\s*2)?|xưởng\s+\S+|xuong\s+\S+|nhà ăn|bếp ăn|căn\s*tin(?:\s*(?:&|và)\s*may\s*mẫu)?|nhà\s+xe(?:\s*[·\-]?\s*tầng\s*\d+)?|văn\s+phòng(?:\s*tầng\s*\d+)?|đại\s+sảnh(?:\s*[·\-]\s*lễ\s*tân)?|phòng\s+y\s+tế|phòng\s+bảo\s+vệ(?:\s*-\s*cổng\s+chính)?|trạm\s+pccc|trạm\s+điện|x\.?\s*lý\s+nước(?:\s*thải)?|xử\s+lý\s+nước(?:\s*thải)?|máy\s+phát\s+điện(?:\s*[·\-]\s*kho\s*nhiên\s*liệu)?|đóng\s+gói(?:\s*\d+)?|tổ\s+lập\s+trình(?:\s*-\s*kho\s*máy)?|tổ\s+thay\s+thân|tổ\s+phối\s+hàng|tổ\s+\S+|kho\s+[^,:\n]+|cổng(?:\s+[^,:\n]+)?)/i;
 
 const EQUIPMENT_CONTINUATION_HINTS =
   /^(k để|không để|gỡ bỏ|dịch tv|dịch tiếng việt|kiểm định|nút điều khiển|\(giữa\))/i;
@@ -285,23 +285,39 @@ function translateBilingualTokens(text: string): string {
   // Equipment & domain terms (longer phrases first)
   out = out.replace(/\bFire\s+Alarm\s*\(the break kind\)/gi, 'nút nhấn báo cháy (loại đập vỡ kính)');
   out = out.replace(/\bFire\s+Alarm\b/gi, 'chuông báo cháy');
+  out = out.replace(/\bevac(?:uation)?\s+maps?\b/gi, 'sơ đồ thoát hiểm');
+  out = out.replace(/\bB\.?PCCC\s+icons?\b/gi, 'biểu tượng bình PCCC');
   out = out.replace(/\b(?:boost\s*bar|push\s*bar|pushbar)\s*doors?\b/gi, 'cửa thoát hiểm thanh đẩy');
   out = out.replace(/\bsliding\s+doors?\b/gi, 'cửa lùa');
-  out = out.replace(/\belectrical\s+box(?:es)?\b/gi, 'tủ điện');
+  out = out.replace(/\belectric(?:al)?\s+box(?:es)?\b/gi, 'tủ điện');
   out = out.replace(/\bmedical\s+box(?:es)?\b/gi, 'tủ y tế');
   out = out.replace(/\bmedical\s+checklist\b/gi, 'danh mục kiểm tra tủ y tế');
   out = out.replace(/\baudit\s+checklist\b/gi, 'danh mục kiểm tra đánh giá');
+  out = out.replace(/\beye\s*wash(?:\s+stations?)?\b/gi, 'vòi rửa mắt');
+  out = out.replace(/\bweak\s+water\s+pressure\b/gi, 'lưu lượng nước yếu');
+  out = out.replace(/\blow\s+water\s+pressure\b/gi, 'áp lực nước yếu');
+  out = out.replace(/\bwater\s+pressure\b/gi, 'áp lực nước');
   out = out.replace(/\bsteam\s+boiler\b/gi, 'nồi hơi');
   out = out.replace(/\bclose\s+by\b/gi, 'khu vực gần');
   out = out.replace(/\bmotorbikes?\b/gi, 'xe máy');
+  out = out.replace(/\bracks?\b/gi, 'giá kệ');
   out = out.replace(/\bboxes\b/gi, 'thùng hàng');
   out = out.replace(/\bgarbage\s+bags?\b/gi, 'túi rác');
   out = out.replace(/\bentry\s*ways?\b/gi, 'lối đi vào');
   out = out.replace(/\bfabric\s+rolls?\b/gi, 'cuộn vải');
+  out = out.replace(/\bexit\s+arrow\s+signs?\b/gi, 'biển mũi tên chỉ dẫn lối thoát hiểm (exit)');
+  out = out.replace(/\bexit\s+signs?\b/gi, 'biển chỉ dẫn lối thoát hiểm (exit)');
+  out = out.replace(/\bescape\s+route\s+tape\b/gi, 'băng keo vạch lối thoát hiểm');
+  out = out.replace(/\bescape\s+routes?\b/gi, 'lối thoát hiểm');
   out = out.replace(/\bexit\s+routes?\b/gi, 'lối thoát hiểm');
+  out = out.replace(/\b3[\s-]*ways?\b/gi, 'ngã ba');
+  out = out.replace(/\bcorners?\b/gi, 'góc rẽ');
+  out = out.replace(/\bfaded\b/gi, 'bị mờ');
   out = out.replace(/\bthe\s+lone\s+sewing\s+machine\b/gi, 'máy may đơn lẻ');
   out = out.replace(/\bsewing\s+machines?\b/gi, 'máy may');
   out = out.replace(/\bneedle\s+guards?\b/gi, 'bộ phận bảo vệ kim');
+  out = out.replace(/\beye\s+guards?\b/gi, 'tấm chắn bảo vệ mắt');
+  out = out.replace(/\bbroken\s+needles?\b/gi, 'kim gãy');
   out = out.replace(/\bmetal\s+detectors?\b/gi, 'máy dò kim');
   out = out.replace(/\bcutting\s*(?:&|and)\s*unravel\s+machines?\b/gi, 'máy cắt / xả vải');
   out = out.replace(/\bcutting\s*(?:&|and)\s*unravel\s+tables?\b/gi, 'bàn cắt / xả vải');
@@ -314,11 +330,13 @@ function translateBilingualTokens(text: string): string {
   out = out.replace(/\bname\s+tags?\b/gi, 'bảng tên người quản lý');
   out = out.replace(/\bindicator\b/gi, 'đồng hồ chỉ thị áp suất');
   out = out.replace(/\bhammer\b/gi, 'búa đập kính');
+  out = out.replace(/\bicons?\b/gi, 'biểu tượng');
   out = out.replace(/\bmanual\b/gi, 'hướng dẫn sử dụng (HDSD)');
   out = out.replace(
     /\bmaint\.?\s*sheet\b|\bmaint\.?\s*sh\b|\bmaintenance\s*sheet\b|\bmaintenance\b|\bmaint\.?/gi,
     'phiếu kiểm tra định kỳ',
   );
+  out = out.replace(/\bphiếu\s*(?:KTDK|KT)\b/gi, 'phiếu kiểm tra');
   out = out.replace(/\bKTDK\b|\bKT\b/g, 'phiếu kiểm tra định kỳ');
   out = out.replace(/\bresponsible\s+personnel\b/gi, 'thông tin người phụ trách');
   out = out.replace(/\bwarning\b/gi, 'bảng cảnh báo');
@@ -508,6 +526,59 @@ function expandSingleClauseToVietnamese(
     };
   }
 
+  const changeLabelMatch = clean.match(
+    /^(.+?),\s*change\s+labels?(?:\s*,\s*|\s+to\s+|\s+into\s+|\s+)(?:"([^"]+)"|(.+))$/i,
+  );
+  if (changeLabelMatch) {
+    const subj = translateBilingualTokens(changeLabelMatch[1]);
+    const rawTarget = (changeLabelMatch[2] || changeLabelMatch[3] || '').trim();
+    const labelText = translateLabelText(rawTarget);
+    return {
+      text: `${capitalizeFirst(subj)}: thay đổi nhãn thành "${capitalizeFirst(labelText)}"`,
+    };
+  }
+
+  const pctMachineMissingMatch = clean.match(
+    /^(\d+%)\s+(sewing\s+machines?|máy may)\s*,\s*missing\s*,\s*(.+)$/i,
+  );
+  if (pctMachineMissingMatch) {
+    const pct = pctMachineMissingMatch[1];
+    const machine = translateBilingualTokens(pctMachineMissingMatch[2]);
+    const missingItem = translateBilingualTokens(pctMachineMissingMatch[3]);
+    return {
+      text: `Khoảng ${pct} ${machine} thiếu ${missingItem}`,
+    };
+  }
+
+  const sharpToolsListMatch = clean.match(
+    /^lỗi chung\s*,\s*không quản lý vật nhọn\s*,\s*(.+)$/i,
+  );
+  if (sharpToolsListMatch) {
+    const items = sharpToolsListMatch[1]
+      .split(/\s*,\s*/)
+      .map((s) => translateBilingualTokens(s))
+      .filter(Boolean);
+    return {
+      text: `Lỗi chung: chưa quản lý vật nhọn (${items.join(', ')})`,
+    };
+  }
+
+  const fadedMatch = clean.match(/^faded\s+(.+)$/i);
+  if (fadedMatch) {
+    const item = translateBilingualTokens(fadedMatch[1]);
+    return {
+      text: `${capitalizeFirst(item)} bị mờ, cần dán lại`,
+    };
+  }
+
+  const subjectKtMatch = clean.match(/^(.+?),\s*(?:KTDK|KT)$/i);
+  if (subjectKtMatch) {
+    const subj = translateBilingualTokens(subjectKtMatch[1]);
+    return {
+      text: `${capitalizeFirst(subj)}: thiếu phiếu kiểm tra định kỳ`,
+    };
+  }
+
   // 2. Check dictionary PhraseRewriteRule only when pattern matches the whole clause closely
   const ruleHit = matchPhraseRewriteRule(area, clean, dictionary);
   if (ruleHit) {
@@ -583,15 +654,20 @@ export function expandComplianceNoteText(
   const clean = preCleanNoteNoise(rawDetails);
   if (!clean) return { details: '', ruleHit: null };
 
-  // If there is no '+', try full phrase rewrite rule first
-  if (!clean.includes('+')) {
-    const fullRuleHit = matchPhraseRewriteRule(area, clean, dictionary);
-    if (fullRuleHit) {
-      const lenRatio = fullRuleHit.matchedPattern.length / clean.length;
-      if (lenRatio >= 0.72 || clean.toLowerCase() === fullRuleHit.matchedPattern) {
-        return { details: fullRuleHit.rule.rewriteDetails, ruleHit: fullRuleHit };
-      }
+  // Try full-text phrase rewrite rule first when it closely covers the whole note (including explicit '+' rules)
+  const fullRuleHit = matchPhraseRewriteRule(area, clean, dictionary);
+  if (fullRuleHit) {
+    const lenRatio = fullRuleHit.matchedPattern.length / clean.length;
+    if (
+      clean.toLowerCase() === fullRuleHit.matchedPattern ||
+      (!clean.includes('+') && lenRatio >= 0.72) ||
+      (clean.includes('+') && lenRatio >= 0.88)
+    ) {
+      return { details: fullRuleHit.rule.rewriteDetails, ruleHit: fullRuleHit };
     }
+  }
+
+  if (!clean.includes('+')) {
     const single = expandSingleClauseToVietnamese(area, clean, dictionary);
     return {
       details: single.text,
@@ -784,7 +860,7 @@ export function parseNotepadText(
     let line = rawLine.trim();
 
     if (stripLeadingNumbers) {
-      line = line.replace(/^\d+\s*[\.\)\-:]\s*/, '').trim();
+      line = line.replace(/^\d+(?:\s*[\.\):]\s*|\s+-\s*|\s*-\s+)/, '').trim();
     }
 
     // Blank line or explicit "bỏ"
@@ -1110,5 +1186,7 @@ export function materializeChecklistItemsFromEntries(
       dueDate: '',
       imageNote: '',
       notes: '',
+      included: true,
+      isPreAuditPriority: true,
     }));
 }

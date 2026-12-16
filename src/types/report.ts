@@ -46,6 +46,8 @@ export interface ChecklistItem {
   dueDate: string; // Col E: Ngày hoàn thành
   imageNote: string; // Col F: Hình ảnh / Cách xử lý
   notes: string; // Col G: Ghi chú
+  included?: boolean; // Auditor toggle: include in exported Excel / Email
+  isPreAuditPriority?: boolean; // Pin to top of Sheet 3 with [TRƯỚC NGÀY AUDIT] badge
 }
 
 export interface TourPendingComposer {
@@ -59,7 +61,9 @@ export interface TourPendingComposer {
   updatedAt: number;
 }
 
-export type ReportLayoutMode = 'ops' | 'classic' | 'dt2_field';
+export type ReportLayoutMode = 'ops' | 'classic' | 'dt2_field' | 'dt2_modern';
+export type Dt2PhotoOrientation = 'portrait' | 'landscape';
+export type Dt2Sheet2OrderMode = 'auto_area' | 'sequential';
 
 export interface InspectionReportDraft {
   version: 1;
@@ -72,6 +76,9 @@ export interface InspectionReportDraft {
   smartRowSizing?: boolean;
   reportLayoutMode?: ReportLayoutMode;
   groupByAreaInExport?: boolean;
+  dt2PhotoOrientation?: Dt2PhotoOrientation;
+  dt2Sheet2OrderMode?: Dt2Sheet2OrderMode;
+  dt2InkSaverImages?: boolean;
   updatedAt: number;
 }
 
