@@ -276,7 +276,7 @@ export async function requestDriveAccessToken(
             ) {
               clearInMemoryDriveToken();
               finishReject(
-                new DriveAuthExpiredError('Vui lòng cấp quyền Google Drive (drive.file) để lưu báo cáo'),
+                new DriveAuthExpiredError('Vui lòng cho phép lưu báo cáo lên Google Drive'),
               );
               return;
             }
@@ -297,7 +297,7 @@ export async function requestDriveAccessToken(
               finishReject(new Error('Bạn đã đóng cửa sổ đăng nhập Google'));
             } else if (err.type === 'popup_failed_to_open') {
               finishReject(
-                new Error('Trình duyệt đang chặn cửa sổ bật lên (Popup) đăng nhập Google'),
+                new Error('Cửa sổ đăng nhập Google đang bị chặn. Vui lòng cho phép mở cửa sổ và thử lại'),
               );
             } else {
               finishReject(

@@ -50,6 +50,7 @@ import {
   normalizeAreaName,
 } from '../utils/notepadParser';
 import { getZoneToneStyleSet } from '../utils/reportColors';
+import { logTechnical } from '../utils/techLog';
 
 interface FactoryTourViewProps {
   sections: ReportSection[];
@@ -273,7 +274,7 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
   const handleStartListening = () => {
     if (!speechCtor) {
       setSpeechError(
-        'Trình duyệt chưa hỗ trợ nhận diện giọng nói trực tiếp. Hãy mở bằng Safari/Chrome hoặc dùng mic trên bàn phím.',
+        'Máy này chưa nghe giọng nói được. Vui lòng dùng nút mic trên bàn phím.',
       );
       return;
     }
@@ -319,13 +320,14 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
           return;
         }
         if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
-          setSpeechError('Chưa cấp quyền Micro. Hãy cho phép quyền Micro trong trình duyệt.');
+          setSpeechError('Vui lòng cho phép dùng micro để ghi giọng nói.');
         } else if (event.error === 'no-speech') {
-          setSpeechError('Không nghe thấy giọng nói. Hãy bấm mic và nói gần hơn.');
+          setSpeechError('Chưa nghe rõ. Vui lòng bấm mic và nói gần hơn.');
         } else if (event.error === 'network') {
-          setSpeechError('Nhận diện giọng nói cần kết nối mạng hoặc gói ngôn ngữ ngoại tuyến.');
+          setSpeechError('Ghi giọng nói cần có mạng.');
         } else {
-          setSpeechError(`Lỗi nhận diện giọng nói (${event.error}).`);
+          logTechnical('Ghi giọng nói', event.error);
+        setSpeechError('Chưa ghi được giọng nói, vui lòng thử lại.');
         }
       };
 
@@ -367,7 +369,7 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
     } catch {
       recognitionRef.current = null;
       setIsListening(false);
-      setSpeechError('Không thể khởi động Micro trên thiết bị này.');
+      setSpeechError('Chưa mở được micro trên máy này.');
     }
   };
 
@@ -958,12 +960,12 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
               {editingRow ? `Bổ sung lỗi #${editingIdx + 1}` : 'Ghi nhận lỗi'}
             </h2>
             {saveError ? (
-              <p className="text-[11px] font-medium text-red-600 dark:text-red-400">
+              <p className="text-xs font-medium text-red-600 dark:text-red-400">
                 {saveError}
               </p>
             ) : (
               lastSavedAt && (
-                <p className="font-mono-tabular text-[11px] text-slate-400 dark:text-slate-500">
+                <p className="font-mono-tabular text-xs text-slate-400 dark:text-slate-500">
                   Đã lưu {formatTimestampTime(lastSavedAt)}
                 </p>
               )
@@ -1021,7 +1023,7 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
                 <button
                   type="button"
                   onClick={handleSwitchToNewComposer}
-                  className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-emerald-600 px-2.5 py-0.5 text-[11px] font-bold text-white hover:bg-emerald-700"
+                  className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-emerald-600 px-2.5 py-0.5 text-xs font-bold text-white hover:bg-emerald-700"
                 >
                   <Plus className="h-3 w-3" />
                   Mới
@@ -1072,7 +1074,7 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
                       })),
                     )
                   }
-                  className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100 disabled:opacity-50 dark:border-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-300"
+                  className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-100 disabled:opacity-50 dark:border-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-300"
                   title="Lưu ảnh đang chụp vào Album ảnh điện thoại"
                 >
                   <Download className="h-3 w-3" />
@@ -1105,7 +1107,7 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
               title="Chụp ảnh hiện trường"
             >
               <Camera className="h-7 w-7" />
-              <span className="text-[10px] font-semibold">Chụp</span>
+              <span className="text-xs font-semibold">Chụp</span>
             </button>
 
             {/* Attached Thumbnails (tap to Khoanh đỏ, X to remove) */}
@@ -1163,13 +1165,13 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
                 title="Chọn ảnh từ máy"
               >
                 <Plus className="h-5 w-5" />
-                <span className="text-[10px] font-medium">Thư viện</span>
+                <span className="text-xs font-medium">Thư viện</span>
               </button>
             )}
           </div>
 
           {photoBackupNotice && (
-            <div className="mt-2 flex items-start justify-between gap-2 rounded-lg bg-slate-50 px-2.5 py-1.5 text-[11px] text-slate-600 dark:bg-slate-950/60 dark:text-slate-300">
+            <div className="mt-2 flex items-start justify-between gap-2 rounded-lg bg-slate-50 px-2.5 py-1.5 text-xs text-slate-600 dark:bg-slate-950/60 dark:text-slate-300">
               <span>{photoBackupNotice}</span>
               <button
                 type="button"
@@ -1250,7 +1252,7 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
 
               {useTightenedDt1 ? (
                 <div className="space-y-2.5">
-                  <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+                  <div className="flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
                     <span>Danh sách khu vực Đức Thành 1 (Xưởng 3 = Cắt Phối Hàng)</span>
                     {onOpenEvacMap && (
                       <button
@@ -1288,7 +1290,7 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
                               }`}
                             >
                               <span
-                                className={`font-mono-tabular text-[10px] font-bold ${
+                                className={`font-mono-tabular text-xs font-bold ${
                                   active ? tone.chipBadgeActive : tone.chipBadgeIdle
                                 }`}
                               >
@@ -1296,7 +1298,7 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
                               </span>
                               <span>{zone.name}</span>
                               {matchedAlias && (
-                                <span className="text-[10px] opacity-75">
+                                <span className="text-xs opacity-75">
                                   ({matchedAlias})
                                 </span>
                               )}
@@ -1311,7 +1313,7 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
                         const groupTone = getZoneToneStyleSet(group.label, group.id);
                         return (
                           <div key={group.id} className="space-y-1">
-                            <div className={`flex items-center gap-1.5 text-[10px] font-bold tracking-wide uppercase ${groupTone.groupHeaderText}`}>
+                            <div className={`flex items-center gap-1.5 text-xs font-bold tracking-wide uppercase ${groupTone.groupHeaderText}`}>
                               <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${groupTone.groupHeaderDot}`} />
                               <span>{group.label}</span>
                             </div>
@@ -1334,7 +1336,7 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
                                     }`}
                                   >
                                     <span
-                                      className={`font-mono-tabular text-[10px] font-bold ${
+                                      className={`font-mono-tabular text-xs font-bold ${
                                         active ? tone.chipBadgeActive : tone.chipBadgeIdle
                                       }`}
                                     >
@@ -1342,7 +1344,7 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
                                     </span>
                                     <span>{zone.name}</span>
                                     {zone.name === 'Cắt Phối Hàng' && (
-                                      <span className="text-[10px] opacity-70">(X3)</span>
+                                      <span className="text-xs opacity-70">(X3)</span>
                                     )}
                                   </button>
                                 );
@@ -1457,9 +1459,9 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
 
           {/* Subtle bottom-left live rewrite hint (only if matched) */}
           {liveRewritePreview && (
-            <div className="pointer-events-none absolute right-16 bottom-3 left-4 flex items-center gap-1.5 truncate text-[11px] text-emerald-700 dark:text-emerald-400">
+            <div className="pointer-events-none absolute right-16 bottom-3 left-4 flex items-center gap-1.5 truncate text-xs text-emerald-700 dark:text-emerald-400">
               <Sparkles className="h-3 w-3 shrink-0" />
-              <span className="truncate">Chuẩn hóa: {liveRewritePreview}</span>
+              <span className="truncate">Sẽ ghi: {liveRewritePreview}</span>
             </div>
           )}
 
@@ -1503,12 +1505,12 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
             type="button"
             onClick={onOpenClipboardBackup}
             className="absolute -top-9 left-1/2 flex h-[72px] w-[72px] -translate-x-1/2 flex-col items-center justify-center gap-0.5 rounded-full border-2 border-slate-900 bg-slate-900 text-white shadow-lg ring-4 ring-slate-50 transition-transform hover:scale-105 active:scale-95 dark:border-emerald-400/80 dark:bg-emerald-600 dark:text-white dark:ring-slate-950"
-            title="Quick Save / Load tiến độ (chống mất dữ liệu khi tắt app)"
-            aria-label="Save tiến độ (Quick Save / Load)"
+            title="Sao lưu và mở lại"
+            aria-label="Sao lưu và mở lại"
           >
             <Save className="h-6 w-6" />
-            <span className="text-[11px] leading-none font-bold tracking-wide">
-              Save
+            <span className="text-xs leading-none font-bold tracking-wide">
+              Sao lưu
             </span>
           </button>
 
@@ -1519,7 +1521,7 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
             className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-semibold text-slate-900 transition-colors hover:bg-slate-100 disabled:opacity-50 sm:text-sm dark:text-slate-100 dark:hover:bg-slate-800"
           >
             <Share className="h-4 w-4 shrink-0" />
-            <span>{isExporting ? 'Đang xuất...' : 'Xuất Excel'}</span>
+            <span>{isExporting ? 'Đang xuất...' : 'Tải Excel'}</span>
           </button>
         </div>
       </div>
@@ -1693,7 +1695,7 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
             </div>
 
             <label className="flex cursor-pointer items-center justify-between rounded-xl border border-slate-200 px-3 py-2.5 text-xs font-medium text-slate-700 dark:border-slate-800 dark:text-slate-300">
-              <span>Tự chuẩn hóa câu khi bấm Lưu</span>
+              <span>Viết lại thành câu đầy đủ khi lưu</span>
               <input
                 type="checkbox"
                 checked={composer.autoRewrite}
@@ -1740,7 +1742,7 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
               </div>
             )}
 
-            <div className="border-t border-slate-100 pt-3 text-center text-[11px] text-slate-400 dark:border-slate-800 dark:text-slate-500">
+            <div className="border-t border-slate-100 pt-3 text-center text-xs text-slate-400 dark:border-slate-800 dark:text-slate-500">
               Phát triển bởi <span className="font-medium text-slate-600 dark:text-slate-300">Tân Võ</span> ·{' '}
               <a
                 href="mailto:James.vo@dtuniforms.com"
@@ -1771,7 +1773,7 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
                 <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
                   Đã ghi nhận trong {activeSection?.title || 'LỖI MỚI'} ({recentRows.length})
                 </h3>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                <p className="text-xs text-slate-500 dark:text-slate-400">
                   Mới nhất hiển thị ở trên cùng
                 </p>
               </div>
@@ -1789,7 +1791,7 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
                       );
                       void handleSaveImagesToAlbum(allImages);
                     }}
-                    className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100 disabled:opacity-50 dark:border-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-300"
+                    className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-100 disabled:opacity-50 dark:border-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-300"
                     title="Lưu toàn bộ ảnh đã chụp trong buổi đi xưởng vào Album điện thoại"
                   >
                     <Download className="h-3.5 w-3.5" />
@@ -1837,7 +1839,7 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
                             #{number}
                           </span>
                           {row.category && (
-                            <span className="rounded bg-white px-1.5 py-0.5 text-[11px] font-semibold text-slate-800 dark:bg-slate-800 dark:text-slate-200">
+                            <span className="rounded bg-white px-1.5 py-0.5 text-xs font-semibold text-slate-800 dark:bg-slate-800 dark:text-slate-200">
                               {row.category}
                             </span>
                           )}
@@ -1846,7 +1848,7 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
                               · {row.area}
                             </span>
                           )}
-                          <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+                          <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
                             Chạm để sửa/bổ sung
                           </span>
                         </div>

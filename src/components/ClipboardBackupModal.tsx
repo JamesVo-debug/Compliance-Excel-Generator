@@ -102,20 +102,19 @@ export const ClipboardBackupModal: React.FC<ClipboardBackupModalProps> = ({
     const payload = textOnly ? stats.lite : stats.full;
     try {
       await navigator.clipboard.writeText(payload.json);
-      const sizeStr = formatBytesLabel(payload.sizeBytes);
       setFeedback(
         textOnly
-          ? `Đã Quick Save bản nhẹ chỉ chữ (${sizeStr} · ${payload.issueCount} lỗi) vào Clipboard.`
-          : `Đã Quick Save toàn bộ (${sizeStr} · ${payload.issueCount} lỗi, ${payload.imageCount} ảnh) vào Clipboard.`,
+          ? `Đã chép phần chữ (${payload.issueCount} lỗi).`
+          : `Đã chép ${payload.issueCount} lỗi và ${payload.imageCount} ảnh.`,
       );
       if (!textOnly && payload.sizeBytes > 4 * 1024 * 1024) {
         setWarning(
-          'File Save khá nặng (>4 MB): trên iPhone pin yếu/RAM thấp, bạn nên bấm thêm "Save ra File lưu trữ" vào Tệp để tránh iOS xóa bộ nhớ tạm.',
+          'Báo cáo có nhiều ảnh. Nên bấm thêm "Tải bản sao lưu" để giữ chắc chắn.',
         );
       }
     } catch {
       setWarning(
-        'iPhone chặn chép thẳng vào bộ nhớ tạm. Hãy bấm "Save ra File lưu trữ" ở dưới để cất vào Tệp (Files) nhé.',
+        'Máy này chưa cho chép. Vui lòng bấm "Tải bản sao lưu".',
       );
     }
   };
@@ -127,12 +126,12 @@ export const ClipboardBackupModal: React.FC<ClipboardBackupModalProps> = ({
       const mode = await shareOrDownloadJsonDraft(draft);
       setFeedback(
         mode === 'shared'
-          ? 'Đã mở menu Chia sẻ — chọn "Lưu vào Tệp" (Save to Files) để cất File Save.'
-          : 'Đã tải File Save về máy.',
+          ? 'Chọn "Lưu vào Tệp" để giữ bản sao lưu.'
+          : 'Đã tải bản sao lưu.',
       );
     } catch (err) {
       if (err instanceof Error && err.name === 'AbortError') return;
-      setWarning('Không thể tạo File Save lúc này.');
+      setWarning('Chưa tạo được bản sao lưu, vui lòng thử lại.');
     }
   };
 
@@ -168,7 +167,7 @@ export const ClipboardBackupModal: React.FC<ClipboardBackupModalProps> = ({
     if (!res) {
       setParsedRestore(null);
       setPasteError(
-        'Đoạn mã hoặc File Save chưa hợp lệ (hoặc bị cắt bớt do quá dài khi dán).',
+        'Nội dung dán chưa đầy đủ. Vui lòng dùng "Mở bản sao lưu".',
       );
     } else {
       setParsedRestore(res);
@@ -181,13 +180,13 @@ export const ClipboardBackupModal: React.FC<ClipboardBackupModalProps> = ({
     try {
       const text = await navigator.clipboard.readText();
       if (!text.trim()) {
-        setPasteError('Bộ nhớ tạm (Clipboard) hiện đang trống.');
+        setPasteError('Chưa có nội dung nào được chép.');
         return;
       }
       tryParseText(text);
     } catch {
       setPasteError(
-        'iPhone không cho đọc tự động. Hãy chạm vào ô bên dưới rồi chọn "Dán" (Paste) thủ công.',
+        'Vui lòng chạm vào ô bên dưới và chọn "Dán".',
       );
     } finally {
       setIsReadingClipboard(false);
@@ -202,7 +201,7 @@ export const ClipboardBackupModal: React.FC<ClipboardBackupModalProps> = ({
       const text = await file.text();
       tryParseText(text);
     } catch {
-      setPasteError('Không thể đọc File Save đã chọn.');
+      setPasteError('Chưa mở được tệp này.');
     }
   };
 
@@ -219,7 +218,7 @@ export const ClipboardBackupModal: React.FC<ClipboardBackupModalProps> = ({
       className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/75 p-0 backdrop-blur-xs sm:items-center sm:p-4"
       role="dialog"
       aria-modal="true"
-      aria-label="Save và Load tiến độ"
+      aria-label="Sao lưu và mở lại"
       onClick={onClose}
     >
       <div
@@ -237,7 +236,7 @@ export const ClipboardBackupModal: React.FC<ClipboardBackupModalProps> = ({
                 <h3 className="text-base font-bold tracking-tight text-slate-900 dark:text-slate-100">
                   Memory Card
                 </h3>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                <p className="text-xs text-slate-500 dark:text-slate-400">
                   {factoryLabel} · {formattedDate}
                 </p>
               </div>
@@ -297,7 +296,7 @@ export const ClipboardBackupModal: React.FC<ClipboardBackupModalProps> = ({
                   <div className="font-mono-tabular text-sm font-bold text-slate-900 dark:text-slate-100">
                     {stats.full.issueCount}
                   </div>
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                  <div className="text-xs text-slate-500 dark:text-slate-400">
                     Lỗi đã ghi
                   </div>
                 </div>
@@ -305,7 +304,7 @@ export const ClipboardBackupModal: React.FC<ClipboardBackupModalProps> = ({
                   <div className="font-mono-tabular text-sm font-bold text-slate-900 dark:text-slate-100">
                     {allExportableImages.length}
                   </div>
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                  <div className="text-xs text-slate-500 dark:text-slate-400">
                     Ảnh hiện trường
                   </div>
                 </div>
@@ -313,7 +312,7 @@ export const ClipboardBackupModal: React.FC<ClipboardBackupModalProps> = ({
                   <div className="font-mono-tabular text-sm font-bold text-slate-900 dark:text-slate-100">
                     {formatBytesLabel(stats.full.sizeBytes)}
                   </div>
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                  <div className="text-xs text-slate-500 dark:text-slate-400">
                     Dung lượng
                   </div>
                 </div>
@@ -321,8 +320,8 @@ export const ClipboardBackupModal: React.FC<ClipboardBackupModalProps> = ({
 
               {/* Group 1: Save Progress (Text + Images / File Save) */}
               <div className="space-y-2">
-                <div className="px-0.5 text-[11px] font-semibold tracking-wider text-slate-400 uppercase dark:text-slate-500">
-                  Sao lưu tiến độ
+                <div className="px-0.5 text-xs font-semibold tracking-wider text-slate-400 uppercase dark:text-slate-500">
+                  Sao lưu
                 </div>
 
                 {/* Primary Hero Action: Quick Save Full */}
@@ -337,14 +336,14 @@ export const ClipboardBackupModal: React.FC<ClipboardBackupModalProps> = ({
                     </div>
                     <div className="min-w-0">
                       <div className="text-sm font-semibold">
-                        Quick Save vào Clipboard
+                        Chép toàn bộ
                       </div>
-                      <div className="truncate text-[11px] text-slate-300 dark:text-emerald-100">
-                        Chép toàn bộ chữ &amp; ảnh để dán lại khi cần
+                      <div className="truncate text-xs text-slate-300 dark:text-emerald-100">
+                        Chữ và ảnh, để dán sang Zalo
                       </div>
                     </div>
                   </div>
-                  <span className="font-mono-tabular shrink-0 rounded-lg bg-white/15 px-2 py-1 text-[11px] font-semibold">
+                  <span className="font-mono-tabular shrink-0 rounded-lg bg-white/15 px-2 py-1 text-xs font-semibold">
                     {formatBytesLabel(stats.full.sizeBytes)}
                   </span>
                 </button>
@@ -361,14 +360,14 @@ export const ClipboardBackupModal: React.FC<ClipboardBackupModalProps> = ({
                     </div>
                     <div className="min-w-0">
                       <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                        Save ra File lưu trữ
+                        Tải bản sao lưu
                       </div>
-                      <div className="truncate text-[11px] text-slate-500 dark:text-slate-400">
-                        Lưu vào Tệp / Files (an toàn nhất trên iPhone)
+                      <div className="truncate text-xs text-slate-500 dark:text-slate-400">
+                        Giữ một tệp trên máy
                       </div>
                     </div>
                   </div>
-                  <span className="shrink-0 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+                  <span className="shrink-0 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
                     Tệp
                   </span>
                 </button>
@@ -385,14 +384,14 @@ export const ClipboardBackupModal: React.FC<ClipboardBackupModalProps> = ({
                     </div>
                     <div className="min-w-0">
                       <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                        Save nhẹ (Chỉ chữ)
+                        Chỉ chép chữ
                       </div>
-                      <div className="truncate text-[11px] text-slate-500 dark:text-slate-400">
-                        Siêu nhẹ khi iPhone pin yếu / đầy RAM
+                      <div className="truncate text-xs text-slate-500 dark:text-slate-400">
+                        Nhẹ và nhanh, không kèm ảnh
                       </div>
                     </div>
                   </div>
-                  <span className="font-mono-tabular shrink-0 rounded-lg bg-slate-100 px-2 py-1 text-[11px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                  <span className="font-mono-tabular shrink-0 rounded-lg bg-slate-100 px-2 py-1 text-xs font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
                     {formatBytesLabel(stats.lite.sizeBytes)}
                   </span>
                 </button>
@@ -400,7 +399,7 @@ export const ClipboardBackupModal: React.FC<ClipboardBackupModalProps> = ({
 
               {/* Group 2: Save Photos to Phone Album */}
               <div className="space-y-2">
-                <div className="px-0.5 text-[11px] font-semibold tracking-wider text-slate-400 uppercase dark:text-slate-500">
+                <div className="px-0.5 text-xs font-semibold tracking-wider text-slate-400 uppercase dark:text-slate-500">
                   Ảnh hiện trường
                 </div>
 
@@ -420,9 +419,9 @@ export const ClipboardBackupModal: React.FC<ClipboardBackupModalProps> = ({
                           ? 'Đang chuẩn bị ảnh...'
                           : 'Lưu tất cả ảnh vào Album'}
                       </div>
-                      <div className="truncate text-[11px] text-emerald-700 dark:text-emerald-300">
+                      <div className="truncate text-xs text-emerald-700 dark:text-emerald-300">
                         {allExportableImages.length > 0
-                          ? `Cất ${allExportableImages.length} ảnh vào Photos / Thư viện để phòng sập nguồn`
+                          ? `${allExportableImages.length} ảnh`
                           : 'Chưa có ảnh nào để lưu vào Album'}
                       </div>
                     </div>
@@ -456,7 +455,7 @@ export const ClipboardBackupModal: React.FC<ClipboardBackupModalProps> = ({
                   >
                     <ClipboardPaste className="h-5 w-5" />
                     <span>
-                      {isReadingClipboard ? 'Đang đọc...' : 'Load từ Clipboard'}
+                      {isReadingClipboard ? 'Đang đọc...' : 'Dán nội dung đã chép'}
                     </span>
                   </button>
 
@@ -473,19 +472,19 @@ export const ClipboardBackupModal: React.FC<ClipboardBackupModalProps> = ({
                     className="flex flex-col items-center justify-center gap-1.5 rounded-2xl border border-slate-200 bg-white px-3 py-3.5 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-100 dark:hover:bg-slate-800"
                   >
                     <FolderOpen className="h-5 w-5 text-slate-600 dark:text-slate-300" />
-                    <span>Mở File Save</span>
+                    <span>Mở bản sao lưu</span>
                   </button>
                 </div>
 
                 <div>
-                  <label className="mb-1.5 block text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                    Hoặc dán thủ công (khi iPhone hỏi quyền Dán)
+                  <label className="mb-1.5 block text-xs font-semibold text-slate-500 dark:text-slate-400">
+                    Hoặc dán vào đây
                   </label>
                   <textarea
                     rows={4}
                     value={pasteInput}
                     onChange={(e) => tryParseText(e.target.value)}
-                    placeholder='Chạm vào đây rồi chọn "Dán" (Paste) đoạn mã Save...'
+                    placeholder='Chạm vào đây và chọn "Dán"'
                     className="font-mono-tabular w-full rounded-2xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-800 placeholder:font-sans placeholder:text-slate-400 focus:border-slate-900 focus:bg-white focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-slate-200"
                   />
                 </div>
@@ -503,7 +502,7 @@ export const ClipboardBackupModal: React.FC<ClipboardBackupModalProps> = ({
                         Tìm thấy: {parsedRestore.issueCount} lỗi ·{' '}
                         {parsedRestore.imageCount} ảnh
                       </div>
-                      <div className="mt-0.5 text-[11px] opacity-85">
+                      <div className="mt-0.5 text-xs opacity-85">
                         {getFactoryOption(parsedRestore.draft.factoryId).label} ·{' '}
                         {formatIsoToDdMmYyyy(parsedRestore.draft.inspectionDateIso)}
                       </div>

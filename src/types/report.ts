@@ -1,3 +1,6 @@
+/** Set only when a photo looks hard to read; absent means nothing was noticed. */
+export type PhotoConcern = 'dark' | 'bright' | 'blurry' | 'small';
+
 export interface CroppedImage {
   id: string;
   dataUrl: string;
@@ -6,6 +9,7 @@ export interface CroppedImage {
   sourceId?: string;
   driveFileId?: string;
   driveUploadedAt?: number;
+  concern?: PhotoConcern;
 }
 
 export interface StagingPhoto {
@@ -18,6 +22,7 @@ export interface StagingPhoto {
   lastModified?: number;
   driveFileId?: string;
   driveUploadedAt?: number;
+  concern?: PhotoConcern;
 }
 
 export interface FindingRow {
@@ -29,6 +34,8 @@ export interface FindingRow {
   dueDate: string; // Col E: Ngày hoàn thành
   images: CroppedImage[]; // Col F: Hình ảnh (0..3)
   notes: string; // Col G: Ghi chú
+  sourceNote?: string; // What was typed before the wording was tidied up
+  areaFromAbove?: string; // Area carried over from the previous note, until someone changes it
 }
 
 export interface ReportSection {
@@ -79,10 +86,16 @@ export interface InspectionReportDraft {
   dt2PhotoOrientation?: Dt2PhotoOrientation;
   dt2Sheet2OrderMode?: Dt2Sheet2OrderMode;
   dt2InkSaverImages?: boolean;
+  /** Notes typed in step 1 that have not been turned into rows yet */
+  quickNotes?: string;
+  /** Review questions the user already answered "Đúng rồi" to */
+  reviewedFlags?: string[];
+  /** Adds the "Tổng hợp" and "Danh sách để lọc" pages (on unless set to false) */
+  includeSummarySheets?: boolean;
   updatedAt: number;
 }
 
-export type ActiveViewTab = 'editor' | 'tour' | 'preview' | 'checklist' | 'library';
+export type ActiveViewTab = 'quick' | 'editor' | 'tour' | 'preview' | 'checklist' | 'library';
 
 export type DriveSyncStatus =
   | 'disconnected'

@@ -1,6 +1,7 @@
 import { FACTORY_OPTIONS } from '../data/presets';
 import { InspectionReportDraft, PersistedDriveSyncState } from '../types/report';
 import { formatIsoToDdMmYyyy } from './dateHelpers';
+import { repairDraft } from './draftRepair';
 
 const DB_NAME = 'factory_compliance_report_db';
 const DB_VERSION = 2;
@@ -158,7 +159,7 @@ function readEmergencyDraftSync(): InspectionReportDraft | null {
     const raw = localStorage.getItem(EMERGENCY_LS_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as unknown;
-    return validateImportedDraft(parsed) ? parsed : null;
+    return repairDraft(parsed);
   } catch {
     return null;
   }
@@ -185,7 +186,7 @@ export async function loadDraftFromIndexedDB(): Promise<InspectionReportDraft | 
       const req = store.get(ACTIVE_KEY);
       req.onsuccess = () => {
         const value = req.result as InspectionReportDraft | undefined;
-        resolve(value ?? null);
+        resolve(value ? repairDraft(value) : null);
       };
       req.onerror = () => reject(req.error ?? new Error('Không thể mở bản nháp'));
     });
@@ -273,7 +274,7 @@ export async function loadFactoryDraftFromIndexedDB(
       const req = store.get(factoryDraftKey(factoryId));
       req.onsuccess = () => {
         const value = req.result as InspectionReportDraft | undefined;
-        resolve(value ?? null);
+        resolve(value ? repairDraft(value) : null);
       };
       req.onerror = () => reject(req.error ?? new Error('Lỗi đọc bản nháp nhà máy'));
     });
@@ -344,15 +345,6 @@ export async function clearDraftFromIndexedDB(): Promise<void> {
     req.onsuccess = () => resolve();
     req.onerror = () => reject(req.error ?? new Error('Lỗi xóa bản nháp'));
   });
-}
-
-export function validateImportedDraft(raw: unknown): raw is InspectionReportDraft {
-  if (!raw || typeof raw !== 'object') return false;
-  const candidate = raw as Partial<InspectionReportDraft>;
-  if (typeof candidate.inspectionDateIso !== 'string') return false;
-  if (!Array.isArray(candidate.sections)) return false;
-  if (!Array.isArray(candidate.checklist)) return false;
-  return true;
 }
 
 /**
@@ -436,12 +428,11 @@ export function parseClipboardBackupJson(rawText: string): {
   if (!trimmed) return null;
   try {
     const parsed = JSON.parse(trimmed) as unknown;
-    if (!validateImportedDraft(parsed)) return null;
-    const cleaned = {
-      ...parsed,
-      stagingPhotos: Array.isArray(parsed.stagingPhotos) ? parsed.stagingPhotos : [],
-      updatedAt: Date.now(),
-    } as InspectionReportDraft & { isSample?: boolean };
+    const repaired = repairDraft(parsed);
+    if (!repaired) return null;
+    const cleaned = { ...repaired, updatedAt: Date.now() } as InspectionReportDraft & {
+      isSample?: boolean;
+    };
     delete cleaned.isSample;
 
     const issueCount = cleaned.sections.reduce((acc, s) => acc + s.rows.length, 0);

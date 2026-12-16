@@ -1,5 +1,6 @@
 import ExcelJS from 'exceljs';
 import { createId, FACTORY_OPTIONS } from '../data/presets';
+import { ALL_SEMANTIC_ZONE_GROUPS } from '../data/factoryZones';
 import { CroppedImage, FindingRow } from '../types/report';
 import { encodeCanvasOptimized, loadImageElement } from './imageHelpers';
 
@@ -27,6 +28,22 @@ function colLettersToNumber(letters: string): number {
     num = num * 26 + (upper.charCodeAt(i) - 64);
   }
   return num;
+}
+
+/** "▸ LỖI MỚI (2)" and "LỖI MỚI (2 lỗi)" both came from a section called "LỖI MỚI". */
+export function cleanSectionBanner(text: string): string {
+  return text
+    .replace(/^▸\s*/, '')
+    .replace(/\s*\(\d+(\s*lỗi)?\)\s*$/i, '')
+    .trim();
+}
+
+/** Drops the zone label the "modern" layout prints under each area name. */
+export function cleanAreaLabel(text: string): string {
+  const lines = text.split('\n');
+  const last = lines[lines.length - 1].trim();
+  const isZoneLabel = ALL_SEMANTIC_ZONE_GROUPS.some((group) => group.shortLabel === last);
+  return (lines.length > 1 && isZoneLabel ? lines.slice(0, -1).join('\n') : text).trim();
 }
 
 interface MergeRange {
@@ -326,7 +343,7 @@ export async function parseFindingsFromExcelBuffer(
     if (bannerMerge) {
       const bannerText = extractCellString(row.getCell(1).value);
       if (bannerText) {
-        currentSectionTitle = bannerText;
+        currentSectionTitle = cleanSectionBanner(bannerText) || bannerText;
         lastCategory = '';
         lastArea = '';
       }
@@ -357,6 +374,7 @@ export async function parseFindingsFromExcelBuffer(
     let areaText = extractCellString(
       areaCell.isMerged && areaCell.master ? areaCell.master.value : areaCell.value,
     );
+    areaText = cleanAreaLabel(areaText);
 
     // Skip empty section placeholder rows
     if (
@@ -371,7 +389,13 @@ export async function parseFindingsFromExcelBuffer(
     let rowImgSpecs = (imagesByRow.get(r) ?? []).sort((a, b) => a.sortX - b.sortX).slice(0, 3);
     if (rowImgSpecs.length === 0 && dt2ImagesByCardIdx.size > 0 && (detailsText || categoryText || areaText)) {
       dt2CardCounter += 1;
-      rowImgSpecs = (dt2ImagesByCardIdx.get(dt2CardCounter) ?? [])
+      // Photo pages can be in a different order from this list, so follow the "Trang N" reference
+      let photoPage = dt2CardCounter;
+      row.eachCell({ includeEmpty: false }, (cell) => {
+        const ref = extractCellString(cell.value).match(/^Trang (\d+)$/i);
+        if (ref) photoPage = Number(ref[1]);
+      });
+      rowImgSpecs = (dt2ImagesByCardIdx.get(photoPage) ?? [])
         .sort((a, b) => a.sortY - b.sortY || a.sortX - b.sortX)
         .slice(0, 3);
     }

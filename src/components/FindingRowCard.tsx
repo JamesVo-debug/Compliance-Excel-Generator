@@ -411,7 +411,7 @@ const FindingRowCardComponent: React.FC<FindingRowCardProps> = ({
           {(mergeMeta.isMergedCategoryContinuation || mergeMeta.isMergedAreaContinuation) && (
             <>
               <span aria-hidden="true">·</span>
-              <span className="text-[11px] text-slate-500 dark:text-slate-400">
+              <span className="text-xs text-slate-500 dark:text-slate-400">
                 {mergeMeta.isMergedCategoryContinuation && mergeMeta.isMergedAreaContinuation
                   ? 'Gộp Phân loại & Khu vực'
                   : 'Gộp Phân loại'}
@@ -419,7 +419,7 @@ const FindingRowCardComponent: React.FC<FindingRowCardProps> = ({
             </>
           )}
           <span aria-hidden="true">·</span>
-          <span className="font-mono-tabular text-[11px]">
+          <span className="font-mono-tabular text-xs">
             Ảnh {row.images.length}/3
           </span>
         </div>
@@ -459,7 +459,7 @@ const FindingRowCardComponent: React.FC<FindingRowCardProps> = ({
                 setShowDuplicateMenu((v) => !v);
                 setShowTemplateMenu(false);
               }}
-              className="inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-200/70 dark:text-slate-200 dark:hover:bg-slate-700"
+              className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-200/70 dark:text-slate-200 dark:hover:bg-slate-700"
               title="Nhân bản dòng"
             >
               <Copy className="h-3 w-3" />
@@ -538,7 +538,7 @@ const FindingRowCardComponent: React.FC<FindingRowCardProps> = ({
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             {/* Phân loại with Dropdown Arrow, Typeahead & Cascade */}
             <div className="relative">
-              <label className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+              <label className="mb-1 block text-xs font-medium text-slate-500 dark:text-slate-400">
                 Phân loại
               </label>
               <div className="relative flex items-center">
@@ -641,7 +641,7 @@ const FindingRowCardComponent: React.FC<FindingRowCardProps> = ({
 
             {/* Khu vực with Dropdown Arrow, Typeahead & New Area Auto-Detect */}
             <div className="relative">
-              <label className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+              <label className="mb-1 block text-xs font-medium text-slate-500 dark:text-slate-400">
                 Khu vực
               </label>
               <div className="relative flex items-center">
@@ -722,7 +722,7 @@ const FindingRowCardComponent: React.FC<FindingRowCardProps> = ({
                       const groupTone = getZoneToneStyleSet(group.label, group.id);
                       return (
                         <div key={group.id} className="border-b border-slate-100 last:border-b-0 dark:border-slate-700/70">
-                          <div className={`sticky top-0 flex items-center gap-1.5 bg-slate-50/95 px-2.5 py-1 text-[10px] font-bold tracking-wide uppercase backdrop-blur-xs dark:bg-slate-900/95 ${groupTone.groupHeaderText}`}>
+                          <div className={`sticky top-0 flex items-center gap-1.5 bg-slate-50/95 px-2.5 py-1 text-xs font-bold tracking-wide uppercase backdrop-blur-xs dark:bg-slate-900/95 ${groupTone.groupHeaderText}`}>
                             <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${groupTone.groupHeaderDot}`} />
                             <span>{group.label}</span>
                           </div>
@@ -746,7 +746,7 @@ const FindingRowCardComponent: React.FC<FindingRowCardProps> = ({
                               >
                                 <div className="flex min-w-0 items-center gap-1.5">
                                   <span
-                                    className={`font-mono-tabular shrink-0 rounded px-1.5 py-0.5 text-[10px] font-bold transition-colors ${
+                                    className={`font-mono-tabular shrink-0 rounded px-1.5 py-0.5 text-xs font-bold transition-colors ${
                                       isCurrent ? tone.dropdownBadgeActive : tone.dropdownBadgeIdle
                                     }`}
                                   >
@@ -755,7 +755,7 @@ const FindingRowCardComponent: React.FC<FindingRowCardProps> = ({
                                   <span className="truncate font-medium">{zone.name}</span>
                                 </div>
                                 {zone.subtitle && (
-                                  <span className="shrink-0 text-[10px] text-slate-400 group-hover/zone:text-slate-600 dark:text-slate-400 dark:group-hover/zone:text-slate-200">
+                                  <span className="shrink-0 text-xs text-slate-400 group-hover/zone:text-slate-600 dark:text-slate-400 dark:group-hover/zone:text-slate-200">
                                     {zone.subtitle}
                                   </span>
                                 )}
@@ -787,7 +787,7 @@ const FindingRowCardComponent: React.FC<FindingRowCardProps> = ({
                           <div className="flex min-w-0 items-center gap-1.5">
                             {item.mapCode && (
                               <span
-                                className={`font-mono-tabular shrink-0 rounded px-1.5 py-0.5 text-[10px] font-bold transition-colors ${
+                                className={`font-mono-tabular shrink-0 rounded px-1.5 py-0.5 text-xs font-bold transition-colors ${
                                   isCurrent ? tone.dropdownBadgeActive : tone.dropdownBadgeIdle
                                 }`}
                               >
@@ -797,7 +797,7 @@ const FindingRowCardComponent: React.FC<FindingRowCardProps> = ({
                             <span className="truncate font-medium">{item.label}</span>
                           </div>
                           {(item.hint || item.subtitle) && (
-                            <span className="shrink-0 text-[10px] text-slate-400 group-hover/zone:text-slate-600 dark:text-slate-400 dark:group-hover/zone:text-slate-200">
+                            <span className="shrink-0 text-xs text-slate-400 group-hover/zone:text-slate-600 dark:text-slate-400 dark:group-hover/zone:text-slate-200">
                               {item.hint ? `khớp "${item.hint}"` : item.subtitle}
                             </span>
                           )}
@@ -834,7 +834,7 @@ const FindingRowCardComponent: React.FC<FindingRowCardProps> = ({
 
           {/* Chi tiết with Typeahead Autofill & Rule Match */}
           <div className="relative">
-            <label className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+            <label className="mb-1 block text-xs font-medium text-slate-500 dark:text-slate-400">
               Chi tiết lỗi
             </label>
             <div className="flex items-start gap-1.5">
@@ -876,7 +876,7 @@ const FindingRowCardComponent: React.FC<FindingRowCardProps> = ({
                       onSaveToDictionary(row.details, row.category, row.area);
                       setShowTemplateMenu(false);
                     }}
-                    className="mb-1 flex w-full items-center gap-1.5 rounded border border-dashed border-slate-300 bg-slate-50 px-2.5 py-1.5 text-left text-[11px] font-semibold text-slate-800 hover:bg-slate-100 dark:border-slate-600 dark:bg-slate-900/60 dark:text-slate-200 dark:hover:bg-slate-700"
+                    className="mb-1 flex w-full items-center gap-1.5 rounded border border-dashed border-slate-300 bg-slate-50 px-2.5 py-1.5 text-left text-xs font-semibold text-slate-800 hover:bg-slate-100 dark:border-slate-600 dark:bg-slate-900/60 dark:text-slate-200 dark:hover:bg-slate-700"
                   >
                     <BookmarkPlus className="h-3.5 w-3.5 text-slate-600 dark:text-slate-400" />
                     Lưu nội dung này làm mẫu trong Từ điển
@@ -898,7 +898,7 @@ const FindingRowCardComponent: React.FC<FindingRowCardProps> = ({
                     className="block w-full rounded px-2 py-1.5 text-left text-xs hover:bg-slate-100 dark:hover:bg-slate-700"
                   >
                     <div className="font-medium text-slate-900 dark:text-slate-100">{item.text}</div>
-                    <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                    <div className="text-xs text-slate-500 dark:text-slate-400">
                       {item.sourceLabel}
                       {item.category ? ` · Phân loại: ${item.category}` : ''}
                     </div>
@@ -909,7 +909,7 @@ const FindingRowCardComponent: React.FC<FindingRowCardProps> = ({
 
             {/* Quiet Live Autofill / Match Suggestion Bar */}
             {liveInferenceHint && (
-              <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+              <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
                 {liveInferenceHint.matchedKeyword && (
                   <span>
                     Từ khóa khớp: <strong className="text-slate-700 dark:text-slate-200">{liveInferenceHint.matchedKeyword}</strong>
@@ -928,7 +928,7 @@ const FindingRowCardComponent: React.FC<FindingRowCardProps> = ({
                     }
                     className="font-semibold text-emerald-700 hover:underline dark:text-emerald-400"
                   >
-                    Chuẩn hóa: &quot;{liveInferenceHint.suggestedRewrite.details}&quot;
+                    Gợi ý: &quot;{liveInferenceHint.suggestedRewrite.details}&quot;
                   </button>
                 )}
                 {liveInferenceHint.suggestedCat && (
@@ -952,7 +952,7 @@ const FindingRowCardComponent: React.FC<FindingRowCardProps> = ({
                 e.stopPropagation();
                 setShowSecondaryFields((v) => !v);
               }}
-              className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
+              className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
             >
               {showSecondaryFields ? (
                 <ChevronDown className="h-3 w-3" />
@@ -991,7 +991,7 @@ const FindingRowCardComponent: React.FC<FindingRowCardProps> = ({
                           onClick={() =>
                             onChange({ dueDate: addDaysToDdMmYyyy(inspectionDateIso, days) })
                           }
-                          className="font-mono-tabular rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-medium text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
+                          className="font-mono-tabular rounded border border-slate-200 bg-white px-1.5 py-0.5 text-xs font-medium text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
                         >
                           +{days} ngày
                         </button>
@@ -1182,7 +1182,7 @@ const FindingRowCardComponent: React.FC<FindingRowCardProps> = ({
                   className="flex h-full min-h-[88px] flex-col items-center justify-center rounded border border-dashed border-slate-300 bg-white/80 p-2 text-center text-slate-500 transition-colors hover:border-slate-400 hover:bg-white hover:text-slate-700 dark:border-slate-700 dark:bg-slate-900/70 dark:text-slate-400 dark:hover:border-slate-500 dark:hover:bg-slate-900 dark:hover:text-slate-200"
                 >
                   <Plus className="mb-0.5 h-4 w-4" />
-                  <span className="text-[11px] font-medium">Thêm ảnh</span>
+                  <span className="text-xs font-medium">Thêm ảnh</span>
                 </button>
               )}
             </div>
@@ -1207,7 +1207,7 @@ const FindingRowCardComponent: React.FC<FindingRowCardProps> = ({
                     });
                     setPendingCrossDrop(null);
                   }}
-                  className="rounded bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-slate-800 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
+                  className="rounded bg-slate-900 px-2.5 py-1 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
                 >
                   Chèn vào #{rowIndex + 1} &amp; đẩy ảnh các dòng giữa
                 </button>
@@ -1221,7 +1221,7 @@ const FindingRowCardComponent: React.FC<FindingRowCardProps> = ({
                     });
                     setPendingCrossDrop(null);
                   }}
-                  className="rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-800 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                  className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-800 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                 >
                   Hoán đổi 2 ảnh (#{pendingCrossDrop.sourceRowIndex + 1} ↔ #{rowIndex + 1})
                 </button>
@@ -1235,7 +1235,7 @@ const FindingRowCardComponent: React.FC<FindingRowCardProps> = ({
                       });
                       setPendingCrossDrop(null);
                     }}
-                    className="rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-800 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                    className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-800 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                   >
                     Thêm vào #{rowIndex + 1}
                   </button>
@@ -1243,7 +1243,7 @@ const FindingRowCardComponent: React.FC<FindingRowCardProps> = ({
                 <button
                   type="button"
                   onClick={() => setPendingCrossDrop(null)}
-                  className="ml-auto px-1.5 py-1 text-[11px] text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
+                  className="ml-auto px-1.5 py-1 text-xs text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
                 >
                   Hủy
                 </button>
@@ -1258,13 +1258,13 @@ const FindingRowCardComponent: React.FC<FindingRowCardProps> = ({
               className="mt-2 space-y-1.5 rounded border border-slate-300 bg-white p-2 text-xs shadow-sm dark:border-slate-700 dark:bg-slate-900"
             >
               <div className="flex items-center justify-between gap-2">
-                <label className="text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+                <label className="text-xs font-semibold text-slate-700 dark:text-slate-200">
                   Chuyển ảnh sang dòng:
                 </label>
                 <button
                   type="button"
                   onClick={() => setTransferPickerImgId(null)}
-                  className="text-[11px] text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
+                  className="text-xs text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
                 >
                   Đóng
                 </button>
@@ -1294,7 +1294,7 @@ const FindingRowCardComponent: React.FC<FindingRowCardProps> = ({
                     );
                     setTransferPickerImgId(null);
                   }}
-                  className="rounded bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-slate-800 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
+                  className="rounded bg-slate-900 px-2.5 py-1 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
                 >
                   Chèn &amp; đẩy ảnh các dòng giữa
                 </button>
@@ -1311,7 +1311,7 @@ const FindingRowCardComponent: React.FC<FindingRowCardProps> = ({
                     );
                     setTransferPickerImgId(null);
                   }}
-                  className="rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-800 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                  className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-800 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                 >
                   Hoán đổi
                 </button>
@@ -1329,7 +1329,7 @@ const FindingRowCardComponent: React.FC<FindingRowCardProps> = ({
                       );
                       setTransferPickerImgId(null);
                     }}
-                    className="rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-800 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                    className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-800 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                   >
                     Thêm vào dòng đích
                   </button>

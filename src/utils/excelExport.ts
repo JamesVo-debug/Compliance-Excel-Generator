@@ -11,7 +11,7 @@ import { CroppedImage, InspectionReportDraft, ReportLayoutMode } from '../types/
 import { formatIsoToDdMmYyyy, formatIsoToSheetTabName } from './dateHelpers';
 import { buildDt2FieldWorkbook } from './dt2FieldExport';
 import { buildDt2ModernWorkbook } from './dt2ModernExport';
-import { ensureExcelCompatibleDataUrl } from './imageHelpers';
+import { tryExcelImage } from './imageHelpers';
 import { computeSectionMergeSpans, getSectionRowsForRender } from './mergeHelpers';
 import { getAreaBandColorStyle, getCategoryColorStyle } from './reportColors';
 import {
@@ -19,6 +19,16 @@ import {
   computeSmartRowMetrics,
   getLayoutDimensionConfig,
 } from './rowSizing';
+import { addSummarySheets } from './summarySheets';
+import { safeFileName, safeSheetName } from './textSafety';
+import {
+  applyTextLockToStyles,
+  letScreenUpdate,
+  makeWorkbookSafe,
+  photoSkippedNotice,
+  unreadablePhotoText,
+  WorkbookBuildOptions,
+} from './workbookSafety';
 
 const THIN_BORDER_SIDE: Partial<ExcelJS.Border> = {
   style: 'thin',
@@ -63,6 +73,8 @@ const OPS_SECTION_FILL: ExcelJS.Fill = {
 
 const EMU_PER_PX = 9525;
 const EMU_PER_PT = 12700;
+/** Slightly under Excel's 7px per width unit, so photos never spill into the next column. */
+const EXCEL_PX_PER_CHAR = 6.94;
 
 export interface SheetGridMetrics {
   getColStartEmu: (col0: number) => number;
@@ -145,6 +157,7 @@ export function parseSheetGridMetrics(sheetXml: string): SheetGridMetrics {
  *    inside <a:xfrm> (ExcelJS leaves 0,0,0,0, causing iOS QuickLook to stack all images at (0,0)).
  * 2) Normalizes xl/media/*.jpeg -> .jpg across media entries, drawing rels, and [Content_Types].xml.
  * 3) Strips redundant a16:creationId extLst blocks inside <xdr:cNvPr>.
+ * 4) Locks formula-looking text as text (see applyTextLockToStyles).
  */
 async function patchExcelBufferForMobileViewers(rawBuffer: ArrayBuffer): Promise<ArrayBuffer> {
   const zip = await JSZip.loadAsync(rawBuffer);
@@ -291,6 +304,11 @@ async function patchExcelBufferForMobileViewers(rawBuffer: ArrayBuffer): Promise
     zip.file(drawingPath, xml);
   }
 
+  const stylesFile = zip.file('xl/styles.xml');
+  if (stylesFile) {
+    zip.file('xl/styles.xml', applyTextLockToStyles(await stylesFile.async('string')));
+  }
+
   return (await zip.generateAsync({
     type: 'arraybuffer',
     compression: 'DEFLATE',
@@ -318,64 +336,64 @@ function applyColumnWidths(ws: ExcelJS.Worksheet, layoutMode: ReportLayoutMode) 
   ws.getColumn(7).width = 27.1; // G: Ghi chú
 }
 
+const PHOTO_GAP_PX = 8;
+const photoPadPx = (layoutMode: ReportLayoutMode) => (layoutMode === 'ops' ? 6 : 8);
+
+/** Drawn size of each photo (up to 3, side by side) for one row. */
+function computePhotoStrip(
+  images: CroppedImage[],
+  rowHeightPx: number,
+  maxImgHeightPx: number,
+  layoutMode: ReportLayoutMode,
+) {
+  const shown = images.slice(0, 3);
+  const pad = photoPadPx(layoutMode);
+  const usableW = getLayoutDimensionConfig(layoutMode).excelColFSafeWidthPx - pad * 2;
+  const maxH = Math.max(24, Math.min(maxImgHeightPx, rowHeightPx - pad * 2));
+  const slotMaxW = (usableW - PHOTO_GAP_PX * (shown.length - 1)) / Math.max(1, shown.length);
+  const draws = shown.map((image) => {
+    const naturalW = image.width > 0 ? image.width : 800;
+    const naturalH = image.height > 0 ? image.height : 600;
+    const scale = Math.min(slotMaxW / naturalW, maxH / naturalH);
+    return {
+      image,
+      drawW: Math.max(24, Math.round(naturalW * scale)),
+      drawH: Math.max(24, Math.round(naturalH * scale)),
+    };
+  });
+  return { draws, totalW: stripWidth(draws) };
+}
+
+const stripWidth = (draws: { drawW: number }[]) =>
+  draws.reduce((sum, d) => sum + d.drawW, 0) + PHOTO_GAP_PX * Math.max(0, draws.length - 1);
+
+/** Places the row's photos in column F and returns how many could not be opened. */
 async function placeImagesInCellF(
   wb: ExcelJS.Workbook,
   ws: ExcelJS.Worksheet,
   excelRowNumber: number,
   images: CroppedImage[],
-  rowHeightPx: number = CLASSIC_EXCEL_ROW_HEIGHT_PX,
-  maxImgHeightPx: number = CLASSIC_EXCEL_ROW_HEIGHT_PX - 16,
-  layoutMode: ReportLayoutMode = 'ops',
-): Promise<void> {
-  const count = Math.min(images.length, 3);
-  if (count === 0) return;
-
-  const isOps = layoutMode === 'ops';
-  const dims = getLayoutDimensionConfig(layoutMode);
-  const padX = isOps ? 6 : 8;
-  const padY = isOps ? 6 : 8;
-  const gap = 8;
-  const maxH = Math.max(24, Math.min(maxImgHeightPx, rowHeightPx - padY * 2));
-  const usableW = dims.excelColFSafeWidthPx - padX * 2;
-  const slotMaxW = (usableW - gap * (count - 1)) / count;
-
-  const compatibleImages = await Promise.all(
-    images.slice(0, count).map((img) => ensureExcelCompatibleDataUrl(img.dataUrl)),
+  rowHeightPx: number,
+  maxImgHeightPx: number,
+  layoutMode: ReportLayoutMode,
+  columnWidthPx: number,
+): Promise<number> {
+  const { draws } = computePhotoStrip(images, rowHeightPx, maxImgHeightPx, layoutMode);
+  const loaded = await Promise.all(
+    draws.map(async (d) => ({ ...d, file: await tryExcelImage(d.image) })),
   );
+  const readable = loaded.flatMap((d) => (d.file ? [{ ...d, file: d.file }] : []));
 
-  const preparedDraws: {
-    safeImg: { dataUrl: string; extension: 'jpeg' | 'png' | 'gif' };
-    drawW: number;
-    drawH: number;
-  }[] = [];
-
-  for (let i = 0; i < count; i += 1) {
-    const img = images[i];
-    const safeImg = compatibleImages[i];
-    const naturalW = img.width > 0 ? img.width : 800;
-    const naturalH = img.height > 0 ? img.height : 600;
-
-    const scale = Math.min(slotMaxW / naturalW, maxH / naturalH);
-    const drawW = Math.max(24, Math.round(naturalW * scale));
-    const drawH = Math.max(24, Math.round(naturalH * scale));
-    preparedDraws.push({ safeImg, drawW, drawH });
-  }
-
-  const totalStripW =
-    preparedDraws.reduce((sum, item) => sum + item.drawW, 0) + gap * (preparedDraws.length - 1);
-
-  let cursorX = isOps
-    ? Math.max(padX, Math.round((dims.excelColFSafeWidthPx - totalStripW) / 2))
-    : padX;
+  const pad = photoPadPx(layoutMode);
+  let cursorX =
+    layoutMode === 'ops'
+      ? Math.max(pad, Math.round((columnWidthPx - stripWidth(readable)) / 2))
+      : pad;
   const rowIndex0 = excelRowNumber - 1;
 
-  for (const item of preparedDraws) {
-    const yPx = Math.max(padY, Math.round((rowHeightPx - item.drawH) / 2));
-
-    const imageId = wb.addImage({
-      base64: item.safeImg.dataUrl,
-      extension: item.safeImg.extension,
-    });
+  for (const item of readable) {
+    const yPx = Math.max(pad, Math.round((rowHeightPx - item.drawH) / 2));
+    const imageId = wb.addImage({ base64: item.file.dataUrl, extension: item.file.extension });
 
     // Use twoCellAnchor (tl + br inside Col F) with native EMU offsets;
     // patchExcelBufferForMobileViewers populates non-zero <a:ext cx cy> afterwards.
@@ -395,17 +413,44 @@ async function placeImagesInCellF(
       editAs: 'oneCell',
     } as unknown as Parameters<ExcelJS.Worksheet['addImage']>[1]);
 
-    cursorX += item.drawW + gap;
+    cursorX += item.drawW + PHOTO_GAP_PX;
   }
+
+  return draws.length - readable.length;
 }
 
-export async function buildInspectionWorkbook(draft: InspectionReportDraft): Promise<ArrayBuffer> {
+/**
+ * Photo column just wide enough for the widest set of photos in this report, so a report with
+ * few or no photos is not half empty. Never wider than the original layout.
+ */
+function photoColumnWidth(draft: InspectionReportDraft, layoutMode: ReportLayoutMode, groupByArea: boolean): number {
+  const widest = layoutMode === 'ops' ? 126 : 101;
+  let stripPx = 0;
+  for (const section of draft.sections) {
+    const rows = getSectionRowsForRender(section.rows, groupByArea);
+    const spans = computeSectionMergeSpans(rows);
+    rows.forEach((row, i) => {
+      if (row.images.length === 0) return;
+      const m = computeSmartRowMetrics(row, spans[i], Boolean(draft.smartRowSizing), layoutMode);
+      const strip = computePhotoStrip(row.images, m.excelHeightPx, m.excelMaxImgH, layoutMode);
+      stripPx = Math.max(stripPx, strip.totalW);
+    });
+  }
+  if (stripPx === 0) return 18;
+  const neededPx = stripPx + photoPadPx(layoutMode) * 2;
+  return Math.min(widest, Math.max(30, Math.ceil(neededPx / EXCEL_PX_PER_CHAR)));
+}
+
+export async function buildInspectionWorkbook(
+  draft: InspectionReportDraft,
+  options: WorkbookBuildOptions = {},
+): Promise<ArrayBuffer> {
   const layoutMode: ReportLayoutMode = getEffectiveReportLayoutMode(draft);
   if (layoutMode === 'dt2_field') {
-    return buildDt2FieldWorkbook(draft, patchExcelBufferForMobileViewers);
+    return buildDt2FieldWorkbook(draft, patchExcelBufferForMobileViewers, options);
   }
   if (layoutMode === 'dt2_modern') {
-    return buildDt2ModernWorkbook(draft, patchExcelBufferForMobileViewers);
+    return buildDt2ModernWorkbook(draft, patchExcelBufferForMobileViewers, options);
   }
 
   const isOps = layoutMode === 'ops';
@@ -428,16 +473,31 @@ export async function buildInspectionWorkbook(draft: InspectionReportDraft): Pro
   wb.created = new Date();
   wb.modified = new Date();
 
+  const factoryLabel = getFactoryOption(draft.factoryId).label;
+  const pageFooter = `&L${factoryLabel.replace(/&/g, '&&')} · ${formatIsoToDdMmYyyy(draft.inspectionDateIso)}&RTrang &P / &N`;
+
   // =========================================================================
   // SHEET 1: Dynamic tab named DD.MM (e.g., 09.11)
   // =========================================================================
-  const sheet1Name = formatIsoToSheetTabName(draft.inspectionDateIso);
+  const sheet1Name = safeSheetName(formatIsoToSheetTabName(draft.inspectionDateIso));
   const ws1 = wb.addWorksheet(sheet1Name, {
     views: [{ state: 'frozen', ySplit: 3 }],
-    pageSetup: { orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0 },
+    pageSetup: {
+      paperSize: 9, // A4
+      orientation: 'landscape',
+      fitToPage: true,
+      fitToWidth: 1,
+      fitToHeight: 0,
+      margins: { left: 0.3, right: 0.3, top: 0.35, bottom: 0.45, header: 0.15, footer: 0.2 },
+      printTitlesRow: '1:3',
+    },
+    headerFooter: { oddFooter: pageFooter },
   });
 
   applyColumnWidths(ws1, layoutMode);
+  const photoColWidth = photoColumnWidth(draft, layoutMode, useGroupByArea);
+  const photoColPx = photoColWidth * EXCEL_PX_PER_CHAR;
+  ws1.getColumn(6).width = photoColWidth;
 
   // Row 1: Title merged A1:G1
   ws1.mergeCells('A1:G1');
@@ -453,7 +513,6 @@ export async function buildInspectionWorkbook(draft: InspectionReportDraft): Pro
   titleRow.getCell(1).value = 'BÁO CÁO KIỂM TRA NHÀ XƯỞNG';
 
   // Row 2: Metadata
-  const factoryLabel = getFactoryOption(draft.factoryId).label;
   const totalIssues = draft.sections.reduce((acc, s) => acc + s.rows.length, 0);
   const totalPhotos = draft.sections.reduce(
     (acc, s) => acc + s.rows.reduce((rAcc, r) => rAcc + r.images.length, 0),
@@ -492,7 +551,7 @@ export async function buildInspectionWorkbook(draft: InspectionReportDraft): Pro
 
   // Row 3: Column headers A3:F3 + G2:G3 merged vertically
   const row3 = ws1.getRow(3);
-  row3.height = isOps ? 24 : 20;
+  row3.height = isOps ? 38 : 20;
   const headers = [
     'Phân loại',
     'Khu vực',
@@ -524,6 +583,7 @@ export async function buildInspectionWorkbook(draft: InspectionReportDraft): Pro
 
   // Row 4+: Sections and finding rows
   let currentRowNum = 4;
+  let doneIssues = 0;
 
   for (const section of draft.sections) {
     // Section banner row (A:G merged)
@@ -541,7 +601,9 @@ export async function buildInspectionWorkbook(draft: InspectionReportDraft): Pro
       cell.border = THIN_BORDER;
       if (isOps) cell.fill = OPS_SECTION_FILL;
     }
-    secRow.getCell(1).value = section.title.trim() || 'LỖI MỚI';
+    const sectionTitle = section.title.trim() || 'LỖI MỚI';
+    secRow.getCell(1).value =
+      isOps && section.rows.length > 0 ? `${sectionTitle} (${section.rows.length} lỗi)` : sectionTitle;
     currentRowNum += 1;
 
     if (section.rows.length === 0) continue;
@@ -620,7 +682,7 @@ export async function buildInspectionWorkbook(draft: InspectionReportDraft): Pro
 
       // Place 1..3 images side-by-side inside Col F
       if (finding.images.length > 0) {
-        await placeImagesInCellF(
+        const unreadable = await placeImagesInCellF(
           wb,
           ws1,
           currentRowNum,
@@ -628,7 +690,18 @@ export async function buildInspectionWorkbook(draft: InspectionReportDraft): Pro
           metrics.excelHeightPx,
           metrics.excelMaxImgH,
           layoutMode,
+          photoColPx,
         );
+        if (unreadable > 0) {
+          excelRow.getCell(6).value = unreadablePhotoText(unreadable);
+          options.onNotice?.(photoSkippedNotice(unreadable, finding.details));
+        }
+      }
+
+      doneIssues += 1;
+      if (doneIssues % 10 === 0) {
+        options.onProgress?.(`Đang tạo bảng: ${doneIssues}/${totalIssues} lỗi`);
+        await letScreenUpdate();
       }
 
       currentRowNum += 1;
@@ -674,10 +747,22 @@ export async function buildInspectionWorkbook(draft: InspectionReportDraft): Pro
   // =========================================================================
   const ws2 = wb.addWorksheet('Lỗi khắc phục khi kiểm tra', {
     views: [{ state: 'frozen', ySplit: 2 }],
-    pageSetup: { orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0 },
+    pageSetup: {
+      paperSize: 9, // A4
+      orientation: 'landscape',
+      fitToPage: true,
+      fitToWidth: 1,
+      fitToHeight: 0,
+      margins: { left: 0.3, right: 0.3, top: 0.35, bottom: 0.45, header: 0.15, footer: 0.2 },
+      printTitlesRow: '2:2',
+    },
+    headerFooter: { oddFooter: pageFooter },
   });
 
   applyColumnWidths(ws2, layoutMode);
+  // Text only on this page: give the room to the wording instead of photos
+  ws2.getColumn(3).width = 60;
+  ws2.getColumn(6).width = 32;
 
   // Row 1: Yellow highlighted merged instruction banner A1:G1
   ws2.mergeCells('A1:G1');
@@ -703,7 +788,7 @@ export async function buildInspectionWorkbook(draft: InspectionReportDraft): Pro
 
   // Row 2: Column Headers
   const ws2Header = ws2.getRow(2);
-  ws2Header.height = isOps ? 24 : 22;
+  ws2Header.height = 38;
   for (let c = 1; c <= 7; c += 1) {
     const cell = ws2Header.getCell(c);
     cell.value = headers[c - 1];
@@ -752,11 +837,15 @@ export async function buildInspectionWorkbook(draft: InspectionReportDraft): Pro
       row.getCell(6).value = item.imageNote;
       row.getCell(7).value = item.notes;
 
-      const maxChars = Math.max(
-        item.details.length + (isPreAuditPriority ? PRE_AUDIT_BADGE_TEXT.length + 2 : 0),
-        item.area.length,
+      const detailChars =
+        item.details.length + (isPreAuditPriority ? PRE_AUDIT_BADGE_TEXT.length + 2 : 0);
+      const estLines = Math.max(
+        1,
+        Math.ceil(detailChars / 54),
+        Math.ceil(item.area.length / 16),
+        Math.ceil(item.imageNote.length / 28),
+        Math.ceil(item.notes.length / 20),
       );
-      const estLines = Math.max(1, Math.ceil(maxChars / (isOps ? 40 : 44)));
       row.height = Math.max(isOps ? 24 : 22, estLines * 18 + 6);
 
       const catColor = getCategoryColorStyle(effectiveCat);
@@ -800,13 +889,22 @@ export async function buildInspectionWorkbook(draft: InspectionReportDraft): Pro
     }
   }
 
+  if (draft.includeSummarySheets !== false) addSummarySheets(wb, draft);
+
+  options.onProgress?.('Đang hoàn tất file Excel');
+  await letScreenUpdate();
+  makeWorkbookSafe(wb, options);
   const rawBuffer = (await wb.xlsx.writeBuffer()) as ArrayBuffer;
   return patchExcelBufferForMobileViewers(rawBuffer);
 }
 
 export function getInspectionExcelFilename(draft: InspectionReportDraft): string {
   const factoryPrefix = getFactoryOption(draft.factoryId).filePrefix;
-  return `${factoryPrefix}_Factory Tour_${formatIsoToDdMmYyyy(draft.inspectionDateIso)}.xlsx`;
+  return safeFileName(
+    `${factoryPrefix}_Factory Tour_${formatIsoToDdMmYyyy(draft.inspectionDateIso)}`,
+    'Bao cao kiem tra',
+    '.xlsx',
+  );
 }
 
 export function triggerExcelDownload(buffer: ArrayBuffer, filename: string): void {
@@ -825,9 +923,13 @@ export function triggerExcelDownload(buffer: ArrayBuffer, filename: string): voi
 
 export async function downloadInspectionExcelWithResult(
   draft: InspectionReportDraft,
+  options: WorkbookBuildOptions & { customName?: string } = {},
 ): Promise<{ filename: string; buffer: ArrayBuffer }> {
-  const buffer = await buildInspectionWorkbook(draft);
-  const filename = getInspectionExcelFilename(draft);
+  const buffer = await buildInspectionWorkbook(draft, options);
+  const defaultName = getInspectionExcelFilename(draft);
+  const filename = options.customName?.trim()
+    ? safeFileName(options.customName, defaultName.replace(/\.xlsx$/, ''), '.xlsx')
+    : defaultName;
   triggerExcelDownload(buffer, filename);
   return { filename, buffer };
 }

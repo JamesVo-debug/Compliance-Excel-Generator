@@ -114,7 +114,7 @@ export const ImagePreviewModal: React.FC<ImagePreviewModalProps> = ({
             <button
               type="button"
               onClick={() => setShowOriginal((v) => !v)}
-              className={`rounded border px-2 py-1 text-[11px] font-medium whitespace-nowrap transition-colors sm:px-2.5 sm:text-xs ${
+              className={`rounded border px-2 py-1 text-xs font-medium whitespace-nowrap transition-colors sm:px-2.5 sm:text-xs ${
                 showOriginal
                   ? 'border-white bg-white text-slate-900'
                   : 'border-white/25 bg-white/10 text-white hover:bg-white/20'
@@ -126,7 +126,7 @@ export const ImagePreviewModal: React.FC<ImagePreviewModalProps> = ({
           <button
             type="button"
             onClick={() => setIsZoomed((z) => !z)}
-            className="inline-flex items-center gap-1 rounded border border-white/25 bg-white/10 px-2 py-1 text-[11px] font-medium whitespace-nowrap text-white hover:bg-white/20 sm:px-2.5 sm:text-xs"
+            className="inline-flex items-center gap-1 rounded border border-white/25 bg-white/10 px-2 py-1 text-xs font-medium whitespace-nowrap text-white hover:bg-white/20 sm:px-2.5 sm:text-xs"
             title={isZoomed ? 'Thu vừa màn hình' : 'Phóng to'}
           >
             {isZoomed ? (
@@ -146,8 +146,8 @@ export const ImagePreviewModal: React.FC<ImagePreviewModalProps> = ({
             onClick={() => {
               void shareOrDownloadImageAsJpg(displaySrc, `anh_loi_${currentIndex + 1}`).catch(() => {});
             }}
-            className="inline-flex items-center gap-1 rounded border border-white/25 bg-white/10 px-2 py-1 text-[11px] font-medium whitespace-nowrap text-white hover:bg-white/20 sm:px-2.5 sm:text-xs"
-            title="Lưu hoặc chia sẻ ảnh định dạng .jpg (tương thích Zalo)"
+            className="inline-flex items-center gap-1 rounded border border-white/25 bg-white/10 px-2 py-1 text-xs font-medium whitespace-nowrap text-white hover:bg-white/20 sm:px-2.5 sm:text-xs"
+            title="Lưu hoặc gửi ảnh"
           >
             <Download className="h-3.5 w-3.5" />
             Lưu / Gửi .jpg
@@ -158,7 +158,7 @@ export const ImagePreviewModal: React.FC<ImagePreviewModalProps> = ({
               onClose();
               onEditImage(activeImage);
             }}
-            className="inline-flex items-center gap-1 rounded border border-white/25 bg-white/10 px-2 py-1 text-[11px] font-medium whitespace-nowrap text-white hover:bg-white/20 sm:px-2.5 sm:text-xs"
+            className="inline-flex items-center gap-1 rounded border border-white/25 bg-white/10 px-2 py-1 text-xs font-medium whitespace-nowrap text-white hover:bg-white/20 sm:px-2.5 sm:text-xs"
           >
             <Crop className="h-3.5 w-3.5" />
             Cắt &amp; Đánh dấu

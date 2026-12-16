@@ -678,7 +678,7 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
                     ? 'border-amber-600 bg-amber-50 text-amber-900 dark:border-amber-500/70 dark:bg-amber-950/60 dark:text-amber-300'
                     : 'border-slate-300 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700'
                 }`}
-                title="Tăng sáng và tương phản cho ảnh chụp thiếu sáng để in laser đen-trắng rõ nét và tiết kiệm mực"
+                title="Ảnh sáng và rõ hơn khi in đen trắng"
               >
                 <Sun className="h-3.5 w-3.5" />
                 In ĐT · Sáng rõ
@@ -697,7 +697,7 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
                   className="w-20 accent-slate-900 dark:accent-slate-100"
                   aria-label="Độ sáng ảnh"
                 />
-                <span className="font-mono-tabular w-9 text-[11px] font-semibold">
+                <span className="font-mono-tabular w-9 text-xs font-semibold">
                   {brightness}%
                 </span>
               </label>
@@ -715,7 +715,7 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
                   className="w-20 accent-slate-900 dark:accent-slate-100"
                   aria-label="Độ tương phản ảnh"
                 />
-                <span className="font-mono-tabular w-9 text-[11px] font-semibold">
+                <span className="font-mono-tabular w-9 text-xs font-semibold">
                   {contrast}%
                 </span>
               </label>
@@ -728,7 +728,7 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
                   setBrightness(100);
                   setContrast(100);
                 }}
-                className="whitespace-nowrap rounded border border-slate-200 px-2 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                className="whitespace-nowrap rounded border border-slate-200 px-2 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
               >
                 Đặt lại ánh sáng
               </button>

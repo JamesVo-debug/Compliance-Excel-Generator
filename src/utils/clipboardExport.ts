@@ -353,7 +353,7 @@ async function buildSheet1OutlookHtml(draft: InspectionReportDraft): Promise<{
 <meta charset="utf-8" />
 <style>
   table { border-collapse: collapse; mso-table-lspace: 0pt; mso-table-rspace: 0pt; }
-  td, th { border: 1px solid #000000; mso-border-alt: solid windowtext .5pt; font-family: 'Times New Roman', Times, serif; }
+  td, th { border: 1px solid #000000; mso-border-alt: solid windowtext .5pt; font-family: 'Times New Roman', Times, serif; mso-number-format: "\\@"; }
 </style>
 </head>
 <body><!--StartFragment-->${tableHtml}<!--EndFragment--></body>
@@ -497,7 +497,7 @@ function buildSheet2OutlookHtml(draft: InspectionReportDraft): {
 
   const html = `<!DOCTYPE html>
 <html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40">
-<head><meta charset="utf-8" /></head>
+<head><meta charset="utf-8" /><style>td, th { mso-number-format: "\\@"; }</style></head>
 <body><!--StartFragment-->${tableHtml}<!--EndFragment--></body>
 </html>`;
 
@@ -681,7 +681,7 @@ function buildDt2SummaryOutlookHtml(draft: InspectionReportDraft): {
   `;
 
   return {
-    html: `<!DOCTYPE html><html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40"><head><meta charset="utf-8" /></head><body><!--StartFragment-->${tableHtml}<!--EndFragment--></body></html>`,
+    html: `<!DOCTYPE html><html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40"><head><meta charset="utf-8" /><style>td, th { mso-number-format: "\\@"; }</style></head><body><!--StartFragment-->${tableHtml}<!--EndFragment--></body></html>`,
     plainText: plainLines.join('\n'),
   };
 }
@@ -792,7 +792,7 @@ async function buildDt2CardsOutlookHtml(draft: InspectionReportDraft): Promise<{
   }
 
   return {
-    html: `<!DOCTYPE html><html xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40"><head><meta charset="utf-8" /></head><body><!--StartFragment-->${cardsHtml.join('\n')}<!--EndFragment--></body></html>`,
+    html: `<!DOCTYPE html><html xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40"><head><meta charset="utf-8" /><style>td, th { mso-number-format: "\\@"; }</style></head><body><!--StartFragment-->${cardsHtml.join('\n')}<!--EndFragment--></body></html>`,
     plainText: plainLines.join('\n'),
   };
 }
@@ -836,6 +836,6 @@ export async function copyReportHtmlToClipboard(
 
   const ok = legacyCopyHtmlContainer(html);
   if (!ok) {
-    throw new Error('Trình duyệt chặn quyền ghi Clipboard. Hãy thử lại trên Chrome/Edge.');
+    throw new Error('Chưa chép được bảng. Vui lòng thử lại bằng Chrome hoặc Edge.');
   }
 }

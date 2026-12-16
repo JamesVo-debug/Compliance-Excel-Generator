@@ -1,3 +1,5 @@
+import { repairDraft } from './draftRepair';
+import { logTechnical } from './techLog';
 import { createId } from '../data/presets';
 import {
   CroppedImage,
@@ -16,7 +18,6 @@ import { groupRowsByCategoryAndArea } from './mergeHelpers';
 import {
   parseClipboardBackupJson,
   savePhotoBlobToIndexedDB,
-  validateImportedDraft,
 } from './storage';
 
 export interface IncomingColleagueFinding {
@@ -248,9 +249,14 @@ export async function parseColleagueReportFile(
   const lower = file.name.toLowerCase();
   if (lower.endsWith('.json')) {
     const raw = await file.text();
-    const parsed = JSON.parse(raw) as unknown;
-    if (!validateImportedDraft(parsed)) {
-      throw new Error('File Save (.json) không đúng định dạng báo cáo kiểm tra');
+    let parsed: ReturnType<typeof repairDraft> = null;
+    try {
+      parsed = repairDraft(JSON.parse(raw));
+    } catch (err) {
+      logTechnical('Đọc bản sao lưu', err, file.name);
+    }
+    if (!parsed) {
+      throw new Error('Tệp này không phải bản sao lưu báo cáo');
     }
     const findings: IncomingColleagueFinding[] = [];
     for (const sec of parsed.sections) {
@@ -264,7 +270,7 @@ export async function parseColleagueReportFile(
       }
     }
     if (findings.length === 0) {
-      throw new Error('File Save không có dòng lỗi nào để gộp');
+      throw new Error('Bản sao lưu này chưa có dòng lỗi nào');
     }
     return {
       sourceName: file.name,
@@ -275,7 +281,7 @@ export async function parseColleagueReportFile(
 
   const excelRes = await parseFindingsFromExcelFile(file);
   if (excelRes.findings.length === 0) {
-    throw new Error('Không tìm thấy dòng lỗi nào trong file Excel đã chọn');
+    throw new Error('Chưa tìm thấy dòng lỗi nào trong file Excel này');
   }
   return {
     sourceName: file.name,
@@ -306,7 +312,7 @@ export function parseColleagueClipboardText(
   }
   if (findings.length === 0) return null;
   return {
-    sourceName: 'Memory Card (Clipboard)',
+    sourceName: 'Nội dung đã dán',
     sourceType: 'clipboard',
     findings,
   };

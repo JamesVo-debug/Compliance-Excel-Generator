@@ -12,6 +12,7 @@ import {
 import { InspectionReportDraft } from '../types/report';
 import { flattenDraftFindingsForDt2 } from '../utils/dt2FieldExport';
 import { applyInkSaverFilterToDataUrl, dataUrlToBlob, loadImageElement } from '../utils/imageHelpers';
+import { friendlyError } from '../utils/techLog';
 
 export interface BatchOptimizedImageResult {
   dataUrl: string;
@@ -171,9 +172,7 @@ export const Dt2BwBatchOptimizerModal: React.FC<Dt2BwBatchOptimizerModalProps> =
       onClose();
     } catch (err) {
       setErrorMsg(
-        err instanceof Error
-          ? err.message
-          : 'Không thể xử lý hàng loạt ảnh. Vui lòng thử lại.',
+        friendlyError('Làm rõ ảnh', err, 'Chưa làm rõ được ảnh, vui lòng thử lại.'),
       );
     } finally {
       setIsProcessing(false);
@@ -206,7 +205,7 @@ export const Dt2BwBatchOptimizerModal: React.FC<Dt2BwBatchOptimizerModalProps> =
               </h2>
             </div>
             <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-              Mở sáng vùng tối và tăng độ nét đường viền để máy in laser đen–trắng không bị bệt mực · Có thể Hoàn tác (Undo) sau khi áp dụng
+              Ảnh sáng và rõ hơn khi in đen trắng. Có thể Hoàn tác.
             </p>
           </div>
           <button
@@ -392,12 +391,12 @@ export const Dt2BwBatchOptimizerModal: React.FC<Dt2BwBatchOptimizerModalProps> =
                     </label>
 
                     <div className="p-2.5">
-                      <p className="mb-2 truncate text-[11px] text-slate-600 dark:text-slate-300">
+                      <p className="mb-2 truncate text-xs text-slate-600 dark:text-slate-300">
                         {item.details}
                       </p>
                       <div className="grid grid-cols-2 gap-2">
                         <div className="space-y-1">
-                          <div className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+                          <div className="text-xs font-semibold text-slate-500 dark:text-slate-400">
                             Ảnh hiện tại
                           </div>
                           <div className="flex h-36 items-center justify-center overflow-hidden rounded border border-slate-200 bg-white dark:border-slate-800">
@@ -410,7 +409,7 @@ export const Dt2BwBatchOptimizerModal: React.FC<Dt2BwBatchOptimizerModalProps> =
                         </div>
 
                         <div className="space-y-1">
-                          <div className="text-[10px] font-semibold text-slate-700 dark:text-slate-200">
+                          <div className="text-xs font-semibold text-slate-700 dark:text-slate-200">
                             {simulateBw ? 'Bản in Đen–Trắng' : 'Sau tối ưu'} ({brightness}% / {contrast}%)
                           </div>
                           <div className="flex h-36 items-center justify-center overflow-hidden rounded border border-slate-300 bg-white dark:border-slate-700">
@@ -450,7 +449,7 @@ export const Dt2BwBatchOptimizerModal: React.FC<Dt2BwBatchOptimizerModalProps> =
                   className="rounded accent-slate-900 dark:accent-slate-200"
                 />
                 <span>
-                  Tắt bộ lọc tăng sáng tự động khi xuất Excel (tránh làm ảnh bị cháy sáng 2 lần)
+                  Không làm sáng thêm lần nữa khi tải Excel
                 </span>
               </label>
             )}
