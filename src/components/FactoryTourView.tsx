@@ -20,6 +20,12 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import {
+  DT1_ZONE_GROUPS,
+  isTightenedFactoryZones,
+  resolveFactoryZoneMatch,
+  searchFactoryZones,
+} from '../data/factoryZones';
 import { createId } from '../data/presets';
 import { ComplianceDictionary } from '../types/dictionary';
 import {
@@ -43,9 +49,11 @@ import {
   matchPhraseRewriteRule,
   normalizeAreaName,
 } from '../utils/notepadParser';
+import { getZoneToneStyleSet } from '../utils/reportColors';
 
 interface FactoryTourViewProps {
   sections: ReportSection[];
+  factoryId?: string;
   dictionary: ComplianceDictionary;
   composer: TourPendingComposer;
   lastSavedAt: number | null;
@@ -53,6 +61,7 @@ interface FactoryTourViewProps {
   isExporting?: boolean;
   onExportExcel: () => void;
   onOpenClipboardBackup: () => void;
+  onOpenEvacMap?: () => void;
   onUpdateComposer: (
     updater: (prev: TourPendingComposer) => TourPendingComposer,
     immediateSave?: boolean,
@@ -134,6 +143,7 @@ function appendSpeechTranscript(existing: string, spoken: string): string {
 
 export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
   sections,
+  factoryId,
   dictionary,
   composer,
   lastSavedAt,
@@ -141,6 +151,7 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
   isExporting = false,
   onExportExcel,
   onOpenClipboardBackup,
+  onOpenEvacMap,
   onUpdateComposer,
   onUpdateSavedRow,
   onCommitFinding,
@@ -158,6 +169,7 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
   const [editingRowId, setEditingRowId] = useState<string | null>(null);
   const [isProcessingPhoto, setIsProcessingPhoto] = useState(false);
   const [showAreaPicker, setShowAreaPicker] = useState(false);
+  const [isFilteringAreaChips, setIsFilteringAreaChips] = useState(false);
   const [showOptionsDrawer, setShowOptionsDrawer] = useState(false);
   const [showSavedDrawer, setShowSavedDrawer] = useState(false);
   const [customCategoryInput, setCustomCategoryInput] = useState('');
@@ -439,7 +451,18 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
     }
   };
 
+  const useTightenedDt1 = isTightenedFactoryZones(factoryId);
+
+  const dt1FilteredZones = useMemo(() => {
+    if (!useTightenedDt1) return [];
+    const q = isFilteringAreaChips ? activeArea.trim() : '';
+    return q ? searchFactoryZones(q, factoryId) : [];
+  }, [useTightenedDt1, isFilteringAreaChips, activeArea, factoryId]);
+
   const quickAreaOptions = useMemo(() => {
+    if (useTightenedDt1) {
+      return [];
+    }
     const seen = new Set<string>();
     const list: string[] = [];
     for (const sec of sections) {
@@ -458,7 +481,7 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
       }
     }
     return list.slice(0, 14);
-  }, [sections, dictionary.areas]);
+  }, [sections, dictionary.areas, useTightenedDt1]);
 
   const quickDefectChips = useMemo(() => {
     const items: { label: string; text: string; category?: string }[] = [];
@@ -565,21 +588,27 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
     if (editingRow) {
       // Finalize normalization/category if needed and switch to a fresh Lỗi mới
       const normalizedArea = editingRow.area.trim()
-        ? normalizeAreaName(editingRow.area.trim(), dictionary)
+        ? normalizeAreaName(editingRow.area.trim(), dictionary, factoryId)
         : '';
       if (normalizedArea && normalizedArea !== editingRow.area) {
-        onLearnArea(normalizedArea);
+        if (!(useTightenedDt1 && resolveFactoryZoneMatch(normalizedArea, factoryId))) {
+          onLearnArea(normalizedArea);
+        }
         onUpdateSavedRow(activeSection.id, editingRow.id, { area: normalizedArea });
       }
       setEditingRowId(null);
       setShowAreaPicker(false);
+      setIsFilteringAreaChips(false);
       return;
     }
 
     const normalizedArea = composer.area.trim()
-      ? normalizeAreaName(composer.area.trim(), dictionary)
+      ? normalizeAreaName(composer.area.trim(), dictionary, factoryId)
       : '';
-    if (normalizedArea) {
+    if (
+      normalizedArea &&
+      !(useTightenedDt1 && resolveFactoryZoneMatch(normalizedArea, factoryId))
+    ) {
       onLearnArea(normalizedArea);
     }
 
@@ -1144,7 +1173,10 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
         <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs dark:border-slate-800 dark:bg-slate-900">
           <button
             type="button"
-            onClick={() => setShowAreaPicker((v) => !v)}
+            onClick={() => {
+              setIsFilteringAreaChips(false);
+              setShowAreaPicker((v) => !v);
+            }}
             className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-slate-50 dark:hover:bg-slate-800/60"
           >
             <div className="flex min-w-0 items-center gap-2.5">
@@ -1162,44 +1194,175 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
 
           {showAreaPicker && (
             <div className="space-y-2.5 border-t border-slate-100 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-950/50">
-              <input
-                type="text"
-                value={activeArea}
-                onChange={(e) =>
-                  updateActiveIssueFields({ area: e.target.value }, false)
-                }
-                onBlur={() => {
-                  const clean = activeArea.trim();
-                  if (!clean) return;
-                  const normalized = normalizeAreaName(clean, dictionary);
-                  onLearnArea(normalized);
-                  updateActiveIssueFields({ area: normalized }, true);
-                }}
-                placeholder="Nhập tên khu vực (VD: Tổ cắt, Xưởng may...)"
-                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-base text-slate-900 placeholder:text-slate-400 focus:border-slate-900 focus:outline-none sm:text-sm dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
-              />
-              <div className="flex flex-wrap gap-1.5">
-                {quickAreaOptions.map((area) => {
-                  const active = activeArea.trim().toLowerCase() === area.toLowerCase();
-                  return (
-                    <button
-                      key={area}
-                      type="button"
-                      onClick={() => {
-                        updateActiveIssueFields({ area }, true);
-                        setShowAreaPicker(false);
-                      }}
-                      className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors ${
-                        active
-                          ? 'border-slate-900 bg-slate-900 text-white dark:border-slate-100 dark:bg-slate-100 dark:text-slate-900'
-                          : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800'
-                      }`}
-                    >
-                      {area}
-                    </button>
-                  );
-                })}
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="text"
+                  value={activeArea}
+                  onChange={(e) => {
+                    setIsFilteringAreaChips(true);
+                    updateActiveIssueFields({ area: e.target.value }, false);
+                  }}
+                  onBlur={() => {
+                    const clean = activeArea.trim();
+                    if (!clean) return;
+                    const normalized = normalizeAreaName(clean, dictionary, factoryId);
+                    if (!(useTightenedDt1 && resolveFactoryZoneMatch(normalized, factoryId))) {
+                      onLearnArea(normalized);
+                    }
+                    updateActiveIssueFields({ area: normalized }, true);
+                  }}
+                  placeholder={
+                    useTightenedDt1
+                      ? 'Tìm / nhập khu vực ĐT1 (VD: Cắt Phối Hàng / Xưởng 3...)'
+                      : 'Nhập tên khu vực (VD: Tổ cắt, Xưởng may...)'
+                  }
+                  className="min-w-0 flex-1 rounded-xl border border-slate-300 bg-white px-3 py-2 text-base text-slate-900 placeholder:text-slate-400 focus:border-slate-900 focus:outline-none sm:text-sm dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                />
+                {activeArea.trim() && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsFilteringAreaChips(false);
+                      updateActiveIssueFields({ area: '' }, true);
+                    }}
+                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:hover:bg-slate-800"
+                    title="Xóa lọc để xem toàn bộ khu vực"
+                    aria-label="Xóa khu vực đang chọn"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                )}
               </div>
+
+              {useTightenedDt1 ? (
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+                    <span>Danh sách khu vực Đức Thành 1 (Xưởng 3 = Cắt Phối Hàng)</span>
+                    {onOpenEvacMap && (
+                      <button
+                        type="button"
+                        onClick={onOpenEvacMap}
+                        className="shrink-0 font-semibold text-emerald-700 hover:underline dark:text-emerald-400"
+                      >
+                        Xem sơ đồ ĐT1
+                      </button>
+                    )}
+                  </div>
+
+                  {isFilteringAreaChips && activeArea.trim() ? (
+                    <div className="flex flex-wrap gap-1.5">
+                      {dt1FilteredZones.length === 0 ? (
+                        <span className="text-xs text-slate-500 dark:text-slate-400">
+                          Không khớp khu vực chuẩn ĐT1 — vẫn có thể giữ nguyên tên tự nhập.
+                        </span>
+                      ) : (
+                        dt1FilteredZones.map(({ zone, matchedAlias }) => {
+                          const active =
+                            activeArea.trim().toLowerCase() === zone.name.toLowerCase();
+                          const tone = getZoneToneStyleSet(zone.name, zone.groupId);
+                          return (
+                            <button
+                              key={zone.name}
+                              type="button"
+                              onClick={() => {
+                                updateActiveIssueFields({ area: zone.name }, true);
+                                setIsFilteringAreaChips(false);
+                                setShowAreaPicker(false);
+                              }}
+                              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors ${
+                                active ? tone.chipActive : tone.chipIdle
+                              }`}
+                            >
+                              <span
+                                className={`font-mono-tabular text-[10px] font-bold ${
+                                  active ? tone.chipBadgeActive : tone.chipBadgeIdle
+                                }`}
+                              >
+                                {zone.mapCode}
+                              </span>
+                              <span>{zone.name}</span>
+                              {matchedAlias && (
+                                <span className="text-[10px] opacity-75">
+                                  ({matchedAlias})
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+                  ) : (
+                    <div className="max-h-64 space-y-2 overflow-y-auto pr-0.5">
+                      {DT1_ZONE_GROUPS.map((group) => {
+                        const groupTone = getZoneToneStyleSet(group.label, group.id);
+                        return (
+                          <div key={group.id} className="space-y-1">
+                            <div className={`flex items-center gap-1.5 text-[10px] font-bold tracking-wide uppercase ${groupTone.groupHeaderText}`}>
+                              <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${groupTone.groupHeaderDot}`} />
+                              <span>{group.label}</span>
+                            </div>
+                            <div className="flex flex-wrap gap-1.5">
+                              {group.zones.map((zone) => {
+                                const active =
+                                  activeArea.trim().toLowerCase() === zone.name.toLowerCase();
+                                const tone = getZoneToneStyleSet(zone.name, zone.groupId);
+                                return (
+                                  <button
+                                    key={zone.name}
+                                    type="button"
+                                    onClick={() => {
+                                      updateActiveIssueFields({ area: zone.name }, true);
+                                      setIsFilteringAreaChips(false);
+                                      setShowAreaPicker(false);
+                                    }}
+                                    className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-xs font-medium transition-colors ${
+                                      active ? tone.chipActive : tone.chipIdle
+                                    }`}
+                                  >
+                                    <span
+                                      className={`font-mono-tabular text-[10px] font-bold ${
+                                        active ? tone.chipBadgeActive : tone.chipBadgeIdle
+                                      }`}
+                                    >
+                                      {zone.mapCode}
+                                    </span>
+                                    <span>{zone.name}</span>
+                                    {zone.name === 'Cắt Phối Hàng' && (
+                                      <span className="text-[10px] opacity-70">(X3)</span>
+                                    )}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="flex flex-wrap gap-1.5">
+                  {quickAreaOptions.map((area) => {
+                    const active = activeArea.trim().toLowerCase() === area.toLowerCase();
+                    const tone = getZoneToneStyleSet(area);
+                    return (
+                      <button
+                        key={area}
+                        type="button"
+                        onClick={() => {
+                          updateActiveIssueFields({ area }, true);
+                          setShowAreaPicker(false);
+                        }}
+                        className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors ${
+                          active ? tone.chipActive : tone.chipIdle
+                        }`}
+                      >
+                        {area}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           )}
         </div>

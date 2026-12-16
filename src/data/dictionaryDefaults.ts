@@ -13,6 +13,7 @@ export const DEFAULT_COMPLIANCE_DICTIONARY: ComplianceDictionary = {
     'Y tế',
   ],
   areas: [
+    'Cắt Phối Hàng',
     'Tổ cắt',
     'Khu vực cắt rặp',
     'Nhà ăn',
@@ -117,6 +118,11 @@ export const DEFAULT_COMPLIANCE_DICTIONARY: ComplianceDictionary = {
     },
   ],
   areaAliases: [
+    {
+      id: 'area_cat_phoi_hang',
+      aliases: ['xưởng 3', 'xuong 3', 'x3', 'nhà xưởng 3', 'cắt phối hàng', 'cat phoi hang'],
+      normalizedArea: 'Cắt Phối Hàng',
+    },
     {
       id: 'area_nvs_nu',
       aliases: ['nhà vệ sinh (nữ)', 'nhà vệ sinh nữ', 'nvs nữ', 'wc nữ', 'toilet nữ'],

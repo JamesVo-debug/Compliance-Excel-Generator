@@ -32,32 +32,18 @@ export const AlbumSaveReminderBanner: React.FC<AlbumSaveReminderBannerProps> = (
   const lastInteractionAtRef = useRef<number>(Date.now());
   const lastTickAtRef = useRef<number>(Date.now());
 
-  const allExportableImages = useMemo(() => {
-    const items: Array<{ dataUrl: string; filenameBase: string }> = [];
-    let rowCounter = 0;
+  const totalPhotos = useMemo(() => {
+    let count = 0;
     for (const sec of draft.sections) {
       for (const row of sec.rows) {
-        rowCounter += 1;
-        row.images.forEach((im, idx) => {
-          items.push({
-            dataUrl: im.dataUrl,
-            filenameBase: `Loi_${rowCounter}_${row.area || 'KiemTra'}_${idx + 1}`,
-          });
-        });
+        count += row.images.length;
       }
     }
-    if (draft.tourComposer && draft.tourComposer.images.length > 0) {
-      draft.tourComposer.images.forEach((im, idx) => {
-        items.push({
-          dataUrl: im.dataUrl,
-          filenameBase: `DangNhap_${draft.tourComposer?.area || 'HienTruong'}_${idx + 1}`,
-        });
-      });
+    if (draft.tourComposer) {
+      count += draft.tourComposer.images.length;
     }
-    return items;
-  }, [draft]);
-
-  const totalPhotos = allExportableImages.length;
+    return count;
+  }, [draft.sections, draft.tourComposer]);
 
   const evaluateReminder = useCallback(() => {
     if (isBlockedByModal || totalPhotos <= 0) {
@@ -156,7 +142,28 @@ export const AlbumSaveReminderBanner: React.FC<AlbumSaveReminderBannerProps> = (
     if (isSaving) return;
     setIsSaving(true);
     try {
-      const result = await saveImagesBatchToAlbum(allExportableImages);
+      const items: Array<{ dataUrl: string; filenameBase: string }> = [];
+      let rowCounter = 0;
+      for (const sec of draft.sections) {
+        for (const row of sec.rows) {
+          rowCounter += 1;
+          row.images.forEach((im, idx) => {
+            items.push({
+              dataUrl: im.dataUrl,
+              filenameBase: `Loi_${rowCounter}_${row.area || 'KiemTra'}_${idx + 1}`,
+            });
+          });
+        }
+      }
+      if (draft.tourComposer && draft.tourComposer.images.length > 0) {
+        draft.tourComposer.images.forEach((im, idx) => {
+          items.push({
+            dataUrl: im.dataUrl,
+            filenameBase: `DangNhap_${draft.tourComposer?.area || 'HienTruong'}_${idx + 1}`,
+          });
+        });
+      }
+      const result = await saveImagesBatchToAlbum(items);
       markPhotosSavedToAlbum();
       setIsVisible(false);
       onNotify(

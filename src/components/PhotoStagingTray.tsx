@@ -30,7 +30,7 @@ interface PhotoStagingTrayProps {
   onClearAllPhotos: () => void;
 }
 
-export const PhotoStagingTray: React.FC<PhotoStagingTrayProps> = ({
+const PhotoStagingTrayComponent: React.FC<PhotoStagingTrayProps> = ({
   photos,
   usageCounts,
   hasSelectedRow,
@@ -346,6 +346,8 @@ export const PhotoStagingTray: React.FC<PhotoStagingTrayProps> = ({
                           <img
                             src={photo.dataUrl}
                             alt={photo.name}
+                            loading="lazy"
+                            decoding="async"
                             className="h-full w-full object-cover"
                             draggable={false}
                           />
@@ -459,3 +461,13 @@ export const PhotoStagingTray: React.FC<PhotoStagingTrayProps> = ({
     </>
   );
 };
+
+export const PhotoStagingTray = React.memo(
+  PhotoStagingTrayComponent,
+  (prev, next) =>
+    prev.photos === next.photos &&
+    prev.usageCounts === next.usageCounts &&
+    prev.hasSelectedRow === next.hasSelectedRow &&
+    prev.uploadProgress === next.uploadProgress,
+);
+

@@ -1,4 +1,8 @@
 import { DEFAULT_COMPLIANCE_DICTIONARY } from '../data/dictionaryDefaults';
+import {
+  resolveFactoryZoneMatch,
+  stripVietnameseDiacritics,
+} from '../data/factoryZones';
 import { createId } from '../data/presets';
 import { ComplianceDictionary, PhraseRewriteRule } from '../types/dictionary';
 import { FindingRow, StagingPhoto } from '../types/report';
@@ -33,7 +37,7 @@ const NON_AREA_TRAILING_PARENS = new Set([
 const CONTINUATION_TOKENS = new Set(['kế tiếp', 'ke tiep', 'tiếp', 'nt', 'như trên']);
 
 const KNOWN_AREA_PREFIX_REGEX =
-  /^(khu vực [^,:\n]+|nhà vệ sinh(?:\s*\([^)]+\))?|nhà ăn|bếp ăn|nhà xe|tổ\s+\S+|xưởng\s+\S+|kho\s+[^,:\n]+|cổng(?:\s+[^,:\n]+)?)/i;
+  /^(khu vực [^,:\n]+|nhà vệ sinh(?:\s*\([^)]+\))?|wc(?:\s*(?:nam|nữ))?|cắt\s+phối\s+hàng|xưởng\s+sản\s+xuất\s+\d+|xưởng\s+2(?:\s*[·\-]\s*tầng\s*2)?|xưởng\s+\S+|xuong\s+\S+|nhà ăn|bếp ăn|căn\s*tin(?:\s*(?:&|và)\s*may\s*mẫu)?|nhà\s+xe(?:\s*[·\-]?\s*tầng\s*\d+)?|văn\s+phòng(?:\s*tầng\s*\d+)?|đại\s+sảnh(?:\s*[·\-]\s*lễ\s*tân)?|phòng\s+y\s+tế|phòng\s+bảo\s+vệ|trạm\s+pccc|trạm\s+điện|x\.?\s*lý\s+nước(?:\s*thải)?|xử\s+lý\s+nước(?:\s*thải)?|máy\s+phát\s+điện(?:\s*[·\-]\s*kho\s*nhiên\s*liệu)?|đóng\s+gói(?:\s*\d+)?|tổ\s+lập\s+trình(?:\s*-\s*kho\s*máy)?|tổ\s+thay\s+thân|tổ\s+\S+|kho\s+[^,:\n]+|cổng(?:\s+[^,:\n]+)?)/i;
 
 const EQUIPMENT_CONTINUATION_HINTS =
   /^(k để|không để|gỡ bỏ|dịch tv|dịch tiếng việt|kiểm định|nút điều khiển|\(giữa\))/i;
@@ -47,13 +51,25 @@ function capitalizeFirst(str: string): string {
 export function normalizeAreaName(
   rawArea: string,
   dictionary: ComplianceDictionary = DEFAULT_COMPLIANCE_DICTIONARY,
+  factoryId?: string,
 ): string {
   const trimmed = rawArea.trim();
   if (!trimmed) return '';
+
+  const factoryMatch = resolveFactoryZoneMatch(trimmed, factoryId);
+  if (factoryMatch) {
+    return factoryMatch.zone.name;
+  }
+
   const lower = trimmed.toLowerCase();
+  const stripped = stripVietnameseDiacritics(trimmed);
 
   for (const aliasRule of dictionary.areaAliases) {
-    if (aliasRule.aliases.some((a) => a.toLowerCase() === lower)) {
+    if (
+      aliasRule.aliases.some(
+        (a) => a.toLowerCase() === lower || stripVietnameseDiacritics(a) === stripped,
+      )
+    ) {
       return aliasRule.normalizedArea;
     }
   }
@@ -129,11 +145,13 @@ export function parseNotepadText(
     stripLeadingNumbers?: boolean;
     rewriteToFormal?: boolean;
     dictionary?: ComplianceDictionary;
+    factoryId?: string;
   } = {},
 ): ParsedNotepadEntry[] {
   const stripLeadingNumbers = options.stripLeadingNumbers ?? true;
   const rewriteToFormal = options.rewriteToFormal ?? true;
   const dictionary = options.dictionary ?? DEFAULT_COMPLIANCE_DICTIONARY;
+  const factoryId = options.factoryId;
 
   const rawLines = text.replace(/\r\n/g, '\n').split('\n');
   while (rawLines.length > 0 && rawLines[rawLines.length - 1].trim() === '') {
@@ -177,7 +195,7 @@ export function parseNotepadText(
         // e.g. "(giữa) ..." keeps qualifier and checks equipment carry-over
         details = line;
       } else {
-        area = normalizeAreaName(tag, dictionary);
+        area = normalizeAreaName(tag, dictionary, factoryId);
         details = rest;
       }
       if (!NON_AREA_TRAILING_PARENS.has(tag.toLowerCase())) {
@@ -193,7 +211,7 @@ export function parseNotepadText(
           if (CONTINUATION_TOKENS.has(tag.toLowerCase())) {
             area = lastNonEmptyArea;
           } else {
-            area = normalizeAreaName(tag, dictionary);
+            area = normalizeAreaName(tag, dictionary, factoryId);
           }
           details = mainText;
         }
@@ -207,7 +225,7 @@ export function parseNotepadText(
         const candidateArea = prefixMatch[1].trim();
         const afterPrefix = details.slice(prefixMatch[0].length).replace(/^[,\-:\s]+/, '').trim();
         if (afterPrefix.length > 0) {
-          area = normalizeAreaName(candidateArea, dictionary);
+          area = normalizeAreaName(candidateArea, dictionary, factoryId);
           details = afterPrefix;
         }
       }

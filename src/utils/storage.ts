@@ -70,29 +70,68 @@ function openDatabase(): Promise<IDBDatabase> {
   return cachedDbPromise;
 }
 
+const EMERGENCY_LS_SAFE_IMAGE_CHARS = 3_400_000;
+const FACTORY_SNAPSHOT_THROTTLE_MS = 5000;
+const lastFactorySnapshotWriteById = new Map<string, number>();
+
+function estimateFindingAndTourImageChars(draft: InspectionReportDraft): number {
+  let chars = 0;
+  for (const s of draft.sections) {
+    for (const r of s.rows) {
+      for (const im of r.images) {
+        chars += im.dataUrl.length;
+      }
+    }
+  }
+  if (draft.tourComposer) {
+    for (const im of draft.tourComposer.images) {
+      chars += im.dataUrl.length;
+    }
+  }
+  return chars;
+}
+
+function estimateTotalImageChars(
+  draft: InspectionReportDraft,
+  findingAndTourChars: number,
+): number {
+  let stagingChars = 0;
+  for (const st of draft.stagingPhotos) {
+    stagingChars += st.dataUrl.length;
+  }
+  return findingAndTourChars + stagingChars;
+}
+
 /**
  * Synchronous localStorage mirror so iOS Safari / Low Power Mode screen locks
  * cannot drop the latest edits if the process freezes before async IndexedDB finishes.
  */
 export function writeEmergencyDraftSync(draft: InspectionReportDraft): void {
-  try {
-    // 1. Try saving full draft first
-    localStorage.setItem(EMERGENCY_LS_KEY, JSON.stringify(draft));
-    return;
-  } catch {
-    // Likely QuotaExceededError (~5MB localStorage limit on iOS)
+  const findingAndTourChars = estimateFindingAndTourImageChars(draft);
+  const totalChars = estimateTotalImageChars(draft, findingAndTourChars);
+
+  if (totalChars <= EMERGENCY_LS_SAFE_IMAGE_CHARS) {
+    try {
+      // 1. Try saving full draft first when image footprint is within localStorage budget
+      localStorage.setItem(EMERGENCY_LS_KEY, JSON.stringify(draft));
+      return;
+    } catch {
+      // Likely QuotaExceededError (~5MB localStorage limit on iOS)
+    }
   }
 
-  try {
-    // 2. Retry without redundant stagingPhotos (keep all section finding images)
-    const compact: InspectionReportDraft = {
-      ...draft,
-      stagingPhotos: [],
-    };
-    localStorage.setItem(EMERGENCY_LS_KEY, JSON.stringify(compact));
-    return;
-  } catch {
-    // Still over 5MB quota
+  if (findingAndTourChars <= EMERGENCY_LS_SAFE_IMAGE_CHARS) {
+    try {
+      // 2. Retry without redundant stagingPhotos (keep all section finding images)
+      const compact: InspectionReportDraft = {
+        ...draft,
+        stagingPhotos: [],
+      };
+      localStorage.setItem(EMERGENCY_LS_KEY, JSON.stringify(compact));
+      return;
+    } catch {
+      // Still over 5MB quota
+    }
   }
 
   try {
@@ -148,7 +187,7 @@ export async function loadDraftFromIndexedDB(): Promise<InspectionReportDraft | 
         const value = req.result as InspectionReportDraft | undefined;
         resolve(value ?? null);
       };
-      req.onerror = () => reject(req.error ?? new Error('Lỗi đọc bản nháp'));
+      req.onerror = () => reject(req.error ?? new Error('Không thể mở bản nháp'));
     });
   } catch {
     idbDraft = null;
@@ -190,16 +229,30 @@ export async function loadDraftFromIndexedDB(): Promise<InspectionReportDraft | 
   return idbDraft;
 }
 
-export async function saveDraftToIndexedDB(draft: InspectionReportDraft): Promise<void> {
-  writeEmergencyDraftSync(draft);
+export async function saveDraftToIndexedDB(
+  draft: InspectionReportDraft,
+  options?: { skipEmergencySync?: boolean; forceFactorySnapshot?: boolean },
+): Promise<void> {
+  if (!options?.skipEmergencySync) {
+    writeEmergencyDraftSync(draft);
+  }
   const db = await openDatabase();
   const facId = draft.factoryId || FACTORY_OPTIONS[0].id;
+  const now = Date.now();
+  const lastFactoryAt = lastFactorySnapshotWriteById.get(facId) ?? 0;
+  const shouldWriteFactorySnapshot =
+    Boolean(options?.forceFactorySnapshot) ||
+    now - lastFactoryAt >= FACTORY_SNAPSHOT_THROTTLE_MS;
+
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readwrite');
     const store = tx.objectStore(STORE_NAME);
     store.put(draft, ACTIVE_KEY);
-    // Also persist a dedicated per-factory snapshot
-    store.put(draft, factoryDraftKey(facId));
+    if (shouldWriteFactorySnapshot) {
+      // Also persist a dedicated per-factory snapshot (throttled during rapid typing)
+      store.put(draft, factoryDraftKey(facId));
+      lastFactorySnapshotWriteById.set(facId, now);
+    }
     tx.oncomplete = () => {
       resolve();
     };

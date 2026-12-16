@@ -15,10 +15,12 @@ import {
   FilePlus2,
   FileSpreadsheet,
   FileText,
+  Filter,
   FolderArchive,
   FolderOpen,
   GitMerge,
   Layers,
+  MapPin,
   Menu,
   Moon,
   MoreVertical,
@@ -26,6 +28,7 @@ import {
   RotateCcw,
   Save,
   Settings,
+  Sparkles,
   Sun,
   Trash2,
   Users,
@@ -53,9 +56,18 @@ import { SpreadsheetPreview } from './components/SpreadsheetPreview';
 import { collectAllDriveFileIds, useGoogleDriveSync } from './hooks/useGoogleDriveSync';
 import { createDefaultChecklist } from './data/checklistDefaults';
 import {
+  DT1_EVAC_MAP_IMAGE_URL,
+  DT1_ZONE_GROUPS,
+  DT1_ZONES,
+  findLegacyAreaMismatches,
+  isTightenedFactoryZones,
+  resolveFactoryZoneMatch,
+} from './data/factoryZones';
+import {
   createId,
   createInitialDraft,
   FACTORY_OPTIONS,
+  getAreaPresetsForFactory,
   getFactoryOption,
 } from './data/presets';
 import { ComplianceDictionary } from './types/dictionary';
@@ -96,6 +108,8 @@ import {
   loadDictionaryFromStorage,
   saveDictionaryToStorage,
 } from './utils/dictionaryStorage';
+import { normalizeAreaName } from './utils/notepadParser';
+import { getZoneToneStyleSet } from './utils/reportColors';
 import {
   convertLibraryFindingsToSections,
   deleteExcelLibraryItem,
@@ -209,6 +223,15 @@ export default function App() {
   const [isColleagueMergeOpen, setIsColleagueMergeOpen] = useState(false);
   const [isDictionaryOpen, setIsDictionaryOpen] = useState(false);
   const [isClipboardBackupOpen, setIsClipboardBackupOpen] = useState(false);
+  const [isEvacMapOpen, setIsEvacMapOpen] = useState(false);
+  const [areaFilter, setAreaFilter] = useState<string>('__all__');
+  const [pinnedFilterRowIds, setPinnedFilterRowIds] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const changeAreaFilter = useCallback((nextFilter: string) => {
+    setAreaFilter(nextFilter);
+    setPinnedFilterRowIds((prev) => (prev.size === 0 ? prev : new Set()));
+  }, []);
   const [undoStack, setUndoStack] = useState<UndoEntry[]>([]);
   const [toastCanUndo, setToastCanUndo] = useState(false);
   const [bulkFillSectionId, setBulkFillSectionId] = useState<string | null>(null);
@@ -254,6 +277,10 @@ export default function App() {
   const toastTimerRef = useRef<number | null>(null);
   const latestDraftRef = useRef<InspectionReportDraft>(draft);
   latestDraftRef.current = draft;
+  const areaFilterRef = useRef<string>(areaFilter);
+  areaFilterRef.current = areaFilter;
+  const autoCascadeCategoryRef = useRef<boolean>(autoCascadeCategory);
+  autoCascadeCategoryRef.current = autoCascadeCategory;
 
   const showToast = useCallback((msg: string, options?: { canUndo?: boolean; durationMs?: number }) => {
     setToastMessage(msg);
@@ -272,21 +299,30 @@ export default function App() {
     setUndoStack((prev) => [{ label, draft: snapshot }, ...prev].slice(0, 15));
   }, []);
 
-  const flushDraftNow = useCallback((targetDraft: InspectionReportDraft) => {
-    const payload: InspectionReportDraft = {
-      ...targetDraft,
-      updatedAt: Date.now(),
-    };
-    writeEmergencyDraftSync(payload);
-    saveDraftToIndexedDB(payload)
-      .then(() => {
-        setLastSavedAt(payload.updatedAt);
-        setSaveError(null);
+  const flushDraftNow = useCallback(
+    (
+      targetDraft: InspectionReportDraft,
+      options?: { forceFactorySnapshot?: boolean },
+    ) => {
+      const payload: InspectionReportDraft = {
+        ...targetDraft,
+        updatedAt: Date.now(),
+      };
+      writeEmergencyDraftSync(payload);
+      saveDraftToIndexedDB(payload, {
+        skipEmergencySync: true,
+        forceFactorySnapshot: options?.forceFactorySnapshot,
       })
-      .catch(() => {
-        setSaveError('Lưu vào bộ nhớ dự phòng (IndexedDB lỗi)');
-      });
-  }, []);
+        .then(() => {
+          setLastSavedAt(payload.updatedAt);
+          setSaveError(null);
+        })
+        .catch(() => {
+          setSaveError('Lưu vào bộ nhớ dự phòng (IndexedDB lỗi)');
+        });
+    },
+    [],
+  );
 
   const driveSync = useGoogleDriveSync({
     draft,
@@ -295,6 +331,8 @@ export default function App() {
     flushDraftNow,
     onNotify: showToast,
   });
+  const driveSyncRef = useRef(driveSync);
+  driveSyncRef.current = driveSync;
 
   const collectRemovedDriveIds = useCallback(
     (before: InspectionReportDraft, after: InspectionReportDraft): string[] => {
@@ -486,23 +524,19 @@ export default function App() {
     };
   }, []);
 
-  // Fast debounced auto-save + synchronous localStorage mirror when iOS Safari backgrounds/locks screen
+  // Debounced auto-save + immediate synchronous/IndexedDB flush when iOS Safari backgrounds/locks screen
   useEffect(() => {
     if (!isLoaded) return;
     const timer = window.setTimeout(() => {
       flushDraftNow(draft);
-    }, 200);
+    }, 700);
     return () => window.clearTimeout(timer);
   }, [draft, isLoaded, flushDraftNow]);
 
   useEffect(() => {
     if (!isLoaded) return;
     const flushOnHide = () => {
-      writeEmergencyDraftSync({
-        ...latestDraftRef.current,
-        updatedAt: Date.now(),
-      });
-      flushDraftNow(latestDraftRef.current);
+      flushDraftNow(latestDraftRef.current, { forceFactorySnapshot: true });
     };
     const onVisibilityChange = () => {
       if (document.visibilityState === 'hidden') {
@@ -865,6 +899,8 @@ export default function App() {
     }
     return null;
   }, [draft.sections, selectedRowId]);
+  const selectedTargetRef = useRef(selectedTarget);
+  selectedTargetRef.current = selectedTarget;
 
   // Section operations
   const handleAddSection = () => {
@@ -935,13 +971,16 @@ export default function App() {
   };
 
   const handleGroupSectionRows = (sectionId: string) => {
+    pushUndo('Gom các lỗi cùng Khu vực', latestDraftRef.current);
     setDraft((prev) => ({
       ...prev,
       sections: prev.sections.map((s) =>
         s.id === sectionId ? { ...s, rows: groupRowsByCategoryAndArea(s.rows) } : s,
       ),
     }));
-    showToast('Đã gom nhóm các dòng cùng Phân loại & Khu vực để tự động gộp ô khi xuất Excel');
+    showToast('Đã sắp xếp các lỗi cùng Khu vực đứng cạnh nhau để gộp ô & tô màu gọn gàng', {
+      canUndo: true,
+    });
   };
 
   const handleApplyBulkSectionFill = (sectionId: string) => {
@@ -1000,10 +1039,13 @@ export default function App() {
         ? targetSection.rows[targetSection.rows.length - 1].category
         : '';
 
+    const prefillArea =
+      areaFilter !== '__all__' && areaFilter !== '__empty__' ? areaFilter : '';
+
     const newRow: FindingRow = {
       id: createId('row'),
       category: lastRowCategory,
-      area: '',
+      area: prefillArea,
       details: '',
       owner: '',
       dueDate: '',
@@ -1019,164 +1061,189 @@ export default function App() {
     setSelectedRowId(newRow.id);
   };
 
-  const handleUpdateRow = (sectionId: string, rowId: string, patch: Partial<FindingRow>) => {
-    setDraft((prev) => ({
-      ...prev,
-      sections: prev.sections.map((s) =>
-        s.id === sectionId
-          ? {
-              ...s,
-              rows: s.rows.map((r) => (r.id === rowId ? { ...r, ...patch } : r)),
-            }
-          : s,
-      ),
-    }));
-  };
+  const handleUpdateRow = useCallback(
+    (sectionId: string, rowId: string, patch: Partial<FindingRow>) => {
+      if (areaFilterRef.current !== '__all__' && 'area' in patch) {
+        setPinnedFilterRowIds((prev) => {
+          if (prev.has(rowId)) return prev;
+          const next = new Set(prev);
+          next.add(rowId);
+          return next;
+        });
+      }
+      setDraft((prev) => ({
+        ...prev,
+        sections: prev.sections.map((s) =>
+          s.id === sectionId
+            ? {
+                ...s,
+                rows: s.rows.map((r) => (r.id === rowId ? { ...r, ...patch } : r)),
+              }
+            : s,
+        ),
+      }));
+    },
+    [],
+  );
 
-  const handleCommitRowCategory = (sectionId: string, rowId: string, categoryValue: string) => {
-    const cleanCategory = categoryValue.trim();
-    if (!cleanCategory) return;
+  const handleCommitRowCategory = useCallback(
+    (sectionId: string, rowId: string, categoryValue: string) => {
+      const cleanCategory = categoryValue.trim();
+      if (!cleanCategory) return;
 
-    handleLearnCategory(cleanCategory);
+      handleLearnCategory(cleanCategory);
+      const shouldCascade = autoCascadeCategoryRef.current;
 
-    setDraft((prev) => ({
-      ...prev,
-      sections: prev.sections.map((s) => {
-        if (s.id !== sectionId) return s;
-        const startIdx = s.rows.findIndex((r) => r.id === rowId);
-        if (startIdx === -1) return s;
-        return {
-          ...s,
-          rows: s.rows.map((r, idx) => {
-            if (idx === startIdx) {
-              return { ...r, category: cleanCategory };
-            }
-            if (autoCascadeCategory && idx > startIdx) {
-              return { ...r, category: cleanCategory };
-            }
-            return r;
-          }),
-        };
-      }),
-    }));
-  };
+      setDraft((prev) => ({
+        ...prev,
+        sections: prev.sections.map((s) => {
+          if (s.id !== sectionId) return s;
+          const startIdx = s.rows.findIndex((r) => r.id === rowId);
+          if (startIdx === -1) return s;
+          return {
+            ...s,
+            rows: s.rows.map((r, idx) => {
+              if (idx === startIdx) {
+                return { ...r, category: cleanCategory };
+              }
+              if (shouldCascade && idx > startIdx) {
+                return { ...r, category: cleanCategory };
+              }
+              return r;
+            }),
+          };
+        }),
+      }));
+    },
+    [handleLearnCategory],
+  );
 
-  const handleMoveRow = (sectionId: string, rowIdx: number, dir: -1 | 1) => {
-    setDraft((prev) => ({
-      ...prev,
-      sections: prev.sections.map((s) => {
-        if (s.id !== sectionId) return s;
-        const nextRows = [...s.rows];
-        const targetIdx = rowIdx + dir;
-        if (targetIdx < 0 || targetIdx >= nextRows.length) return s;
-        const [moved] = nextRows.splice(rowIdx, 1);
-        nextRows.splice(targetIdx, 0, moved);
-        return { ...s, rows: nextRows };
-      }),
-    }));
-  };
+  const handleMoveRow = useCallback(
+    (sectionId: string, rowIdx: number, dir: -1 | 1) => {
+      setDraft((prev) => ({
+        ...prev,
+        sections: prev.sections.map((s) => {
+          if (s.id !== sectionId) return s;
+          const nextRows = [...s.rows];
+          const targetIdx = rowIdx + dir;
+          if (targetIdx < 0 || targetIdx >= nextRows.length) return s;
+          const [moved] = nextRows.splice(rowIdx, 1);
+          nextRows.splice(targetIdx, 0, moved);
+          return { ...s, rows: nextRows };
+        }),
+      }));
+    },
+    [],
+  );
 
-  const handleDuplicateRow = (
-    sectionId: string,
-    rowIdx: number,
-    mode: 'exact' | 'inc_to' | 'inc_may' | 'inc_binh',
-  ) => {
-    const sec = draft.sections.find((s) => s.id === sectionId);
-    const source = sec?.rows[rowIdx];
-    if (!source) return;
+  const handleDuplicateRow = useCallback(
+    (
+      sectionId: string,
+      rowIdx: number,
+      mode: 'exact' | 'inc_to' | 'inc_may' | 'inc_binh',
+    ) => {
+      const sec = latestDraftRef.current.sections.find((s) => s.id === sectionId);
+      const source = sec?.rows[rowIdx];
+      if (!source) return;
 
-    let nextDetails = source.details;
-    if (mode === 'inc_to') nextDetails = incrementTrailingNumberInText(source.details, 'to');
-    if (mode === 'inc_may') nextDetails = incrementTrailingNumberInText(source.details, 'may');
-    if (mode === 'inc_binh') nextDetails = incrementTrailingNumberInText(source.details, 'binh');
+      let nextDetails = source.details;
+      if (mode === 'inc_to') nextDetails = incrementTrailingNumberInText(source.details, 'to');
+      if (mode === 'inc_may') nextDetails = incrementTrailingNumberInText(source.details, 'may');
+      if (mode === 'inc_binh') nextDetails = incrementTrailingNumberInText(source.details, 'binh');
 
-    const cloned: FindingRow = {
-      ...source,
-      id: createId('row'),
-      details: nextDetails,
-      images: [], // Fresh row ready for new defect photos
-    };
+      const cloned: FindingRow = {
+        ...source,
+        id: createId('row'),
+        details: nextDetails,
+        images: [], // Fresh row ready for new defect photos
+      };
 
-    setDraft((prev) => ({
-      ...prev,
-      sections: prev.sections.map((s) => {
-        if (s.id !== sectionId) return s;
-        const nextRows = [...s.rows];
-        nextRows.splice(rowIdx + 1, 0, cloned);
-        return { ...s, rows: nextRows };
-      }),
-    }));
-    setSelectedRowId(cloned.id);
-    showToast('Đã nhân bản dòng lỗi');
-  };
+      setDraft((prev) => ({
+        ...prev,
+        sections: prev.sections.map((s) => {
+          if (s.id !== sectionId) return s;
+          const nextRows = [...s.rows];
+          nextRows.splice(rowIdx + 1, 0, cloned);
+          return { ...s, rows: nextRows };
+        }),
+      }));
+      setSelectedRowId(cloned.id);
+      showToast('Đã nhân bản dòng lỗi');
+    },
+    [showToast],
+  );
 
-  const handleDeleteRow = (sectionId: string, rowId: string) => {
-    const prevSnapshot = latestDraftRef.current;
-    pushUndo('Xóa 1 dòng lỗi', prevSnapshot);
-    const nextDraft: InspectionReportDraft = {
-      ...prevSnapshot,
-      sections: prevSnapshot.sections.map((s) =>
-        s.id === sectionId ? { ...s, rows: s.rows.filter((r) => r.id !== rowId) } : s,
-      ),
-    };
-    const removedDriveIds = collectRemovedDriveIds(prevSnapshot, nextDraft);
-    if (removedDriveIds.length > 0) {
-      driveSync.queuePhotoDeletions(removedDriveIds);
-    }
-    setDraft(nextDraft);
-    showToast('Đã xóa 1 dòng lỗi', { canUndo: true });
-  };
+  const handleDeleteRow = useCallback(
+    (sectionId: string, rowId: string) => {
+      const prevSnapshot = latestDraftRef.current;
+      pushUndo('Xóa 1 dòng lỗi', prevSnapshot);
+      const nextDraft: InspectionReportDraft = {
+        ...prevSnapshot,
+        sections: prevSnapshot.sections.map((s) =>
+          s.id === sectionId ? { ...s, rows: s.rows.filter((r) => r.id !== rowId) } : s,
+        ),
+      };
+      const removedDriveIds = collectRemovedDriveIds(prevSnapshot, nextDraft);
+      if (removedDriveIds.length > 0) {
+        driveSyncRef.current.queuePhotoDeletions(removedDriveIds);
+      }
+      setDraft(nextDraft);
+      showToast('Đã xóa 1 dòng lỗi', { canUndo: true });
+    },
+    [collectRemovedDriveIds, pushUndo, showToast],
+  );
 
   // Image attachment & Crop Modal triggers
-  const openCropForStagingPhoto = (sectionId: string, row: FindingRow, photo: StagingPhoto) => {
-    if (row.images.length >= 3) {
-      showToast('Mỗi dòng tối đa 3 ảnh minh chứng');
-      return;
-    }
-    setCropSession({
-      target: 'row',
-      sectionId,
-      rowId: row.id,
-      imageSrc: photo.dataUrl,
-      imageName: photo.name,
-      sourceId: photo.id,
-    });
-  };
+  const openCropForStagingPhoto = useCallback(
+    (sectionId: string, row: FindingRow, photo: StagingPhoto) => {
+      if (row.images.length >= 3) {
+        showToast('Mỗi dòng tối đa 3 ảnh minh chứng');
+        return;
+      }
+      setCropSession({
+        target: 'row',
+        sectionId,
+        rowId: row.id,
+        imageSrc: photo.dataUrl,
+        imageName: photo.name,
+        sourceId: photo.id,
+      });
+    },
+    [showToast],
+  );
 
-  const handleDropLocalFilesOnRow = async (
-    sectionId: string,
-    row: FindingRow,
-    files: FileList,
-  ) => {
-    if (row.images.length >= 3) {
-      showToast('Mỗi dòng tối đa 3 ảnh minh chứng');
-      return;
-    }
-    const staged = await handleStageFiles(files);
-    if (staged.length > 0) {
-      openCropForStagingPhoto(sectionId, row, staged[0]);
-    }
-  };
+  const handleDropLocalFilesOnRow = useCallback(
+    async (sectionId: string, row: FindingRow, files: FileList) => {
+      if (row.images.length >= 3) {
+        showToast('Mỗi dòng tối đa 3 ảnh minh chứng');
+        return;
+      }
+      const staged = await handleStageFiles(files);
+      if (staged.length > 0) {
+        openCropForStagingPhoto(sectionId, row, staged[0]);
+      }
+    },
+    [handleStageFiles, openCropForStagingPhoto, showToast],
+  );
 
-  const handleEditExistingCroppedImage = (
-    sectionId: string,
-    rowId: string,
-    img: CroppedImage,
-  ) => {
-    const sourcePhoto = img.sourceId
-      ? draft.stagingPhotos.find((p) => p.id === img.sourceId)
-      : undefined;
+  const handleEditExistingCroppedImage = useCallback(
+    (sectionId: string, rowId: string, img: CroppedImage) => {
+      const sourcePhoto = img.sourceId
+        ? latestDraftRef.current.stagingPhotos.find((p) => p.id === img.sourceId)
+        : undefined;
 
-    setCropSession({
-      target: 'row',
-      sectionId,
-      rowId,
-      imageSrc: sourcePhoto ? sourcePhoto.dataUrl : img.dataUrl,
-      imageName: sourcePhoto ? sourcePhoto.name : 'Chỉnh sửa ảnh đã gắn',
-      sourceId: img.sourceId,
-      replaceImageId: img.id,
-    });
-  };
+      setCropSession({
+        target: 'row',
+        sectionId,
+        rowId,
+        imageSrc: sourcePhoto ? sourcePhoto.dataUrl : img.dataUrl,
+        imageName: sourcePhoto ? sourcePhoto.name : 'Chỉnh sửa ảnh đã gắn',
+        sourceId: img.sourceId,
+        replaceImageId: img.id,
+      });
+    },
+    [],
+  );
 
   const handleEditTourComposerImage = (img: CroppedImage) => {
     const sourcePhoto = img.sourceId
@@ -1288,55 +1355,56 @@ export default function App() {
     setCropSession(null);
   };
 
-  const handleMoveRowImage = (
-    sectionId: string,
-    rowId: string,
-    imgIdx: number,
-    dir: -1 | 1,
-  ) => {
-    setDraft((prev) => ({
-      ...prev,
-      sections: prev.sections.map((s) => {
-        if (s.id !== sectionId) return s;
-        return {
-          ...s,
-          rows: s.rows.map((r) => {
-            if (r.id !== rowId) return r;
-            const nextImgs = [...r.images];
-            const targetIdx = imgIdx + dir;
-            if (targetIdx < 0 || targetIdx >= nextImgs.length) return r;
-            const [moved] = nextImgs.splice(imgIdx, 1);
-            nextImgs.splice(targetIdx, 0, moved);
-            return { ...r, images: nextImgs };
-          }),
-        };
-      }),
-    }));
-  };
+  const handleMoveRowImage = useCallback(
+    (sectionId: string, rowId: string, imgIdx: number, dir: -1 | 1) => {
+      setDraft((prev) => ({
+        ...prev,
+        sections: prev.sections.map((s) => {
+          if (s.id !== sectionId) return s;
+          return {
+            ...s,
+            rows: s.rows.map((r) => {
+              if (r.id !== rowId) return r;
+              const nextImgs = [...r.images];
+              const targetIdx = imgIdx + dir;
+              if (targetIdx < 0 || targetIdx >= nextImgs.length) return r;
+              const [moved] = nextImgs.splice(imgIdx, 1);
+              nextImgs.splice(targetIdx, 0, moved);
+              return { ...r, images: nextImgs };
+            }),
+          };
+        }),
+      }));
+    },
+    [],
+  );
 
-  const handleRemoveRowImage = (sectionId: string, rowId: string, imgId: string) => {
-    const prevSnapshot = latestDraftRef.current;
-    pushUndo('Xóa 1 ảnh trong dòng lỗi', prevSnapshot);
-    const nextDraft: InspectionReportDraft = {
-      ...prevSnapshot,
-      sections: prevSnapshot.sections.map((s) => {
-        if (s.id !== sectionId) return s;
-        return {
-          ...s,
-          rows: s.rows.map((r) =>
-            r.id === rowId ? { ...r, images: r.images.filter((im) => im.id !== imgId) } : r,
-          ),
-        };
-      }),
-    };
-    const removedDriveIds = collectRemovedDriveIds(prevSnapshot, nextDraft);
-    if (removedDriveIds.length > 0) {
-      driveSync.queuePhotoDeletions(removedDriveIds);
-    }
-    void deletePhotoBlobFromIndexedDB(imgId);
-    setDraft(nextDraft);
-    showToast('Đã xóa 1 ảnh lỗi', { canUndo: true });
-  };
+  const handleRemoveRowImage = useCallback(
+    (sectionId: string, rowId: string, imgId: string) => {
+      const prevSnapshot = latestDraftRef.current;
+      pushUndo('Xóa 1 ảnh trong dòng lỗi', prevSnapshot);
+      const nextDraft: InspectionReportDraft = {
+        ...prevSnapshot,
+        sections: prevSnapshot.sections.map((s) => {
+          if (s.id !== sectionId) return s;
+          return {
+            ...s,
+            rows: s.rows.map((r) =>
+              r.id === rowId ? { ...r, images: r.images.filter((im) => im.id !== imgId) } : r,
+            ),
+          };
+        }),
+      };
+      const removedDriveIds = collectRemovedDriveIds(prevSnapshot, nextDraft);
+      if (removedDriveIds.length > 0) {
+        driveSyncRef.current.queuePhotoDeletions(removedDriveIds);
+      }
+      void deletePhotoBlobFromIndexedDB(imgId);
+      setDraft(nextDraft);
+      showToast('Đã xóa 1 ảnh lỗi', { canUndo: true });
+    },
+    [collectRemovedDriveIds, pushUndo, showToast],
+  );
 
   const handleTransferRowImage = useCallback(
     (
@@ -1369,11 +1437,12 @@ export default function App() {
     [showToast],
   );
 
-  const allRowTargets = useMemo(() => {
+  const getAllRowTargets = useCallback(() => {
+    const sections = latestDraftRef.current.sections;
     const list: { sectionId: string; rowId: string; label: string; imageCount: number }[] = [];
-    for (const sec of draft.sections) {
+    for (const sec of sections) {
       sec.rows.forEach((r, idx) => {
-        const prefix = draft.sections.length > 1 ? `[${sec.title || 'Mục'}] ` : '';
+        const prefix = sections.length > 1 ? `[${sec.title || 'Mục'}] ` : '';
         const areaText = r.area.trim() || 'Chưa rõ khu vực';
         const detailPreview = r.details.trim().slice(0, 32);
         list.push({
@@ -1385,7 +1454,7 @@ export default function App() {
       });
     }
     return list;
-  }, [draft.sections]);
+  }, []);
 
   // Checklist operations (Sheet 2)
   const handleUpdateChecklistItem = (id: string, patch: Partial<ChecklistItem>) => {
@@ -1502,7 +1571,8 @@ export default function App() {
 
   const handleSwitchFactoryDraft = async (factoryId: string) => {
     setShowSettingsMenu(false);
-    flushDraftNow(latestDraftRef.current);
+    changeAreaFilter('__all__');
+    flushDraftNow(latestDraftRef.current, { forceFactorySnapshot: true });
     const saved = await loadFactoryDraftFromIndexedDB(factoryId);
     const targetFac = getFactoryOption(factoryId);
     if (saved) {
@@ -1771,8 +1841,26 @@ export default function App() {
       flushDraftNow(nextDraft);
       showToast(
         nextMode === 'ops'
-          ? 'Đã bật Bố cục Vận hành (Căn giữa chữ · Ảnh lớn hơn · Tối ưu khoảng trống)'
+          ? 'Đã bật Bố cục Vận hành (Căn giữa chữ · Phân màu Khu vực · Ảnh lớn hơn)'
           : 'Đã chuyển về Bố cục Chuẩn cũ',
+      );
+      return nextDraft;
+    });
+  }, [flushDraftNow, showToast]);
+
+  const handleToggleGroupByAreaInExport = useCallback(() => {
+    setDraft((prev) => {
+      const currentEffective = prev.groupByAreaInExport ?? prev.reportLayoutMode !== 'classic';
+      const nextVal = !currentEffective;
+      const nextDraft: InspectionReportDraft = {
+        ...prev,
+        groupByAreaInExport: nextVal,
+      };
+      flushDraftNow(nextDraft);
+      showToast(
+        nextVal
+          ? 'Đã bật tự động gom các lỗi cùng Khu vực đứng cạnh nhau khi Xem trước & xuất Excel'
+          : 'Đã tắt tự động gom Khu vực (giữ đúng thứ tự thủ công trong trình soạn)',
       );
       return nextDraft;
     });
@@ -1781,6 +1869,71 @@ export default function App() {
   const sheet1TabName = formatIsoToSheetTabName(draft.inspectionDateIso);
   const formattedDdMmYyyy = formatIsoToDdMmYyyy(draft.inspectionDateIso);
   const selectedFactory = getFactoryOption(draft.factoryId);
+  const isDt1Tightened = isTightenedFactoryZones(selectedFactory.id);
+
+  const editorAreaStats = useMemo(() => {
+    const counts = new Map<string, number>();
+    let emptyCount = 0;
+    for (const sec of draft.sections) {
+      for (const row of sec.rows) {
+        const clean = row.area.trim();
+        if (!clean) {
+          emptyCount += 1;
+        } else {
+          counts.set(clean, (counts.get(clean) ?? 0) + 1);
+        }
+      }
+    }
+    const activeAreas = Array.from(counts.entries())
+      .sort((a, b) => b[1] - a[1])
+      .map(([name, count]) => ({ name, count }));
+
+    const dt1CanonicalLower = new Set(DT1_ZONES.map((z) => z.name.toLowerCase()));
+    const extraAreasForDt1 = activeAreas.filter(
+      (a) => !dt1CanonicalLower.has(a.name.toLowerCase()),
+    );
+
+    return {
+      counts,
+      emptyCount,
+      activeAreas,
+      extraAreasForDt1,
+    };
+  }, [draft.sections]);
+
+  const legacyDt1AreaInfo = useMemo(
+    () => findLegacyAreaMismatches(draft.sections, selectedFactory.id),
+    [draft.sections, selectedFactory.id],
+  );
+
+  const handleNormalizeAllDt1Areas = () => {
+    if (!isDt1Tightened || legacyDt1AreaInfo.count === 0) return;
+    pushUndo('Chuẩn hóa tên khu vực ĐT1', latestDraftRef.current);
+    let changed = 0;
+    setDraft((prev) => ({
+      ...prev,
+      sections: prev.sections.map((s) => ({
+        ...s,
+        rows: s.rows.map((r) => {
+          const clean = r.area.trim();
+          if (!clean) return r;
+          const match = resolveFactoryZoneMatch(clean, 'TI');
+          if (match && match.zone.name !== clean) {
+            changed += 1;
+            return { ...r, area: match.zone.name };
+          }
+          const normalized = normalizeAreaName(clean, dictionary, 'TI');
+          if (normalized !== clean) {
+            changed += 1;
+            return { ...r, area: normalized };
+          }
+          return r;
+        }),
+      })),
+    }));
+    changeAreaFilter('__all__');
+    showToast(`Đã chuẩn hóa ${changed} dòng sang tên khu vực chuẩn ĐT1`, { canUndo: true });
+  };
 
   const activeViewLabel: Record<ActiveViewTab, string> = {
     editor: 'Biên bản kiểm tra',
@@ -2170,9 +2323,10 @@ export default function App() {
                 <select
                   id="factory-selector"
                   value={selectedFactory.id}
-                  onChange={(e) =>
-                    setDraft((prev) => ({ ...prev, factoryId: e.target.value }))
-                  }
+                  onChange={(e) => {
+                    setAreaFilter('__all__');
+                    setDraft((prev) => ({ ...prev, factoryId: e.target.value }));
+                  }}
                   className="min-w-0 flex-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm font-medium text-slate-900 focus:border-slate-900 focus:outline-none sm:flex-none sm:py-1 sm:text-xs dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:border-slate-400"
                 >
                   {FACTORY_OPTIONS.map((fac) => (
@@ -2281,7 +2435,7 @@ export default function App() {
                         </label>
                         <label
                           className="flex cursor-pointer items-start gap-2.5 border-t border-slate-100 px-3 py-2 hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-800"
-                          title="Căn giữa chữ, mở rộng cột Hình ảnh để ảnh to rõ hơn và tối ưu khoảng trống đầu bảng cho đội Vận hành"
+                          title="Căn giữa chữ, tô màu phân biệt Phân loại & Khu vực, mở rộng cột Hình ảnh và tối ưu khoảng trống cho đội Vận hành"
                         >
                           <input
                             type="checkbox"
@@ -2291,10 +2445,29 @@ export default function App() {
                           />
                           <div>
                             <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                              Bố cục Vận hành (Căn giữa · Ảnh lớn)
+                              Bố cục Vận hành (Phân màu · Ảnh lớn)
                             </div>
                             <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                              Căn giữa nội dung, phóng to ảnh &amp; gọn đầu bảng
+                              Căn giữa, tô màu cụm Khu vực &amp; phóng to ảnh
+                            </div>
+                          </div>
+                        </label>
+                        <label
+                          className="flex cursor-pointer items-start gap-2.5 border-t border-slate-100 px-3 py-2 hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-800"
+                          title="Tự động xếp các lỗi cùng Khu vực đứng cạnh nhau để gộp ô & tô màu theo từng cụm khu vực khi Xem trước và xuất Excel"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={draft.groupByAreaInExport ?? draft.reportLayoutMode !== 'classic'}
+                            onChange={handleToggleGroupByAreaInExport}
+                            className="mt-0.5 rounded accent-violet-600 dark:accent-violet-400"
+                          />
+                          <div>
+                            <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                              Tự gom cùng Khu vực khi xuất
+                            </div>
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                              Xếp lỗi chung Khu vực cạnh nhau để gộp ô
                             </div>
                           </div>
                         </label>
@@ -2483,8 +2656,9 @@ export default function App() {
               onMovePhoto={handleMoveStagingPhoto}
               onReorderPhoto={handleReorderStagingPhoto}
               onAttachPhotoToSelected={(photo) => {
-                if (!selectedTarget) return;
-                openCropForStagingPhoto(selectedTarget.sectionId, selectedTarget.row, photo);
+                const target = selectedTargetRef.current;
+                if (!target) return;
+                openCropForStagingPhoto(target.sectionId, target.row, photo);
               }}
               onRemovePhoto={(photoId) => {
                 const prevSnapshot = latestDraftRef.current;
@@ -2495,7 +2669,7 @@ export default function App() {
                 };
                 const removedDriveIds = collectRemovedDriveIds(prevSnapshot, nextDraft);
                 if (removedDriveIds.length > 0) {
-                  driveSync.queuePhotoDeletions(removedDriveIds);
+                  driveSyncRef.current.queuePhotoDeletions(removedDriveIds);
                 }
                 void deletePhotoBlobFromIndexedDB(photoId);
                 setDraft(nextDraft);
@@ -2518,7 +2692,7 @@ export default function App() {
                     };
                     const removedDriveIds = collectRemovedDriveIds(prevSnapshot, nextDraft);
                     if (removedDriveIds.length > 0) {
-                      driveSync.queuePhotoDeletions(removedDriveIds);
+                      driveSyncRef.current.queuePhotoDeletions(removedDriveIds);
                     }
                     setDraft(nextDraft);
                     setConfirmState((prev) => ({ ...prev, isOpen: false }));
@@ -2580,6 +2754,190 @@ export default function App() {
                     Thêm nhóm khu vực
                   </button>
                 </div>
+              </div>
+
+              {/* Zone / Area Filter & DT1 Map Bar */}
+              <div className="flex flex-col gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 sm:px-4 dark:border-slate-800 dark:bg-slate-900">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+                    <span className="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 dark:text-slate-300">
+                      <Filter className="h-3.5 w-3.5 text-slate-400" />
+                      Lọc Khu vực{isDt1Tightened ? ' (ĐT1)' : ''}:
+                    </span>
+
+                    <select
+                      aria-label="Lọc theo khu vực"
+                      value={areaFilter}
+                      onChange={(e) => changeAreaFilter(e.target.value)}
+                      className="max-w-full min-w-[200px] rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-900 focus:border-slate-900 focus:outline-none sm:py-1 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                    >
+                      <option value="__all__">
+                        Tất cả khu vực ({totalFindings} dòng)
+                      </option>
+                      {(editorAreaStats.emptyCount > 0 || areaFilter === '__empty__') && (
+                        <option value="__empty__">
+                          (Chưa chọn khu vực) · {editorAreaStats.emptyCount} dòng
+                        </option>
+                      )}
+
+                      {isDt1Tightened ? (
+                        <>
+                          {DT1_ZONE_GROUPS.map((group) => (
+                            <optgroup key={group.id} label={group.label}>
+                              {group.zones.map((zone) => {
+                                const cnt = editorAreaStats.counts.get(zone.name) ?? 0;
+                                const x3Hint = zone.name === 'Cắt Phối Hàng' ? ' · Xưởng 3' : '';
+                                return (
+                                  <option key={zone.name} value={zone.name}>
+                                    {zone.mapCode} {zone.name}
+                                    {x3Hint}
+                                    {cnt > 0 ? ` (${cnt})` : ''}
+                                  </option>
+                                );
+                              })}
+                            </optgroup>
+                          ))}
+                          {editorAreaStats.extraAreasForDt1.length > 0 && (
+                            <optgroup label="Khu vực khác đang có trong biên bản">
+                              {editorAreaStats.extraAreasForDt1.map((item) => (
+                                <option key={item.name} value={item.name}>
+                                  {item.name} ({item.count})
+                                </option>
+                              ))}
+                            </optgroup>
+                          )}
+                        </>
+                      ) : (
+                        <>
+                          {editorAreaStats.activeAreas.map((item) => (
+                            <option key={item.name} value={item.name}>
+                              {item.name} ({item.count})
+                            </option>
+                          ))}
+                          {getAreaPresetsForFactory(selectedFactory.id)
+                            .filter(
+                              (p) =>
+                                !editorAreaStats.activeAreas.some(
+                                  (a) => a.name.toLowerCase() === p.toLowerCase(),
+                                ),
+                            )
+                            .map((preset) => (
+                              <option key={preset} value={preset}>
+                                {preset}
+                              </option>
+                            ))}
+                        </>
+                      )}
+                    </select>
+
+                    {areaFilter !== '__all__' && pinnedFilterRowIds.size > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setPinnedFilterRowIds(new Set())}
+                        className="inline-flex items-center gap-1 rounded border border-emerald-300 bg-emerald-50 px-2 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300 dark:hover:bg-emerald-900/50"
+                        title="Ẩn các dòng vừa gán xong khu vực khỏi danh sách đang lọc"
+                      >
+                        <Filter className="h-3 w-3" />
+                        Cập nhật lọc (ẩn {pinnedFilterRowIds.size} dòng đã gán)
+                      </button>
+                    )}
+
+                    {areaFilter !== '__all__' && (
+                      <button
+                        type="button"
+                        onClick={() => changeAreaFilter('__all__')}
+                        className="inline-flex items-center gap-1 rounded border border-slate-300 bg-slate-100 px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-200 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                      >
+                        <X className="h-3 w-3" />
+                        Bỏ lọc
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {isDt1Tightened && legacyDt1AreaInfo.count > 0 && (
+                      <button
+                        type="button"
+                        onClick={handleNormalizeAllDt1Areas}
+                        className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-800 hover:bg-amber-100 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-300 dark:hover:bg-amber-900/50"
+                        title={`Chuyển đổi tên cũ sang chuẩn sơ đồ ĐT1: ${legacyDt1AreaInfo.examples.join(', ')}`}
+                      >
+                        <Sparkles className="h-3 w-3" />
+                        Chuẩn hóa {legacyDt1AreaInfo.count} khu vực ĐT1
+                      </button>
+                    )}
+
+                    {isDt1Tightened && (
+                      <button
+                        type="button"
+                        onClick={() => setIsEvacMapOpen(true)}
+                        className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                        title="Xem sơ đồ tổng thể nhà máy Đức Thành 1 (TI) · Xưởng 3 = Cắt Phối Hàng"
+                      >
+                        <MapPin className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
+                        Sơ đồ ĐT1
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* Quick Filter Chips for Active Areas */}
+                {editorAreaStats.activeAreas.length > 0 && (
+                  <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                    <button
+                      type="button"
+                      onClick={() => changeAreaFilter('__all__')}
+                      className={`shrink-0 rounded border px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                        areaFilter === '__all__'
+                          ? 'border-slate-900 bg-slate-900 text-white dark:border-slate-100 dark:bg-slate-100 dark:text-slate-900'
+                          : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
+                      }`}
+                    >
+                      Tất cả ({totalFindings})
+                    </button>
+                    {editorAreaStats.activeAreas.map((item) => {
+                      const isActive =
+                        areaFilter !== '__all__' &&
+                        areaFilter !== '__empty__' &&
+                        areaFilter.toLowerCase() === item.name.toLowerCase();
+                      const dt1GroupId = isDt1Tightened
+                        ? resolveFactoryZoneMatch(item.name, selectedFactory.id)?.zone.groupId
+                        : undefined;
+                      const tone = getZoneToneStyleSet(item.name, dt1GroupId);
+                      return (
+                        <button
+                          key={item.name}
+                          type="button"
+                          onClick={() =>
+                            changeAreaFilter(isActive ? '__all__' : item.name)
+                          }
+                          className={`shrink-0 rounded border px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                            isActive ? tone.chipActive : tone.chipIdle
+                          }`}
+                        >
+                          {item.name} ({item.count})
+                        </button>
+                      );
+                    })}
+                    {editorAreaStats.emptyCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          changeAreaFilter(
+                            areaFilter === '__empty__' ? '__all__' : '__empty__',
+                          )
+                        }
+                        className={`shrink-0 rounded border px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                          areaFilter === '__empty__'
+                            ? 'border-amber-600 bg-amber-600 text-white'
+                            : 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-300'
+                        }`}
+                      >
+                        Chưa chọn ({editorAreaStats.emptyCount})
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
 
               {/* Sections */}
@@ -2647,10 +3005,10 @@ export default function App() {
                             type="button"
                             onClick={() => handleGroupSectionRows(section.id)}
                             className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium whitespace-nowrap text-slate-700 hover:bg-slate-50 sm:py-1 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-                            title="Sắp xếp các dòng cùng Phân loại và Khu vực đứng cạnh nhau để tự động gộp ô khi xuất Excel"
+                            title="Sắp xếp các dòng cùng Khu vực đứng cạnh nhau (và cùng Phân loại) để tự động gộp ô gọn đẹp"
                           >
                             <Layers className="h-3.5 w-3.5" />
-                            Gộp dòng trùng loại
+                            Gom theo Khu vực
                           </button>
 
                           <button
@@ -2810,65 +3168,108 @@ export default function App() {
                           </button>
                         </div>
                       ) : (
-                        <div className="space-y-2.5">
-                          {section.rows.map((row, rowIdx) => (
-                            <FindingRowCard
-                              key={row.id}
-                              sectionId={section.id}
-                              row={row}
-                              rowIndex={rowIdx}
-                              totalRows={section.rows.length}
-                              mergeMeta={mergeSpans[rowIdx]}
-                              dictionary={dictionary}
-                              inspectionDateIso={draft.inspectionDateIso}
-                              allRowTargets={allRowTargets}
-                              isSelected={selectedTarget?.row.id === row.id}
-                              onSelect={() => setSelectedRowId(row.id)}
-                              onChange={(patch) =>
-                                handleUpdateRow(section.id, row.id, patch)
-                              }
-                              onCommitCategory={(catVal) =>
-                                handleCommitRowCategory(section.id, row.id, catVal)
-                              }
-                              onLearnArea={handleLearnArea}
-                              onSaveToDictionary={handleSaveRowToDictionary}
-                              onMoveUp={() => handleMoveRow(section.id, rowIdx, -1)}
-                              onMoveDown={() => handleMoveRow(section.id, rowIdx, 1)}
-                              onDuplicate={(mode) =>
-                                handleDuplicateRow(section.id, rowIdx, mode)
-                              }
-                              onDelete={() => handleDeleteRow(section.id, row.id)}
-                              onDropStagingPhoto={(photoId) => {
-                                const found = draft.stagingPhotos.find(
-                                  (p) => p.id === photoId,
-                                );
-                                if (found) {
-                                  openCropForStagingPhoto(section.id, row, found);
-                                }
-                              }}
-                              onDropLocalFiles={(files) =>
-                                void handleDropLocalFilesOnRow(section.id, row, files)
-                              }
-                              onEditCroppedImage={(img) =>
-                                handleEditExistingCroppedImage(section.id, row.id, img)
-                              }
-                              onInspectImage={(imgIdx) =>
-                                setInspectSession({
-                                  sectionId: section.id,
-                                  row,
-                                  initialIndex: imgIdx,
-                                })
-                              }
-                              onMoveImage={(imgIdx, dir) =>
-                                handleMoveRowImage(section.id, row.id, imgIdx, dir)
-                              }
-                              onRemoveImage={(imgId) =>
-                                handleRemoveRowImage(section.id, row.id, imgId)
-                              }
-                              onTransferRowImage={handleTransferRowImage}
-                            />
-                          ))}
-                        </div>
+                        (() => {
+                          const visibleEntries = section.rows
+                            .map((row, actualIdx) => ({ row, actualIdx }))
+                            .filter(({ row }) => {
+                              if (areaFilter === '__all__') return true;
+                              if (pinnedFilterRowIds.has(row.id)) return true;
+                              const clean = row.area.trim();
+                              if (areaFilter === '__empty__') return !clean;
+                              return clean.toLowerCase() === areaFilter.toLowerCase();
+                            });
+
+                          if (visibleEntries.length === 0) {
+                            return (
+                              <div className="rounded-lg border border-dashed border-slate-300 bg-white px-4 py-6 text-center dark:border-slate-700 dark:bg-slate-900">
+                                <p className="text-xs text-slate-500 dark:text-slate-400">
+                                  Không có dòng lỗi nào trong mục này thuộc khu vực đang lọc.
+                                </p>
+                                <div className="mt-2.5 flex flex-wrap items-center justify-center gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleAddRowToSection(section.id)}
+                                    className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                                  >
+                                    <Plus className="h-3.5 w-3.5" />
+                                    Thêm lỗi tại {areaFilter === '__empty__' ? 'mục này' : areaFilter}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => changeAreaFilter('__all__')}
+                                    className="rounded border border-transparent px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+                                  >
+                                    Hiện tất cả khu vực
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          }
+
+                          return (
+                            <div className="space-y-2.5">
+                              {visibleEntries.map(({ row, actualIdx }) => (
+                                <FindingRowCard
+                                  key={row.id}
+                                  sectionId={section.id}
+                                  factoryId={selectedFactory.id}
+                                  row={row}
+                                  rowIndex={actualIdx}
+                                  totalRows={section.rows.length}
+                                  mergeMeta={mergeSpans[actualIdx]}
+                                  dictionary={dictionary}
+                                  inspectionDateIso={draft.inspectionDateIso}
+                                  hasOtherRows={totalFindings > 1}
+                                  getAllRowTargets={getAllRowTargets}
+                                  isSelected={selectedTarget?.row.id === row.id}
+                                  onSelect={() => setSelectedRowId(row.id)}
+                                  onChange={(patch) =>
+                                    handleUpdateRow(section.id, row.id, patch)
+                                  }
+                                  onCommitCategory={(catVal) =>
+                                    handleCommitRowCategory(section.id, row.id, catVal)
+                                  }
+                                  onLearnArea={handleLearnArea}
+                                  onSaveToDictionary={handleSaveRowToDictionary}
+                                  onMoveUp={() => handleMoveRow(section.id, actualIdx, -1)}
+                                  onMoveDown={() => handleMoveRow(section.id, actualIdx, 1)}
+                                  onDuplicate={(mode) =>
+                                    handleDuplicateRow(section.id, actualIdx, mode)
+                                  }
+                                  onDelete={() => handleDeleteRow(section.id, row.id)}
+                                  onDropStagingPhoto={(photoId) => {
+                                    const found = latestDraftRef.current.stagingPhotos.find(
+                                      (p) => p.id === photoId,
+                                    );
+                                    if (found) {
+                                      openCropForStagingPhoto(section.id, row, found);
+                                    }
+                                  }}
+                                  onDropLocalFiles={(files) =>
+                                    void handleDropLocalFilesOnRow(section.id, row, files)
+                                  }
+                                  onEditCroppedImage={(img) =>
+                                    handleEditExistingCroppedImage(section.id, row.id, img)
+                                  }
+                                  onInspectImage={(imgIdx) =>
+                                    setInspectSession({
+                                      sectionId: section.id,
+                                      row,
+                                      initialIndex: imgIdx,
+                                    })
+                                  }
+                                  onMoveImage={(imgIdx, dir) =>
+                                    handleMoveRowImage(section.id, row.id, imgIdx, dir)
+                                  }
+                                  onRemoveImage={(imgId) =>
+                                    handleRemoveRowImage(section.id, row.id, imgId)
+                                  }
+                                  onTransferRowImage={handleTransferRowImage}
+                                />
+                              ))}
+                            </div>
+                          );
+                        })()
                       )}
                     </section>
                   );
@@ -2881,6 +3282,7 @@ export default function App() {
         {activeTab === 'tour' && (
           <FactoryTourView
             sections={draft.sections}
+            factoryId={selectedFactory.id}
             dictionary={dictionary}
             composer={activeTourComposer}
             lastSavedAt={lastSavedAt}
@@ -2888,6 +3290,9 @@ export default function App() {
             isExporting={isExporting}
             onExportExcel={() => void handleExportExcel()}
             onOpenClipboardBackup={() => setIsClipboardBackupOpen(true)}
+            onOpenEvacMap={
+              isDt1Tightened ? () => setIsEvacMapOpen(true) : undefined
+            }
             onUpdateComposer={handleUpdateTourComposer}
             onUpdateSavedRow={(sectionId, rowId, patch) => {
               const prevSnapshot = latestDraftRef.current;
@@ -2928,6 +3333,7 @@ export default function App() {
             onCopyHtml={(sheet) => handleCopyHtml(sheet)}
             onToggleSmartRowSizing={handleToggleSmartRowSizing}
             onToggleReportLayoutMode={handleToggleReportLayoutMode}
+            onToggleGroupByAreaInExport={handleToggleGroupByAreaInExport}
           />
         )}
 
@@ -3009,6 +3415,7 @@ export default function App() {
       {/* Bulk Notepad + Photo Import Modal */}
       <BulkNotepadImportModal
         isOpen={isBulkImportOpen}
+        factoryId={selectedFactory.id}
         stagingPhotos={draft.stagingPhotos}
         sections={draft.sections}
         dictionary={dictionary}
@@ -3032,11 +3439,55 @@ export default function App() {
       {/* Dictionary Manager Modal */}
       <DictionaryModal
         isOpen={isDictionaryOpen}
+        factoryId={selectedFactory.id}
         dictionary={dictionary}
         onChangeDictionary={handleUpdateDictionary}
         onNotify={showToast}
         onClose={() => setIsDictionaryOpen(false)}
       />
+
+      {/* DT1 Evacuation Site Map Lightbox */}
+      {isEvacMapOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 p-2 backdrop-blur-xs sm:p-5"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Sơ đồ tổng thể Đức Thành 1 (TI)"
+          onClick={() => setIsEvacMapOpen(false)}
+        >
+          <div
+            className="flex max-h-[92dvh] w-full max-w-6xl flex-col overflow-hidden rounded-xl border border-slate-700 bg-slate-900 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-3 border-b border-slate-800 px-4 py-2.5 text-white">
+              <div className="min-w-0">
+                <h3 className="truncate text-sm font-bold">
+                  Sơ đồ tổng thể Đức Thành 1 (TI)
+                </h3>
+                <p className="truncate text-[11px] text-slate-400">
+                  #1 Xưởng Sản Xuất 1 · #2 Cắt Phối Hàng (hay gọi: Xưởng 3) · #21 Căn Tin &amp; May Mẫu · #22 Xưởng 2 · Tầng 2
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsEvacMapOpen(false)}
+                className="rounded-lg p-1.5 text-slate-300 hover:bg-slate-800 hover:text-white"
+                aria-label="Đóng sơ đồ"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-auto bg-slate-950 p-2 sm:p-4">
+              <img
+                src={DT1_EVAC_MAP_IMAGE_URL}
+                alt="Sơ đồ tổng thể thoát hiểm PCCC - Đức Thành 1 (TI)"
+                decoding="async"
+                className="mx-auto max-h-[78dvh] w-auto rounded object-contain"
+              />
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Full-Screen Image Lightbox Preview */}
       <ImagePreviewModal
@@ -3115,6 +3566,7 @@ export default function App() {
             isCarryOverOpen ||
             isColleagueMergeOpen ||
             isClipboardBackupOpen ||
+            isEvacMapOpen ||
             confirmState.isOpen,
         )}
         onNotify={(msg) => showToast(msg)}

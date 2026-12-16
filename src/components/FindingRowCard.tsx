@@ -15,6 +15,12 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react';
+import {
+  DT1_ZONE_GROUPS,
+  isTightenedFactoryZones,
+  resolveFactoryZoneMatch,
+  searchFactoryZones,
+} from '../data/factoryZones';
 import { ComplianceDictionary } from '../types/dictionary';
 import { CroppedImage, FindingRow } from '../types/report';
 import { addDaysToDdMmYyyy } from '../utils/dateHelpers';
@@ -29,16 +35,26 @@ import {
   matchPhraseRewriteRule,
   normalizeAreaName,
 } from '../utils/notepadParser';
+import { getZoneToneStyleSet } from '../utils/reportColors';
+
+export interface RowTransferTargetOption {
+  sectionId: string;
+  rowId: string;
+  label: string;
+  imageCount: number;
+}
 
 interface FindingRowCardProps {
   sectionId: string;
+  factoryId?: string;
   row: FindingRow;
   rowIndex: number;
   totalRows: number;
   mergeMeta: RowMergeMeta;
   dictionary: ComplianceDictionary;
   inspectionDateIso?: string;
-  allRowTargets: { sectionId: string; rowId: string; label: string; imageCount: number }[];
+  hasOtherRows: boolean;
+  getAllRowTargets: () => RowTransferTargetOption[];
   isSelected: boolean;
   onSelect: () => void;
   onChange: (patch: Partial<FindingRow>) => void;
@@ -62,15 +78,17 @@ interface FindingRowCardProps {
   ) => void;
 }
 
-export const FindingRowCard: React.FC<FindingRowCardProps> = ({
+const FindingRowCardComponent: React.FC<FindingRowCardProps> = ({
   sectionId,
+  factoryId,
   row,
   rowIndex,
   totalRows,
   mergeMeta,
   dictionary,
   inspectionDateIso,
-  allRowTargets,
+  hasOtherRows,
+  getAllRowTargets,
   isSelected,
   onSelect,
   onChange,
@@ -125,36 +143,62 @@ export const FindingRowCard: React.FC<FindingRowCardProps> = ({
     return !dictionary.categories.some((c) => c.toLowerCase() === val.toLowerCase());
   }, [row.category, dictionary.categories]);
 
-  // Live typeahead suggestions for Khu vực (matches both areas and aliases)
+  const useTightenedDt1 = isTightenedFactoryZones(factoryId);
+
+  // Live typeahead suggestions for Khu vực (tightened floor-grouped list for DT1, dictionary for others)
   const areaSuggestions = useMemo(() => {
-    const q = isTypingArea ? row.area.trim().toLowerCase() : '';
+    const q = isTypingArea ? row.area.trim() : '';
+
+    if (useTightenedDt1) {
+      return searchFactoryZones(q, factoryId).map(({ zone, matchedAlias }) => ({
+        label: zone.name,
+        mapCode: zone.mapCode,
+        groupId: zone.groupId,
+        subtitle: zone.subtitle,
+        hint: q && matchedAlias ? matchedAlias : undefined,
+      }));
+    }
+
+    const qLower = q.toLowerCase();
     const aliasMatches = dictionary.areaAliases
       .filter(
         (al) =>
-          !q ||
-          al.normalizedArea.toLowerCase().includes(q) ||
-          al.aliases.some((a) => a.toLowerCase().includes(q)),
+          !qLower ||
+          al.normalizedArea.toLowerCase().includes(qLower) ||
+          al.aliases.some((a) => a.toLowerCase().includes(qLower)),
       )
       .map((al) => ({
         label: al.normalizedArea,
-        hint: q ? al.aliases.find((a) => a.toLowerCase().includes(q)) : undefined,
+        mapCode: undefined as string | undefined,
+        groupId: undefined as string | undefined,
+        subtitle: undefined as string | undefined,
+        hint: qLower ? al.aliases.find((a) => a.toLowerCase().includes(qLower)) : undefined,
       }));
 
-    const merged: { label: string; hint?: string }[] = [...aliasMatches];
+    const merged: {
+      label: string;
+      mapCode?: string;
+      groupId?: string;
+      subtitle?: string;
+      hint?: string;
+    }[] = [...aliasMatches];
     for (const area of dictionary.areas) {
-      if (!q || area.toLowerCase().includes(q)) {
+      if (!qLower || area.toLowerCase().includes(qLower)) {
         if (!merged.some((m) => m.label.toLowerCase() === area.toLowerCase())) {
           merged.push({ label: area });
         }
       }
     }
     return merged.slice(0, 16);
-  }, [row.area, isTypingArea, dictionary.areas, dictionary.areaAliases]);
+  }, [row.area, isTypingArea, dictionary.areas, dictionary.areaAliases, useTightenedDt1, factoryId]);
 
   const isNewAreaTyped = useMemo(() => {
     const val = row.area.trim();
     if (!val) return false;
-    const normalized = normalizeAreaName(val, dictionary);
+    if (useTightenedDt1) {
+      return !resolveFactoryZoneMatch(val, factoryId);
+    }
+    const normalized = normalizeAreaName(val, dictionary, factoryId);
     return (
       !dictionary.areas.some((a) => a.toLowerCase() === normalized.toLowerCase()) &&
       !dictionary.areaAliases.some(
@@ -163,10 +207,13 @@ export const FindingRowCard: React.FC<FindingRowCardProps> = ({
           al.aliases.some((x) => x.toLowerCase() === val.toLowerCase()),
       )
     );
-  }, [row.area, dictionary]);
+  }, [row.area, dictionary, useTightenedDt1, factoryId]);
 
-  // Live typeahead suggestions for Chi tiết (matches dictionary rewrite rules & templates)
+  // Live typeahead suggestions for Chi tiết (only computed when Chi tiết dropdown/menu is open)
   const detailSuggestions = useMemo(() => {
+    if (focusedField !== 'details' && !showTemplateMenu) {
+      return [];
+    }
     const q = row.details.trim().toLowerCase();
     const items: {
       text: string;
@@ -209,7 +256,7 @@ export const FindingRowCard: React.FC<FindingRowCardProps> = ({
     }
 
     return items.slice(0, 8);
-  }, [row.details, row.area, dictionary]);
+  }, [focusedField, showTemplateMenu, row.details, row.area, dictionary]);
 
   // Live rule/keyword inference hint for the currently typed text
   const liveInferenceHint = useMemo(() => {
@@ -314,10 +361,10 @@ export const FindingRowCard: React.FC<FindingRowCardProps> = ({
     }
   };
 
-  const otherRowTargets = useMemo(
-    () => allRowTargets.filter((t) => t.rowId !== row.id),
-    [allRowTargets, row.id],
-  );
+  const otherRowTargets = useMemo(() => {
+    if (!transferPickerImgId) return [];
+    return getAllRowTargets().filter((t) => t.rowId !== row.id);
+  }, [transferPickerImgId, getAllRowTargets, row.id]);
 
   const selectedTransferTarget = useMemo(() => {
     if (!transferPickerImgId || otherRowTargets.length === 0) return null;
@@ -595,20 +642,26 @@ export const FindingRowCard: React.FC<FindingRowCardProps> = ({
                     setTimeout(() => setFocusedField((f) => (f === 'area' ? null : f)), 150);
                     const rawVal = row.area.trim();
                     if (!rawVal) return;
-                    const normalized = normalizeAreaName(rawVal, dictionary);
+                    const normalized = normalizeAreaName(rawVal, dictionary, factoryId);
                     if (normalized !== row.area) {
                       onChange({ area: normalized });
                     }
-                    if (normalized && normalized !== initialAreaOnFocusRef.current) {
+                    if (
+                      normalized &&
+                      normalized !== initialAreaOnFocusRef.current &&
+                      !(useTightenedDt1 && resolveFactoryZoneMatch(normalized, factoryId))
+                    ) {
                       onLearnArea(normalized);
                     }
                   }}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' && row.area.trim()) {
                       e.preventDefault();
-                      const normalized = normalizeAreaName(row.area.trim(), dictionary);
+                      const normalized = normalizeAreaName(row.area.trim(), dictionary, factoryId);
                       onChange({ area: normalized });
-                      onLearnArea(normalized);
+                      if (!(useTightenedDt1 && resolveFactoryZoneMatch(normalized, factoryId))) {
+                        onLearnArea(normalized);
+                      }
                       setFocusedField(null);
                       areaInputRef.current?.blur();
                     }
@@ -618,7 +671,11 @@ export const FindingRowCard: React.FC<FindingRowCardProps> = ({
                     setFocusedField('area');
                     onChange({ area: e.target.value });
                   }}
-                  placeholder="Khu vực (Tổ cắt, Nhà ăn...)"
+                  placeholder={
+                    useTightenedDt1
+                      ? 'Chọn khu vực ĐT1 (VD: Cắt Phối Hàng / Xưởng 3...)'
+                      : 'Khu vực (Tổ cắt, Nhà ăn...)'
+                  }
                   aria-label="Khu vực"
                   className="w-full rounded border border-slate-300 bg-white py-1.5 pr-8 pl-2.5 text-base font-medium text-slate-900 placeholder:font-normal placeholder:text-slate-400 focus:border-slate-900 focus:outline-none sm:py-1 sm:pr-7 sm:text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-slate-400"
                 />
@@ -643,38 +700,101 @@ export const FindingRowCard: React.FC<FindingRowCardProps> = ({
                 </button>
               </div>
               {focusedField === 'area' && (areaSuggestions.length > 0 || isNewAreaTyped) && (
-                <div className="absolute left-0 z-20 mt-1 max-h-56 w-full overflow-y-auto rounded-md border border-slate-200 bg-white py-1 shadow-lg dark:border-slate-700 dark:bg-slate-800">
-                  {areaSuggestions.map((item) => (
-                    <button
-                      key={item.label}
-                      type="button"
-                      onMouseDown={(e) => {
-                        e.preventDefault();
-                        initialAreaOnFocusRef.current = item.label;
-                        onChange({ area: item.label });
-                        setIsTypingArea(false);
-                        setFocusedField(null);
-                      }}
-                      className={`flex w-full items-center justify-between gap-2 px-2.5 py-1.5 text-left text-xs hover:bg-slate-100 dark:hover:bg-slate-700 ${
-                        row.area.trim() === item.label
-                          ? 'bg-slate-50 font-semibold text-slate-900 dark:bg-slate-700/70 dark:text-slate-100'
-                          : 'text-slate-800 dark:text-slate-200'
-                      }`}
-                    >
-                      <span className="font-medium">{item.label}</span>
-                      {item.hint && (
-                        <span className="text-[10px] text-slate-400 dark:text-slate-400">
-                          khớp &quot;{item.hint}&quot;
-                        </span>
-                      )}
-                    </button>
-                  ))}
+                <div className="absolute left-0 z-20 mt-1 max-h-72 w-full min-w-[260px] overflow-y-auto rounded-md border border-slate-200 bg-white py-1 shadow-lg dark:border-slate-700 dark:bg-slate-800">
+                  {useTightenedDt1 && (!isTypingArea || !row.area.trim()) ? (
+                    DT1_ZONE_GROUPS.map((group) => {
+                      const groupTone = getZoneToneStyleSet(group.label, group.id);
+                      return (
+                        <div key={group.id} className="border-b border-slate-100 last:border-b-0 dark:border-slate-700/70">
+                          <div className={`sticky top-0 flex items-center gap-1.5 bg-slate-50/95 px-2.5 py-1 text-[10px] font-bold tracking-wide uppercase backdrop-blur-xs dark:bg-slate-900/95 ${groupTone.groupHeaderText}`}>
+                            <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${groupTone.groupHeaderDot}`} />
+                            <span>{group.label}</span>
+                          </div>
+                          {group.zones.map((zone) => {
+                            const isCurrent = row.area.trim().toLowerCase() === zone.name.toLowerCase();
+                            const tone = getZoneToneStyleSet(zone.name, zone.groupId);
+                            return (
+                              <button
+                                key={zone.name}
+                                type="button"
+                                onMouseDown={(e) => {
+                                  e.preventDefault();
+                                  initialAreaOnFocusRef.current = zone.name;
+                                  onChange({ area: zone.name });
+                                  setIsTypingArea(false);
+                                  setFocusedField(null);
+                                }}
+                                className={`group/zone flex w-full items-center justify-between gap-2 px-2.5 py-1.5 text-left text-xs transition-colors ${
+                                  isCurrent ? tone.dropdownActive : tone.dropdownIdle
+                                }`}
+                              >
+                                <div className="flex min-w-0 items-center gap-1.5">
+                                  <span
+                                    className={`font-mono-tabular shrink-0 rounded px-1.5 py-0.5 text-[10px] font-bold transition-colors ${
+                                      isCurrent ? tone.dropdownBadgeActive : tone.dropdownBadgeIdle
+                                    }`}
+                                  >
+                                    {zone.mapCode}
+                                  </span>
+                                  <span className="truncate font-medium">{zone.name}</span>
+                                </div>
+                                {zone.subtitle && (
+                                  <span className="shrink-0 text-[10px] text-slate-400 group-hover/zone:text-slate-600 dark:text-slate-400 dark:group-hover/zone:text-slate-200">
+                                    {zone.subtitle}
+                                  </span>
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      );
+                    })
+                  ) : (
+                    areaSuggestions.map((item) => {
+                      const isCurrent = row.area.trim().toLowerCase() === item.label.toLowerCase();
+                      const tone = getZoneToneStyleSet(item.label, item.groupId);
+                      return (
+                        <button
+                          key={item.label}
+                          type="button"
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            initialAreaOnFocusRef.current = item.label;
+                            onChange({ area: item.label });
+                            setIsTypingArea(false);
+                            setFocusedField(null);
+                          }}
+                          className={`group/zone flex w-full items-center justify-between gap-2 px-2.5 py-1.5 text-left text-xs transition-colors ${
+                            isCurrent ? tone.dropdownActive : tone.dropdownIdle
+                          }`}
+                        >
+                          <div className="flex min-w-0 items-center gap-1.5">
+                            {item.mapCode && (
+                              <span
+                                className={`font-mono-tabular shrink-0 rounded px-1.5 py-0.5 text-[10px] font-bold transition-colors ${
+                                  isCurrent ? tone.dropdownBadgeActive : tone.dropdownBadgeIdle
+                                }`}
+                              >
+                                {item.mapCode}
+                              </span>
+                            )}
+                            <span className="truncate font-medium">{item.label}</span>
+                          </div>
+                          {(item.hint || item.subtitle) && (
+                            <span className="shrink-0 text-[10px] text-slate-400 group-hover/zone:text-slate-600 dark:text-slate-400 dark:group-hover/zone:text-slate-200">
+                              {item.hint ? `khớp "${item.hint}"` : item.subtitle}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })
+                  )}
                   {isNewAreaTyped && (
                     <button
                       type="button"
                       onMouseDown={(e) => {
                         e.preventDefault();
-                        const val = normalizeAreaName(row.area.trim(), dictionary);
+                        const val = normalizeAreaName(row.area.trim(), dictionary, factoryId);
                         initialAreaOnFocusRef.current = val;
                         onChange({ area: val });
                         onLearnArea(val);
@@ -684,7 +804,11 @@ export const FindingRowCard: React.FC<FindingRowCardProps> = ({
                       className="flex w-full items-center gap-1 border-t border-slate-100 px-2.5 py-1.5 text-left text-xs font-semibold text-emerald-700 hover:bg-emerald-50 dark:border-slate-700 dark:text-emerald-400 dark:hover:bg-emerald-950/50"
                     >
                       <Plus className="h-3 w-3 shrink-0" />
-                      <span>Thêm mới: &quot;{row.area.trim()}&quot;</span>
+                      <span>
+                        {useTightenedDt1
+                          ? `Dùng tên ngoài sơ đồ ĐT1: "${row.area.trim()}"`
+                          : `Thêm mới: "${row.area.trim()}"`}
+                      </span>
                     </button>
                   )}
                 </div>
@@ -955,6 +1079,8 @@ export const FindingRowCard: React.FC<FindingRowCardProps> = ({
                     <img
                       src={img.dataUrl}
                       alt={`Ảnh lỗi ${imgIdx + 1}`}
+                      loading="lazy"
+                      decoding="async"
                       className="max-h-full w-full object-contain"
                     />
                   </div>
@@ -980,7 +1106,7 @@ export const FindingRowCard: React.FC<FindingRowCardProps> = ({
                       </button>
                     </div>
                     <div className="flex items-center">
-                      {otherRowTargets.length > 0 && (
+                      {hasOtherRows && (
                         <button
                           type="button"
                           onClick={(e) => {
@@ -990,10 +1116,15 @@ export const FindingRowCard: React.FC<FindingRowCardProps> = ({
                               setTransferPickerImgId(null);
                             } else {
                               setTransferPickerImgId(img.id);
-                              if (!transferTargetKey && otherRowTargets[0]) {
-                                setTransferTargetKey(
-                                  `${otherRowTargets[0].sectionId}::${otherRowTargets[0].rowId}`,
+                              if (!transferTargetKey) {
+                                const firstOther = getAllRowTargets().find(
+                                  (t) => t.rowId !== row.id,
                                 );
+                                if (firstOther) {
+                                  setTransferTargetKey(
+                                    `${firstOther.sectionId}::${firstOther.rowId}`,
+                                  );
+                                }
                               }
                             }
                           }}
@@ -1195,3 +1326,22 @@ export const FindingRowCard: React.FC<FindingRowCardProps> = ({
     </div>
   );
 };
+
+export const FindingRowCard = React.memo(
+  FindingRowCardComponent,
+  (prev, next) =>
+    prev.sectionId === next.sectionId &&
+    prev.factoryId === next.factoryId &&
+    prev.row === next.row &&
+    prev.rowIndex === next.rowIndex &&
+    prev.totalRows === next.totalRows &&
+    prev.isSelected === next.isSelected &&
+    prev.inspectionDateIso === next.inspectionDateIso &&
+    prev.dictionary === next.dictionary &&
+    prev.hasOtherRows === next.hasOtherRows &&
+    prev.mergeMeta.isMergedCategoryContinuation ===
+      next.mergeMeta.isMergedCategoryContinuation &&
+    prev.mergeMeta.isMergedAreaContinuation ===
+      next.mergeMeta.isMergedAreaContinuation,
+);
+

@@ -1,21 +1,33 @@
 import ExcelJS from 'exceljs';
+import JSZip from 'jszip';
 import { CHECKLIST_HEADER_NOTE, CHECKLIST_HEADER_TITLE } from '../data/checklistDefaults';
 import { getFactoryOption } from '../data/presets';
 import { CroppedImage, InspectionReportDraft, ReportLayoutMode } from '../types/report';
 import { formatIsoToDdMmYyyy, formatIsoToSheetTabName } from './dateHelpers';
 import { ensureExcelCompatibleDataUrl } from './imageHelpers';
-import { computeSectionMergeSpans } from './mergeHelpers';
+import { computeSectionMergeSpans, getSectionRowsForRender } from './mergeHelpers';
+import { getAreaBandColorStyle, getCategoryColorStyle } from './reportColors';
 import {
   CLASSIC_EXCEL_ROW_HEIGHT_PX,
   computeSmartRowMetrics,
   getLayoutDimensionConfig,
 } from './rowSizing';
 
+const THIN_BORDER_SIDE: Partial<ExcelJS.Border> = {
+  style: 'thin',
+  color: { argb: 'FF000000' },
+};
+
+const BAND_DIVIDER_BORDER_SIDE: Partial<ExcelJS.Border> = {
+  style: 'medium',
+  color: { argb: 'FF64748B' },
+};
+
 const THIN_BORDER: Partial<ExcelJS.Borders> = {
-  top: { style: 'thin', color: { argb: 'FF000000' } },
-  left: { style: 'thin', color: { argb: 'FF000000' } },
-  bottom: { style: 'thin', color: { argb: 'FF000000' } },
-  right: { style: 'thin', color: { argb: 'FF000000' } },
+  top: THIN_BORDER_SIDE,
+  left: THIN_BORDER_SIDE,
+  bottom: THIN_BORDER_SIDE,
+  right: THIN_BORDER_SIDE,
 };
 
 const OPS_TITLE_FILL: ExcelJS.Fill = {
@@ -39,10 +51,103 @@ const OPS_HEADER_FILL: ExcelJS.Fill = {
 const OPS_SECTION_FILL: ExcelJS.Fill = {
   type: 'pattern',
   pattern: 'solid',
-  fgColor: { argb: 'FFF1F5F9' },
+  fgColor: { argb: 'FFE2E8F0' },
 };
 
 const EMU_PER_PX = 9525;
+
+/**
+ * Patches ExcelJS's generated .xlsx archive so strict mobile viewers (Zalo Mobile Preview,
+ * iOS QuickLook, Android document previewers, LibreOffice) render embedded images reliably:
+ * 1) Populates non-zero <a:xfrm><a:ext cx="..." cy="..."/></a:xfrm> dimensions (ExcelJS leaves 0x0).
+ * 2) Normalizes xl/media/*.jpeg -> .jpg across media entries, drawing rels, and [Content_Types].xml.
+ * 3) Strips redundant a16:creationId extLst blocks inside <xdr:cNvPr>.
+ */
+async function patchExcelBufferForMobileViewers(rawBuffer: ArrayBuffer): Promise<ArrayBuffer> {
+  const zip = await JSZip.loadAsync(rawBuffer);
+
+  // 1. Normalize .jpeg -> .jpg
+  const jpegPaths = Object.keys(zip.files).filter((name) =>
+    /^xl\/media\/[^/]+\.jpeg$/i.test(name),
+  );
+  if (jpegPaths.length > 0) {
+    for (const oldPath of jpegPaths) {
+      const fileObj = zip.file(oldPath);
+      if (!fileObj) continue;
+      const bytes = await fileObj.async('uint8array');
+      const newPath = oldPath.replace(/\.jpeg$/i, '.jpg');
+      zip.file(newPath, bytes);
+      zip.remove(oldPath);
+    }
+
+    const relsPaths = Object.keys(zip.files).filter((name) =>
+      /^xl\/drawings\/_rels\/.*\.rels$/i.test(name),
+    );
+    for (const relsPath of relsPaths) {
+      const relsFile = zip.file(relsPath);
+      if (!relsFile) continue;
+      const xml = await relsFile.async('string');
+      zip.file(relsPath, xml.replace(/(\.\.\/media\/[^"]+)\.jpeg"/gi, '$1.jpg"'));
+    }
+
+    const ctFile = zip.file('[Content_Types].xml');
+    if (ctFile) {
+      const ctXml = await ctFile.async('string');
+      zip.file('[Content_Types].xml', ctXml.replace(/Extension="jpeg"/gi, 'Extension="jpg"'));
+    }
+  }
+
+  // 2. Patch zeroed <a:xfrm><a:ext cx="0" cy="0"/></a:xfrm> inside drawing XML
+  const drawingPaths = Object.keys(zip.files).filter((name) =>
+    /^xl\/drawings\/drawing\d+\.xml$/i.test(name),
+  );
+  for (const drawingPath of drawingPaths) {
+    const drawingFile = zip.file(drawingPath);
+    if (!drawingFile) continue;
+    let xml = await drawingFile.async('string');
+
+    xml = xml.replace(
+      /<xdr:twoCellAnchor([^>]*)>([\s\S]*?)<\/xdr:twoCellAnchor>/g,
+      (_full, attrs: string, inner: string) => {
+        const fromMatch = inner.match(
+          /<xdr:from>[\s\S]*?<xdr:colOff>(\d+)<\/xdr:colOff>[\s\S]*?<xdr:rowOff>(\d+)<\/xdr:rowOff>[\s\S]*?<\/xdr:from>/,
+        );
+        const toMatch = inner.match(
+          /<xdr:to>[\s\S]*?<xdr:colOff>(\d+)<\/xdr:colOff>[\s\S]*?<xdr:rowOff>(\d+)<\/xdr:rowOff>[\s\S]*?<\/xdr:to>/,
+        );
+
+        let patchedInner = inner;
+        if (fromMatch && toMatch) {
+          const fromX = Number(fromMatch[1]);
+          const fromY = Number(fromMatch[2]);
+          const toX = Number(toMatch[1]);
+          const toY = Number(toMatch[2]);
+          const cx = Math.max(EMU_PER_PX, toX - fromX);
+          const cy = Math.max(EMU_PER_PX, toY - fromY);
+
+          patchedInner = patchedInner.replace(
+            /<a:xfrm>\s*<a:off[^>]*\/>\s*<a:ext[^>]*\/>\s*<\/a:xfrm>/,
+            `<a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm>`,
+          );
+        }
+
+        patchedInner = patchedInner.replace(
+          /<a:extLst>\s*<a:ext uri="\{FF2B5EF4-FFF2-40B4-BE49-F238E27FC236\}">[\s\S]*?<\/a:ext>\s*<\/a:extLst>/g,
+          '',
+        );
+
+        return `<xdr:twoCellAnchor${attrs}>${patchedInner}</xdr:twoCellAnchor>`;
+      },
+    );
+
+    zip.file(drawingPath, xml);
+  }
+
+  return (await zip.generateAsync({
+    type: 'arraybuffer',
+    compression: 'DEFLATE',
+  })) as ArrayBuffer;
+}
 
 function applyColumnWidths(ws: ExcelJS.Worksheet, layoutMode: ReportLayoutMode) {
   if (layoutMode === 'ops') {
@@ -124,8 +229,8 @@ async function placeImagesInCellF(
       extension: item.safeImg.extension,
     });
 
-    // Use twoCellAnchor (tl + br inside Col F) with native EMU offsets so Desktop Excel,
-    // Classic Outlook Attachment Previewer, WPS, and Zalo viewers all render exact dimensions
+    // Use twoCellAnchor (tl + br inside Col F) with native EMU offsets;
+    // patchExcelBufferForMobileViewers populates non-zero <a:ext cx cy> afterwards.
     ws.addImage(imageId, {
       tl: {
         nativeCol: 5, // 0-indexed Col F
@@ -149,6 +254,7 @@ async function placeImagesInCellF(
 export async function buildInspectionWorkbook(draft: InspectionReportDraft): Promise<ArrayBuffer> {
   const layoutMode: ReportLayoutMode = draft.reportLayoutMode === 'classic' ? 'classic' : 'ops';
   const isOps = layoutMode === 'ops';
+  const useGroupByArea = draft.groupByAreaInExport ?? isOps;
 
   const baseFont: Partial<ExcelJS.Font> = {
     name: 'Times New Roman',
@@ -268,10 +374,10 @@ export async function buildInspectionWorkbook(draft: InspectionReportDraft): Pro
     // Section banner row (A:G merged)
     ws1.mergeCells(`A${currentRowNum}:G${currentRowNum}`);
     const secRow = ws1.getRow(currentRowNum);
-    secRow.height = isOps ? 22 : 17;
+    secRow.height = isOps ? 23 : 17;
     for (let c = 1; c <= 7; c += 1) {
       const cell = secRow.getCell(c);
-      cell.font = boldFont;
+      cell.font = isOps ? { ...boldFont, color: { argb: 'FF0F172A' } } : boldFont;
       cell.alignment = {
         horizontal: 'left',
         vertical: 'middle',
@@ -285,12 +391,13 @@ export async function buildInspectionWorkbook(draft: InspectionReportDraft): Pro
 
     if (section.rows.length === 0) continue;
 
+    const renderRows = getSectionRowsForRender(section.rows, useGroupByArea);
     const sectionStartRow = currentRowNum;
-    const mergeSpans = computeSectionMergeSpans(section.rows);
+    const mergeSpans = computeSectionMergeSpans(renderRows);
     const useSmartSizing = Boolean(draft.smartRowSizing);
 
-    for (let idx = 0; idx < section.rows.length; idx += 1) {
-      const finding = section.rows[idx];
+    for (let idx = 0; idx < renderRows.length; idx += 1) {
+      const finding = renderRows[idx];
       const meta = mergeSpans[idx];
       const metrics = computeSmartRowMetrics(finding, meta, useSmartSizing, layoutMode);
       const excelRow = ws1.getRow(currentRowNum);
@@ -305,17 +412,54 @@ export async function buildInspectionWorkbook(draft: InspectionReportDraft): Pro
       excelRow.getCell(6).value = '';
       excelRow.getCell(7).value = finding.notes;
 
+      const catColor = getCategoryColorStyle(finding.category);
+      const areaColor = getAreaBandColorStyle(meta.areaBandIndex, finding.area);
+
       for (let c = 1; c <= 7; c += 1) {
         const cell = excelRow.getCell(c);
         cell.border = THIN_BORDER;
-        if (c === 1 || c === 2) {
-          cell.font = boldFont;
+
+        if (c === 1) {
+          cell.font = isOps && finding.category.trim()
+            ? { ...boldFont, color: { argb: catColor.argbText } }
+            : boldFont;
           cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+          if (isOps && finding.category.trim()) {
+            cell.fill = {
+              type: 'pattern',
+              pattern: 'solid',
+              fgColor: { argb: catColor.argbBg },
+            };
+          }
+        } else if (c === 2) {
+          cell.font = isOps && finding.area.trim()
+            ? { ...boldFont, color: { argb: areaColor.argbColBText } }
+            : boldFont;
+          // Anchor long merged area labels (>=3 rows) to top so they are immediately legible at entry
+          cell.alignment = {
+            horizontal: 'center',
+            vertical: isOps && meta.areaSpan >= 3 ? 'top' : 'middle',
+            wrapText: true,
+          };
+          if (isOps && finding.area.trim()) {
+            cell.fill = {
+              type: 'pattern',
+              pattern: 'solid',
+              fgColor: { argb: areaColor.argbColBBg },
+            };
+          }
         } else {
           cell.font = baseFont;
           cell.alignment = isOps
             ? { horizontal: 'center', vertical: 'middle', wrapText: true }
             : { horizontal: 'left', vertical: 'top', wrapText: true };
+          if (isOps && finding.area.trim()) {
+            cell.fill = {
+              type: 'pattern',
+              pattern: 'solid',
+              fgColor: { argb: areaColor.argbRowTint },
+            };
+          }
         }
       }
 
@@ -336,7 +480,7 @@ export async function buildInspectionWorkbook(draft: InspectionReportDraft): Pro
     }
 
     // Apply vertical merges for Col A (category) and Col B (area)
-    for (let idx = 0; idx < section.rows.length; idx += 1) {
+    for (let idx = 0; idx < renderRows.length; idx += 1) {
       const meta = mergeSpans[idx];
       const rStart = sectionStartRow + idx;
       if (meta.categorySpan > 1) {
@@ -344,6 +488,28 @@ export async function buildInspectionWorkbook(draft: InspectionReportDraft): Pro
       }
       if (meta.areaSpan > 1) {
         ws1.mergeCells(`B${rStart}:B${rStart + meta.areaSpan - 1}`);
+      }
+    }
+
+    // Apply clean medium bottom divider between Area groups after merges so merged cells keep sharp dividers
+    if (isOps) {
+      for (let idx = 0; idx < renderRows.length; idx += 1) {
+        const meta = mergeSpans[idx];
+        if (!meta.isAreaBandEnd) continue;
+        const rNum = sectionStartRow + idx;
+        const nextRowMeta = mergeSpans[idx + 1];
+        const colAEndsHere = !nextRowMeta || nextRowMeta.categorySpan > 0;
+        const row = ws1.getRow(rNum);
+        for (let c = colAEndsHere ? 1 : 2; c <= 7; c += 1) {
+          const cell = row.getCell(c);
+          cell.border = {
+            ...cell.border,
+            top: cell.border?.top ?? THIN_BORDER_SIDE,
+            left: cell.border?.left ?? THIN_BORDER_SIDE,
+            right: cell.border?.right ?? THIN_BORDER_SIDE,
+            bottom: BAND_DIVIDER_BORDER_SIDE,
+          };
+        }
       }
     }
   }
@@ -404,14 +570,27 @@ export async function buildInspectionWorkbook(draft: InspectionReportDraft): Pro
     row.getCell(6).value = item.imageNote;
     row.getCell(7).value = item.notes;
 
-    // Estimate comfortable height for long wrapped lines
     const maxChars = Math.max(item.details.length, item.area.length);
     const estLines = Math.max(1, Math.ceil(maxChars / (isOps ? 40 : 44)));
     row.height = Math.max(isOps ? 24 : 22, estLines * 18 + 6);
 
+    const catColor = getCategoryColorStyle(item.category);
+
     for (let c = 1; c <= 7; c += 1) {
       const cell = row.getCell(c);
-      cell.font = c === 1 ? boldFont : baseFont;
+      cell.font =
+        c === 1 && isOps && item.category.trim()
+          ? { ...boldFont, color: { argb: catColor.argbText } }
+          : c === 1
+            ? boldFont
+            : baseFont;
+      if (c === 1 && isOps && item.category.trim()) {
+        cell.fill = {
+          type: 'pattern',
+          pattern: 'solid',
+          fgColor: { argb: catColor.argbBg },
+        };
+      }
       cell.alignment = isOps
         ? {
             horizontal: c === 3 || c === 6 ? 'left' : 'center',
@@ -429,8 +608,8 @@ export async function buildInspectionWorkbook(draft: InspectionReportDraft): Pro
     ws2RowIdx += 1;
   }
 
-  const buffer = await wb.xlsx.writeBuffer();
-  return buffer as ArrayBuffer;
+  const rawBuffer = (await wb.xlsx.writeBuffer()) as ArrayBuffer;
+  return patchExcelBufferForMobileViewers(rawBuffer);
 }
 
 export function getInspectionExcelFilename(draft: InspectionReportDraft): string {

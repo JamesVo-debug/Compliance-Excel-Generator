@@ -1,5 +1,6 @@
-import { InspectionReportDraft, ReportSection } from '../types/report';
+import { InspectionReportDraft } from '../types/report';
 import { createDefaultChecklist } from './checklistDefaults';
+import { getFactoryZoneNames, isTightenedFactoryZones } from './factoryZones';
 
 export interface FactoryOption {
   id: string;
@@ -45,6 +46,13 @@ export const AREA_PRESETS: string[] = [
   'Bếp ăn',
   'Cổng',
 ];
+
+export function getAreaPresetsForFactory(factoryId?: string): string[] {
+  if (isTightenedFactoryZones(factoryId)) {
+    return getFactoryZoneNames(factoryId);
+  }
+  return AREA_PRESETS;
+}
 
 export interface FindingTemplate {
   label: string;

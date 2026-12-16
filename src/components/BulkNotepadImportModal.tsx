@@ -14,18 +14,24 @@ import {
   Upload,
   X,
 } from 'lucide-react';
+import {
+  getFactoryZoneNames,
+  isTightenedFactoryZones,
+} from '../data/factoryZones';
 import { ComplianceDictionary } from '../types/dictionary';
 import { ReportSection, StagingPhoto } from '../types/report';
 import { PhotoSortMode, processImageBatch, sortStagingPhotos } from '../utils/imageHelpers';
 import {
   buildGroupedFindingPreviews,
   materializeFindingsFromEntries,
+  normalizeAreaName,
   ParsedNotepadEntry,
   parseNotepadText,
 } from '../utils/notepadParser';
 
 interface BulkNotepadImportModalProps {
   isOpen: boolean;
+  factoryId?: string;
   stagingPhotos: StagingPhoto[];
   sections: ReportSection[];
   dictionary: ComplianceDictionary;
@@ -42,6 +48,7 @@ interface BulkNotepadImportModalProps {
 
 export const BulkNotepadImportModal: React.FC<BulkNotepadImportModalProps> = ({
   isOpen,
+  factoryId,
   stagingPhotos,
   sections,
   dictionary,
@@ -85,15 +92,22 @@ export const BulkNotepadImportModal: React.FC<BulkNotepadImportModalProps> = ({
     }
   }, [isOpen, stagingPhotos, sections]);
 
+  const useTightenedDt1 = isTightenedFactoryZones(factoryId);
+  const areaOptionNames = useMemo(
+    () => (useTightenedDt1 ? getFactoryZoneNames(factoryId) : dictionary.areas),
+    [useTightenedDt1, factoryId, dictionary.areas],
+  );
+
   useEffect(() => {
     setEntries(
       parseNotepadText(rawText, {
         stripLeadingNumbers,
         rewriteToFormal,
         dictionary,
+        factoryId,
       }),
     );
-  }, [rawText, stripLeadingNumbers, rewriteToFormal, dictionary]);
+  }, [rawText, stripLeadingNumbers, rewriteToFormal, dictionary, factoryId]);
 
   const activeEntries = useMemo(() => entries.filter((e) => !e.skip), [entries]);
   const skippedEntries = useMemo(() => entries.filter((e) => e.skip), [entries]);
@@ -733,11 +747,22 @@ export const BulkNotepadImportModal: React.FC<BulkNotepadImportModalProps> = ({
                       <td className="px-2 py-1.5">
                         <input
                           type="text"
+                          list="bulk-import-area-options"
                           value={entry.area}
                           onChange={(e) =>
                             handleUpdateEntry(entry.index, { area: e.target.value })
                           }
-                          placeholder="Khu vực"
+                          onBlur={() => {
+                            const normalized = normalizeAreaName(
+                              entry.area,
+                              dictionary,
+                              factoryId,
+                            );
+                            if (normalized !== entry.area) {
+                              handleUpdateEntry(entry.index, { area: normalized });
+                            }
+                          }}
+                          placeholder={useTightenedDt1 ? 'Khu vực ĐT1 (X3 → Cắt Phối Hàng)' : 'Khu vực'}
                           className="w-full rounded border border-slate-200 bg-white px-2 py-1 text-xs text-slate-900 placeholder:text-slate-400 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500"
                         />
                       </td>
@@ -781,6 +806,12 @@ export const BulkNotepadImportModal: React.FC<BulkNotepadImportModalProps> = ({
           )}
         </div>
         </div>
+
+        <datalist id="bulk-import-area-options">
+          {areaOptionNames.map((name) => (
+            <option key={name} value={name} />
+          ))}
+        </datalist>
 
         {/* Footer Actions */}
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2.5 border-t border-slate-200 bg-slate-50 px-3.5 py-2.5 sm:px-5 sm:py-3 dark:border-slate-800 dark:bg-slate-950/60">

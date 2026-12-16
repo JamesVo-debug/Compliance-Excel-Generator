@@ -3,7 +3,8 @@ import { getFactoryOption } from '../data/presets';
 import { CroppedImage, InspectionReportDraft, ReportLayoutMode } from '../types/report';
 import { formatIsoToDdMmYyyy } from './dateHelpers';
 import { loadImageElement } from './imageHelpers';
-import { computeSectionMergeSpans } from './mergeHelpers';
+import { computeSectionMergeSpans, getSectionRowsForRender } from './mergeHelpers';
+import { getAreaBandColorStyle, getCategoryColorStyle } from './reportColors';
 import { computeSmartRowMetrics, getLayoutDimensionConfig } from './rowSizing';
 
 function escapeHtml(text: string): string {
@@ -103,6 +104,7 @@ async function buildSheet1OutlookHtml(draft: InspectionReportDraft): Promise<{
 }> {
   const layoutMode: ReportLayoutMode = draft.reportLayoutMode === 'classic' ? 'classic' : 'ops';
   const isOps = layoutMode === 'ops';
+  const useGroupByArea = draft.groupByAreaInExport ?? isOps;
   const dims = getLayoutDimensionConfig(layoutMode);
 
   const formattedDate = formatIsoToDdMmYyyy(draft.inspectionDateIso);
@@ -134,7 +136,7 @@ async function buildSheet1OutlookHtml(draft: InspectionReportDraft): Promise<{
 
     rowsHtml.push(`
       <tr>
-        <td colspan="7" align="left" valign="middle"${isOps ? ' bgcolor="#F1F5F9"' : ''} style="${borderCss} ${cellFont} ${isOps ? 'background-color:#F1F5F9; padding:5px 8px;' : 'padding:3px 6px;'} font-weight:bold;">
+        <td colspan="7" align="left" valign="middle"${isOps ? ' bgcolor="#E2E8F0"' : ''} style="${borderCss} ${cellFont} ${isOps ? 'background-color:#E2E8F0; color:#0F172A; padding:5px 8px;' : 'padding:3px 6px;'} font-weight:bold;">
           ${escapeHtml(secTitle)}
         </td>
       </tr>
@@ -151,13 +153,16 @@ async function buildSheet1OutlookHtml(draft: InspectionReportDraft): Promise<{
       continue;
     }
 
-    const mergeSpans = computeSectionMergeSpans(section.rows);
+    const renderRows = getSectionRowsForRender(section.rows, useGroupByArea);
+    const mergeSpans = computeSectionMergeSpans(renderRows);
     const useSmartSizing = Boolean(draft.smartRowSizing);
 
-    for (let idx = 0; idx < section.rows.length; idx += 1) {
-      const finding = section.rows[idx];
+    for (let idx = 0; idx < renderRows.length; idx += 1) {
+      const finding = renderRows[idx];
       const meta = mergeSpans[idx];
       const metrics = computeSmartRowMetrics(finding, meta, useSmartSizing, layoutMode);
+      const catColor = getCategoryColorStyle(finding.category);
+      const areaColor = getAreaBandColorStyle(meta.areaBandIndex, finding.area);
 
       plainLines.push(
         [
@@ -202,16 +207,27 @@ async function buildSheet1OutlookHtml(draft: InspectionReportDraft): Promise<{
         `;
       }
 
+      const catHasColor = isOps && Boolean(finding.category.trim());
+      const areaHasColor = isOps && Boolean(finding.area.trim());
+      const bottomDividerCss =
+        isOps && meta.isAreaBandEnd
+          ? 'border-bottom:2px solid #64748B; mso-border-bottom-alt:solid #64748B 1.5pt;'
+          : '';
+      const nextRowMeta = mergeSpans[idx + 1];
+      const colAEndsHere = !nextRowMeta || nextRowMeta.categorySpan > 0;
+
       const categoryTd =
         meta.categorySpan > 0
-          ? `<td rowspan="${meta.categorySpan}" align="center" valign="middle" style="${borderCss} ${cellFont} font-weight:bold; padding:6px;">${
+          ? `<td rowspan="${meta.categorySpan}" align="center" valign="middle"${catHasColor ? ` bgcolor="${catColor.bgHex}"` : ''} style="${borderCss} ${isOps && colAEndsHere && meta.isAreaBandEnd ? bottomDividerCss : ''} ${cellFont} ${catHasColor ? `background-color:${catColor.bgHex}; color:${catColor.textHex}; ` : ''}font-weight:bold; padding:6px;">${
               finding.category.trim() ? escapeHtml(finding.category) : '&nbsp;'
             }</td>`
           : '';
 
+      const areaValign = isOps && meta.areaSpan >= 3 ? 'top' : 'middle';
+      const areaPadding = isOps && meta.areaSpan >= 3 ? '12px 6px 6px 6px' : '6px';
       const areaTd =
         meta.areaSpan > 0
-          ? `<td rowspan="${meta.areaSpan}" align="center" valign="middle" style="${borderCss} ${cellFont} font-weight:bold; padding:6px;">${
+          ? `<td rowspan="${meta.areaSpan}" align="center" valign="${areaValign}"${areaHasColor ? ` bgcolor="${areaColor.colBBgHex}"` : ''} style="${borderCss} ${isOps && meta.areaSpan === 1 && meta.isAreaBandEnd ? bottomDividerCss : ''} ${cellFont} ${areaHasColor ? `background-color:${areaColor.colBBgHex}; color:${areaColor.colBTextHex}; ` : ''}font-weight:bold; padding:${areaPadding};">${
               finding.area.trim() ? escapeHtml(finding.area) : '&nbsp;'
             }</td>`
           : '';
@@ -219,22 +235,24 @@ async function buildSheet1OutlookHtml(draft: InspectionReportDraft): Promise<{
       const textAlign = isOps ? 'center' : 'left';
       const textValign = isOps ? 'middle' : 'top';
       const imgAlign = isOps ? 'center' : 'left';
+      const rowTintAttr = areaHasColor ? ` bgcolor="${areaColor.rowTintHex}"` : '';
+      const rowTintCss = areaHasColor ? `background-color:${areaColor.rowTintHex}; ` : '';
 
       rowsHtml.push(`
         <tr style="height:${metrics.emailHeightPx}px;">
           ${categoryTd}
           ${areaTd}
-          <td align="${textAlign}" valign="${textValign}" style="${borderCss} ${cellFont} padding:6px;">${
+          <td align="${textAlign}" valign="${textValign}"${rowTintAttr} style="${borderCss} ${bottomDividerCss} ${cellFont} ${rowTintCss}padding:6px;">${
             finding.details.trim() ? escapeHtml(finding.details) : '&nbsp;'
           }</td>
-          <td align="${textAlign}" valign="${textValign}" style="${borderCss} ${cellFont} padding:6px;">${
+          <td align="${textAlign}" valign="${textValign}"${rowTintAttr} style="${borderCss} ${bottomDividerCss} ${cellFont} ${rowTintCss}padding:6px;">${
             finding.owner.trim() ? escapeHtml(finding.owner) : '&nbsp;'
           }</td>
-          <td align="${textAlign}" valign="${textValign}" style="${borderCss} ${cellFont} padding:6px;">${
+          <td align="${textAlign}" valign="${textValign}"${rowTintAttr} style="${borderCss} ${bottomDividerCss} ${cellFont} ${rowTintCss}padding:6px;">${
             finding.dueDate.trim() ? escapeHtml(finding.dueDate) : '&nbsp;'
           }</td>
-          <td align="${imgAlign}" valign="middle" style="${borderCss} ${cellFont} padding:5px;">${imagesHtml}</td>
-          <td align="${textAlign}" valign="${textValign}" style="${borderCss} ${cellFont} padding:6px;">${
+          <td align="${imgAlign}" valign="middle"${rowTintAttr} style="${borderCss} ${bottomDividerCss} ${cellFont} ${rowTintCss}padding:5px;">${imagesHtml}</td>
+          <td align="${textAlign}" valign="${textValign}"${rowTintAttr} style="${borderCss} ${bottomDividerCss} ${cellFont} ${rowTintCss}padding:6px;">${
             finding.notes.trim() ? escapeHtml(finding.notes) : '&nbsp;'
           }</td>
         </tr>
@@ -353,9 +371,11 @@ function buildSheet2OutlookHtml(draft: InspectionReportDraft): {
       );
       const shortAlign = isOps ? 'center' : 'left';
       const valign = isOps ? 'middle' : 'top';
+      const catColor = getCategoryColorStyle(item.category);
+      const catHasColor = isOps && Boolean(item.category.trim());
       return `
         <tr>
-          <td align="${shortAlign}" valign="${valign}" style="${borderCss} ${cellFont} font-weight:bold; padding:5px 6px;">${
+          <td align="${shortAlign}" valign="${valign}"${catHasColor ? ` bgcolor="${catColor.bgHex}"` : ''} style="${borderCss} ${cellFont} ${catHasColor ? `background-color:${catColor.bgHex}; color:${catColor.textHex}; ` : ''}font-weight:bold; padding:5px 6px;">${
             item.category.trim() ? escapeHtml(item.category) : '&nbsp;'
           }</td>
           <td align="${shortAlign}" valign="${valign}" style="${borderCss} ${cellFont} padding:5px 6px;">${

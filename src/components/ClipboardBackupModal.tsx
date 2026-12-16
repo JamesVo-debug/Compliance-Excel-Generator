@@ -59,12 +59,14 @@ export const ClipboardBackupModal: React.FC<ClipboardBackupModalProps> = ({
   const [isReadingClipboard, setIsReadingClipboard] = useState(false);
 
   const stats = useMemo(() => {
+    if (!isOpen) return null;
     const full = buildClipboardBackupJson(draft, { textOnly: false });
     const lite = buildClipboardBackupJson(draft, { textOnly: true });
     return { full, lite };
-  }, [draft]);
+  }, [isOpen, draft]);
 
   const allExportableImages = useMemo(() => {
+    if (!isOpen) return [];
     const items: Array<{ dataUrl: string; filenameBase: string }> = [];
     let rowCounter = 0;
     for (const sec of draft.sections) {
@@ -87,9 +89,9 @@ export const ClipboardBackupModal: React.FC<ClipboardBackupModalProps> = ({
       });
     }
     return items;
-  }, [draft]);
+  }, [isOpen, draft]);
 
-  if (!isOpen) return null;
+  if (!isOpen || !stats) return null;
 
   const factoryLabel = getFactoryOption(draft.factoryId).label;
   const formattedDate = formatIsoToDdMmYyyy(draft.inspectionDateIso);

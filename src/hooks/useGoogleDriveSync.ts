@@ -312,7 +312,10 @@ export function useGoogleDriveSync({
     [],
   );
 
-  const pendingUploads = useMemo(() => collectPendingPhotoUploads(draft), [draft]);
+  const pendingUploads = useMemo(
+    () => (meta.isConnected ? collectPendingPhotoUploads(draft) : []),
+    [meta.isConnected, draft],
+  );
 
   const pendingCount = useMemo(() => {
     if (!meta.isConnected) return 0;
@@ -588,6 +591,7 @@ export function useGoogleDriveSync({
   // Track draft content changes -> mark dirty & debounce Drive sync (3.5s)
   useEffect(() => {
     if (!isLoaded || !metaLoaded) return;
+    if (!metaRef.current.isConnected) return;
 
     const fingerprint = computeReportContentFingerprint(draft);
     const prevFingerprint = lastFingerprintByTourRef.current[tourKey];
@@ -595,20 +599,18 @@ export function useGoogleDriveSync({
 
     if (prevFingerprint === undefined) {
       // Initial baseline hydration: sync only if already connected + online and something is pending
-      if (metaRef.current.isConnected) {
-        const hasPending =
-          pendingUploads.length > 0 ||
-          metaRef.current.pendingDeletedFileIds.length > 0 ||
-          Boolean(metaRef.current.reportDirtyByTourKey[tourKey]);
-        if (hasPending) {
-          if (!isOnline) {
-            setStatus('offline_queued');
-          } else {
-            if (debounceTimerRef.current) window.clearTimeout(debounceTimerRef.current);
-            debounceTimerRef.current = window.setTimeout(() => {
-              void runSync();
-            }, 1500);
-          }
+      const hasPending =
+        pendingUploads.length > 0 ||
+        metaRef.current.pendingDeletedFileIds.length > 0 ||
+        Boolean(metaRef.current.reportDirtyByTourKey[tourKey]);
+      if (hasPending) {
+        if (!isOnline) {
+          setStatus('offline_queued');
+        } else {
+          if (debounceTimerRef.current) window.clearTimeout(debounceTimerRef.current);
+          debounceTimerRef.current = window.setTimeout(() => {
+            void runSync();
+          }, 1500);
         }
       }
       return;
@@ -618,17 +620,15 @@ export function useGoogleDriveSync({
       return;
     }
 
-    if (!metaRef.current.isConnected) {
-      return;
+    if (!metaRef.current.reportDirtyByTourKey[tourKey]) {
+      updateMeta((prev) => ({
+        ...prev,
+        reportDirtyByTourKey: {
+          ...prev.reportDirtyByTourKey,
+          [tourKey]: true,
+        },
+      }));
     }
-
-    updateMeta((prev) => ({
-      ...prev,
-      reportDirtyByTourKey: {
-        ...prev.reportDirtyByTourKey,
-        [tourKey]: true,
-      },
-    }));
 
     if (!isOnline) {
       setStatus('offline_queued');

@@ -71,6 +71,7 @@ export interface InspectionReportDraft {
   tourComposer?: TourPendingComposer;
   smartRowSizing?: boolean;
   reportLayoutMode?: ReportLayoutMode;
+  groupByAreaInExport?: boolean;
   updatedAt: number;
 }
 

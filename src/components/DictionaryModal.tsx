@@ -16,8 +16,11 @@ import {
 } from '../types/dictionary';
 import { cloneDefaultDictionary, validateDictionary } from '../utils/dictionaryStorage';
 
+import { isTightenedFactoryZones } from '../data/factoryZones';
+
 interface DictionaryModalProps {
   isOpen: boolean;
+  factoryId?: string;
   dictionary: ComplianceDictionary;
   onChangeDictionary: (next: ComplianceDictionary) => void;
   onNotify: (msg: string) => void;
@@ -28,6 +31,7 @@ type DictTab = 'phrases' | 'categories' | 'areas';
 
 export const DictionaryModal: React.FC<DictionaryModalProps> = ({
   isOpen,
+  factoryId,
   dictionary,
   onChangeDictionary,
   onNotify,
@@ -451,7 +455,16 @@ export const DictionaryModal: React.FC<DictionaryModalProps> = ({
           )}
 
           {activeTab === 'areas' && (
-            <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+            <div className="space-y-4">
+              {isTightenedFactoryZones(factoryId) && (
+                <div className="rounded-md border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-xs text-emerald-900 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-200">
+                  <strong>Nhà máy Đức Thành 1 (TI)</strong> đang dùng danh sách{' '}
+                  <strong>23 khu vực chuẩn theo Sơ đồ PCCC</strong> (đã tự động quy đổi{' '}
+                  <span className="font-semibold">&quot;Xưởng 3&quot;, &quot;Tổ cắt&quot; → Cắt Phối Hàng</span>
+                  ). Danh sách dưới đây áp dụng cho các nhà máy khác hoặc khi nhập dữ liệu ngoài sơ đồ.
+                </div>
+              )}
+              <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
               {/* Area list */}
               <div className="space-y-3 lg:col-span-5">
                 <h3 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
@@ -585,6 +598,7 @@ export const DictionaryModal: React.FC<DictionaryModalProps> = ({
                     </div>
                   ))}
                 </div>
+              </div>
               </div>
             </div>
           )}
