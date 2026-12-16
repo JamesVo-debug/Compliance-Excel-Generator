@@ -1,7 +1,8 @@
 import { CHECKLIST_HEADER_NOTE, CHECKLIST_HEADER_TITLE } from '../data/checklistDefaults';
-import { getFactoryOption } from '../data/presets';
+import { getEffectiveReportLayoutMode, getFactoryOption } from '../data/presets';
 import { CroppedImage, InspectionReportDraft, ReportLayoutMode } from '../types/report';
 import { formatIsoToDdMmYyyy } from './dateHelpers';
+import { flattenDraftFindingsForDt2 } from './dt2FieldExport';
 import { loadImageElement } from './imageHelpers';
 import { computeSectionMergeSpans, getSectionRowsForRender } from './mergeHelpers';
 import { getAreaBandColorStyle, getCategoryColorStyle } from './reportColors';
@@ -102,7 +103,8 @@ async function buildSheet1OutlookHtml(draft: InspectionReportDraft): Promise<{
   html: string;
   plainText: string;
 }> {
-  const layoutMode: ReportLayoutMode = draft.reportLayoutMode === 'classic' ? 'classic' : 'ops';
+  const effectiveMode = getEffectiveReportLayoutMode(draft);
+  const layoutMode: ReportLayoutMode = effectiveMode === 'classic' ? 'classic' : 'ops';
   const isOps = layoutMode === 'ops';
   const useGroupByArea = draft.groupByAreaInExport ?? isOps;
   const dims = getLayoutDimensionConfig(layoutMode);
@@ -344,7 +346,8 @@ function buildSheet2OutlookHtml(draft: InspectionReportDraft): {
   html: string;
   plainText: string;
 } {
-  const isOps = draft.reportLayoutMode !== 'classic';
+  const effectiveMode = getEffectiveReportLayoutMode(draft);
+  const isOps = effectiveMode !== 'classic';
   const cellFont = `font-family:'Times New Roman', Times, serif; font-size:${isOps ? '10.5pt' : '11pt'}; color:#000000;`;
   const borderCss = 'border:1px solid #000000;';
 
@@ -468,14 +471,191 @@ function legacyCopyHtmlContainer(html: string): boolean {
   return copied;
 }
 
+function buildDt2SummaryOutlookHtml(draft: InspectionReportDraft): {
+  html: string;
+  plainText: string;
+} {
+  const formattedDate = formatIsoToDdMmYyyy(draft.inspectionDateIso);
+  const factoryLabel = getFactoryOption(draft.factoryId).label;
+  const flattened = flattenDraftFindingsForDt2(draft);
+  const totalPhotos = flattened.reduce((s, item) => s + item.row.images.length, 0);
+  const cellFont = `font-family:'Times New Roman', Times, serif; font-size:10.5pt; color:#000000;`;
+  const borderCss = 'border:1px solid #000000; mso-border-alt:solid windowtext .5pt;';
+
+  const plainLines: string[] = [
+    'BÁO CÁO KIỂM TRA NHÀ XƯỞNG — BẢNG TÓM TẮT HIỆN TRƯỜNG',
+    `Ngày: ${formattedDate}\tNhà máy: ${factoryLabel}\tTổng: ${flattened.length} vấn đề · ${totalPhotos} ảnh`,
+    ['Mã', 'Khu vực', 'Phân loại', 'Chi tiết', 'Người thực hiện', 'Ngày hoàn thành', 'Số ảnh', 'Ghi chú'].join('\t'),
+  ];
+
+  const useGroupByArea = draft.groupByAreaInExport ?? true;
+  let globalIdx = 0;
+  const rowsHtml: string[] = [];
+
+  for (const section of draft.sections) {
+    const secTitle = section.title.trim() || 'LỖI MỚI';
+    plainLines.push(secTitle);
+    rowsHtml.push(`
+      <tr>
+        <td colspan="8" align="left" valign="middle" bgcolor="#E5E7EB" style="${borderCss} ${cellFont} background-color:#E5E7EB; font-weight:bold; padding:5px 8px;">${escapeHtml(secTitle)}</td>
+      </tr>
+    `);
+    const renderRows = getSectionRowsForRender(section.rows, useGroupByArea);
+    if (renderRows.length === 0) {
+      rowsHtml.push(`
+        <tr>
+          <td colspan="8" align="center" valign="middle" style="${borderCss} ${cellFont} font-style:italic; padding:8px;">(Chưa có dòng lỗi nào trong mục này)</td>
+        </tr>
+      `);
+      continue;
+    }
+    for (const r of renderRows) {
+      const item = flattened[globalIdx];
+      globalIdx += 1;
+      plainLines.push(
+        [
+          item.code,
+          r.area,
+          r.category,
+          r.details.replace(/\r?\n/g, ' '),
+          r.owner,
+          r.dueDate,
+          `${r.images.length} ảnh`,
+          r.notes.replace(/\r?\n/g, ' '),
+        ].join('\t'),
+      );
+      rowsHtml.push(`
+        <tr>
+          <td align="center" valign="middle" style="${borderCss} ${cellFont} font-weight:bold; padding:5px 6px;">${escapeHtml(item.code)}</td>
+          <td align="center" valign="middle" style="${borderCss} ${cellFont} font-weight:bold; padding:5px 6px;">${r.area.trim() ? escapeHtml(r.area) : '&nbsp;'}</td>
+          <td align="center" valign="middle" style="${borderCss} ${cellFont} padding:5px 6px;">${r.category.trim() ? escapeHtml(r.category) : '&nbsp;'}</td>
+          <td align="left" valign="middle" style="${borderCss} ${cellFont} padding:5px 6px;">${r.details.trim() ? escapeHtml(r.details) : '&nbsp;'}</td>
+          <td align="center" valign="middle" style="${borderCss} ${cellFont} padding:5px 6px;">${r.owner.trim() ? escapeHtml(r.owner) : '&nbsp;'}</td>
+          <td align="center" valign="middle" style="${borderCss} ${cellFont} padding:5px 6px;">${r.dueDate.trim() ? escapeHtml(r.dueDate) : '&nbsp;'}</td>
+          <td align="center" valign="middle" style="${borderCss} ${cellFont} padding:5px 6px;">Trang ${item.index} (${r.images.length} ảnh)</td>
+          <td align="left" valign="middle" style="${borderCss} ${cellFont} padding:5px 6px;">${r.notes.trim() ? escapeHtml(r.notes) : '[  ] Đạt | [  ] Chưa'}</td>
+        </tr>
+      `);
+    }
+  }
+
+  const tableHtml = `
+    <table border="1" cellspacing="0" cellpadding="4" width="1120" style="border-collapse:collapse; mso-table-lspace:0pt; mso-table-rspace:0pt; ${borderCss} ${cellFont} width:1120px;">
+      <thead>
+        <tr>
+          <th colspan="8" align="center" valign="middle" bgcolor="#F3F4F6" style="${borderCss} ${cellFont} background-color:#F3F4F6; font-size:13pt; font-weight:bold; padding:7px 6px;">BÁO CÁO KIỂM TRA NHÀ XƯỞNG — BẢNG TÓM TẮT HIỆN TRƯỜNG</th>
+        </tr>
+        <tr>
+          <td colspan="8" align="left" valign="middle" style="${borderCss} ${cellFont} padding:5px 8px;"><strong>Ngày:</strong> ${escapeHtml(formattedDate)} &nbsp;|&nbsp; <strong>Nhà máy:</strong> ${escapeHtml(factoryLabel)} &nbsp;|&nbsp; Tổng hợp: ${flattened.length} vấn đề · ${totalPhotos} ảnh</td>
+        </tr>
+        <tr>
+          <th align="center" valign="middle" bgcolor="#F3F4F6" style="${borderCss} ${cellFont} background-color:#F3F4F6; font-weight:bold; padding:5px 6px;">Mã</th>
+          <th align="center" valign="middle" bgcolor="#F3F4F6" style="${borderCss} ${cellFont} background-color:#F3F4F6; font-weight:bold; padding:5px 6px;">Khu vực</th>
+          <th align="center" valign="middle" bgcolor="#F3F4F6" style="${borderCss} ${cellFont} background-color:#F3F4F6; font-weight:bold; padding:5px 6px;">Phân loại</th>
+          <th align="center" valign="middle" bgcolor="#F3F4F6" style="${borderCss} ${cellFont} background-color:#F3F4F6; font-weight:bold; padding:5px 6px;">Chi tiết</th>
+          <th align="center" valign="middle" bgcolor="#F3F4F6" style="${borderCss} ${cellFont} background-color:#F3F4F6; font-weight:bold; padding:5px 6px;">Người thực hiện</th>
+          <th align="center" valign="middle" bgcolor="#F3F4F6" style="${borderCss} ${cellFont} background-color:#F3F4F6; font-weight:bold; padding:5px 6px;">Ngày hoàn thành</th>
+          <th align="center" valign="middle" bgcolor="#F3F4F6" style="${borderCss} ${cellFont} background-color:#F3F4F6; font-weight:bold; padding:5px 6px;">Trang ảnh</th>
+          <th align="center" valign="middle" bgcolor="#F3F4F6" style="${borderCss} ${cellFont} background-color:#F3F4F6; font-weight:bold; padding:5px 6px;">Kiểm tra / Ghi chú</th>
+        </tr>
+      </thead>
+      <tbody>${rowsHtml.join('\n')}</tbody>
+    </table>
+  `;
+
+  return {
+    html: `<!DOCTYPE html><html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40"><head><meta charset="utf-8" /></head><body><!--StartFragment-->${tableHtml}<!--EndFragment--></body></html>`,
+    plainText: plainLines.join('\n'),
+  };
+}
+
+async function buildDt2CardsOutlookHtml(draft: InspectionReportDraft): Promise<{
+  html: string;
+  plainText: string;
+}> {
+  const formattedDate = formatIsoToDdMmYyyy(draft.inspectionDateIso);
+  const flattened = flattenDraftFindingsForDt2(draft);
+  const cellFont = `font-family:'Times New Roman', Times, serif; font-size:10.5pt; color:#000000;`;
+  const borderCss = 'border:1px solid #000000; mso-border-alt:solid windowtext .5pt;';
+
+  const plainLines: string[] = [];
+  const cardsHtml: string[] = [];
+
+  for (const item of flattened) {
+    plainLines.push(
+      `${item.code} | ${item.row.area} | ${item.row.category} | ${item.row.details.replace(/\r?\n/g, ' ')}`,
+    );
+    let imagesHtml = '<div style="padding:40px; color:#64748b; font-style:italic;">(Chưa có ảnh hiện trường)</div>';
+    const imgs = item.row.images.slice(0, 3);
+    if (imgs.length > 0) {
+      const slotMaxW = Math.floor((880 - 8 * (imgs.length - 1)) / imgs.length);
+      const prepared = (
+        await Promise.all(imgs.map((im) => prepareEmailImage(im, slotMaxW, 380).catch(() => null)))
+      ).filter((im): im is SizedEmailImage => Boolean(im && im.dataUrl));
+      const cells = prepared
+        .map(
+          (im, i) => `
+            <td valign="middle" align="center" style="border:none; padding:0 ${i < prepared.length - 1 ? 8 : 0}px 0 0;">
+              <img src="${im.dataUrl}" width="${im.width}" height="${im.height}" alt="Ảnh ${i + 1}" style="display:block; width:${im.width}px; height:${im.height}px; border:0;" />
+            </td>
+          `,
+        )
+        .join('');
+      imagesHtml = `<table border="0" cellspacing="0" cellpadding="0" align="center" style="margin:0 auto; border-collapse:collapse; border:none;"><tr>${cells}</tr></table>`;
+    }
+
+    cardsHtml.push(`
+      <table border="1" cellspacing="0" cellpadding="6" width="920" style="border-collapse:collapse; mso-table-lspace:0pt; mso-table-rspace:0pt; ${borderCss} ${cellFont} width:920px; margin-bottom:18px;">
+        <tr>
+          <td width="100" align="center" valign="middle" bgcolor="#E5E7EB" style="${borderCss} ${cellFont} background-color:#E5E7EB; font-weight:bold; font-size:12pt;">${escapeHtml(item.code)} / ${String(flattened.length).padStart(2, '0')}</td>
+          <td width="240" align="left" valign="middle" bgcolor="#F3F4F6" style="${borderCss} ${cellFont} background-color:#F3F4F6; font-weight:bold;">KHU VỰC: ${escapeHtml(item.row.area || '—')}</td>
+          <td width="160" align="center" valign="middle" bgcolor="#F3F4F6" style="${borderCss} ${cellFont} background-color:#F3F4F6; font-weight:bold;">${escapeHtml(item.row.category || '—')}</td>
+          <td width="220" align="left" valign="middle" bgcolor="#F3F4F6" style="${borderCss} ${cellFont} background-color:#F3F4F6;">Phụ trách: ${escapeHtml(item.row.owner || '..........')}</td>
+          <td width="200" align="center" valign="middle" bgcolor="#F3F4F6" style="${borderCss} ${cellFont} background-color:#F3F4F6;">${escapeHtml(formattedDate)}</td>
+        </tr>
+        <tr>
+          <td colspan="5" align="left" valign="middle" style="${borderCss} ${cellFont} font-size:11.5pt; padding:8px;"><strong>VẤN ĐỀ:</strong> ${escapeHtml(item.row.details || '(Chưa nhập chi tiết)')}</td>
+        </tr>
+        <tr>
+          <td colspan="5" align="center" valign="middle" style="${borderCss} ${cellFont} padding:12px;">${imagesHtml}</td>
+        </tr>
+        <tr>
+          <td colspan="3" align="left" valign="middle" style="${borderCss} ${cellFont} padding:8px;"><strong>Ghi chú hiện trường:</strong> ${escapeHtml(item.row.notes || '')}</td>
+          <td colspan="2" align="left" valign="middle" style="${borderCss} ${cellFont} font-weight:bold; padding:8px;">[  ] Đạt &nbsp;&nbsp; [  ] Chưa đạt &nbsp;&nbsp; Ký: ............</td>
+        </tr>
+      </table>
+    `);
+  }
+
+  return {
+    html: `<!DOCTYPE html><html xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40"><head><meta charset="utf-8" /></head><body><!--StartFragment-->${cardsHtml.join('\n')}<!--EndFragment--></body></html>`,
+    plainText: plainLines.join('\n'),
+  };
+}
+
 export async function copyReportHtmlToClipboard(
   draft: InspectionReportDraft,
-  sheet: 'sheet1' | 'sheet2' = 'sheet1',
+  sheet: 'sheet1' | 'sheet2' | 'sheet3' = 'sheet1',
 ): Promise<void> {
-  const { html, plainText } =
-    sheet === 'sheet1'
-      ? await buildSheet1OutlookHtml(draft)
-      : buildSheet2OutlookHtml(draft);
+  const effectiveMode = getEffectiveReportLayoutMode(draft);
+  let payload: { html: string; plainText: string };
+
+  if (effectiveMode === 'dt2_field') {
+    if (sheet === 'sheet1') {
+      payload = buildDt2SummaryOutlookHtml(draft);
+    } else if (sheet === 'sheet2') {
+      payload = await buildDt2CardsOutlookHtml(draft);
+    } else {
+      payload = buildSheet2OutlookHtml(draft);
+    }
+  } else {
+    payload =
+      sheet === 'sheet1'
+        ? await buildSheet1OutlookHtml(draft)
+        : buildSheet2OutlookHtml(draft);
+  }
+
+  const { html, plainText } = payload;
 
   if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
     try {

@@ -19,6 +19,49 @@ export function getFactoryOption(factoryId?: string): FactoryOption {
   return FACTORY_OPTIONS.find((f) => f.id === factoryId) ?? FACTORY_OPTIONS[0];
 }
 
+export interface ReportLayoutOption {
+  id: 'ops' | 'classic' | 'dt2_field';
+  label: string;
+  shortLabel: string;
+  description: string;
+}
+
+export const REPORT_LAYOUT_OPTIONS: ReportLayoutOption[] = [
+  {
+    id: 'ops',
+    label: 'Bố cục Vận hành (DT1 · Mặc định)',
+    shortLabel: 'Vận hành (DT1)',
+    description: 'Căn giữa chữ, tô màu cụm Khu vực & ảnh lớn trong bảng tổng hợp',
+  },
+  {
+    id: 'dt2_field',
+    label: 'In A4 Ảnh lớn (DT2 · Xưởng B)',
+    shortLabel: 'A4 Ảnh lớn (DT2-B)',
+    description: 'Trang 1 Tóm tắt + mỗi lỗi 1 trang A4 ảnh ~80% trang, đen-trắng tiết kiệm mực',
+  },
+  {
+    id: 'classic',
+    label: 'Bố cục Chuẩn cũ',
+    shortLabel: 'Chuẩn cũ',
+    description: 'Bảng truyền thống căn trái, không tô màu nền',
+  },
+];
+
+export function getDefaultReportLayoutModeForFactory(
+  factoryId?: string,
+): 'ops' | 'classic' | 'dt2_field' {
+  if (factoryId === 'KL_B') return 'dt2_field';
+  return 'ops';
+}
+
+export function getEffectiveReportLayoutMode(draft: {
+  factoryId?: string;
+  reportLayoutMode?: 'ops' | 'classic' | 'dt2_field';
+}): 'ops' | 'classic' | 'dt2_field' {
+  if (draft.reportLayoutMode) return draft.reportLayoutMode;
+  return getDefaultReportLayoutModeForFactory(draft.factoryId);
+}
+
 export const CATEGORY_PRESETS: string[] = [
   'Hành Chánh',
   'IT',

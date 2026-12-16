@@ -11,10 +11,20 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import { CHECKLIST_HEADER_NOTE, CHECKLIST_HEADER_TITLE } from '../data/checklistDefaults';
-import { getFactoryOption } from '../data/presets';
+import {
+  getEffectiveReportLayoutMode,
+  getFactoryOption,
+  REPORT_LAYOUT_OPTIONS,
+} from '../data/presets';
 import { InspectionReportDraft, ReportLayoutMode } from '../types/report';
 import { computeEmailImageBoxDimensions } from '../utils/clipboardExport';
 import { formatIsoToDdMmYyyy, formatIsoToSheetTabName } from '../utils/dateHelpers';
+import {
+  computeDt2PhotoPlacements,
+  DT2_PHOTO_CANVAS_HEIGHT_PX,
+  DT2_PHOTO_CANVAS_WIDTH_PX,
+  flattenDraftFindingsForDt2,
+} from '../utils/dt2FieldExport';
 import { computeSectionMergeSpans, getSectionRowsForRender } from '../utils/mergeHelpers';
 import { getAreaBandColorStyle, getCategoryColorStyle } from '../utils/reportColors';
 import { computeSmartRowMetrics, getLayoutDimensionConfig } from '../utils/rowSizing';
@@ -22,14 +32,16 @@ import { computeSmartRowMetrics, getLayoutDimensionConfig } from '../utils/rowSi
 interface SpreadsheetPreviewProps {
   draft: InspectionReportDraft;
   isCopyingClipboard?: boolean;
-  onCopyHtml?: (sheet: 'sheet1' | 'sheet2') => void;
+  onCopyHtml?: (sheet: 'sheet1' | 'sheet2' | 'sheet3') => void;
   onToggleSmartRowSizing?: () => void;
-  onToggleReportLayoutMode?: () => void;
+  onSelectReportLayoutMode?: (mode: ReportLayoutMode) => void;
   onToggleGroupByAreaInExport?: () => void;
 }
 
 const SHEET1_NATURAL_WIDTH = 1585; // sum of colgroup widths for both ops & classic
 const SHEET2_NATURAL_WIDTH = 1285; // sum of colgroup widths (140+165+360+130+130+210+150)
+const DT2_SUMMARY_NATURAL_WIDTH = 1180;
+const DT2_CARDS_NATURAL_WIDTH = 1080;
 const MIN_ZOOM = 0.2;
 const MAX_ZOOM = 2.0;
 
@@ -52,16 +64,17 @@ export const SpreadsheetPreview: React.FC<SpreadsheetPreviewProps> = ({
   isCopyingClipboard = false,
   onCopyHtml,
   onToggleSmartRowSizing,
-  onToggleReportLayoutMode,
+  onSelectReportLayoutMode,
   onToggleGroupByAreaInExport,
 }) => {
   const smartRowSizing = Boolean(draft.smartRowSizing);
-  const layoutMode: ReportLayoutMode = draft.reportLayoutMode === 'classic' ? 'classic' : 'ops';
+  const layoutMode: ReportLayoutMode = getEffectiveReportLayoutMode(draft);
+  const isDt2Field = layoutMode === 'dt2_field';
   const isOps = layoutMode === 'ops';
-  const useGroupByArea = draft.groupByAreaInExport ?? isOps;
-  const dims = getLayoutDimensionConfig(layoutMode);
+  const useGroupByArea = draft.groupByAreaInExport ?? layoutMode !== 'classic';
+  const dims = getLayoutDimensionConfig(isOps ? 'ops' : 'classic');
 
-  const [previewSheet, setPreviewSheet] = useState<'sheet1' | 'sheet2'>('sheet1');
+  const [previewSheet, setPreviewSheet] = useState<'sheet1' | 'sheet2' | 'sheet3'>('sheet1');
   const [zoomMode, setZoomMode] = useState<'fit' | number>('fit');
   const [isFullscreen, setIsFullscreen] = useState(false);
 
@@ -85,11 +98,29 @@ export const SpreadsheetPreview: React.FC<SpreadsheetPreviewProps> = ({
     height: 600,
   });
 
+  useEffect(() => {
+    if (!isDt2Field && previewSheet === 'sheet3') {
+      setPreviewSheet('sheet1');
+    }
+  }, [isDt2Field, previewSheet]);
+
   const sheet1TabName = formatIsoToSheetTabName(draft.inspectionDateIso);
   const formattedDate = formatIsoToDdMmYyyy(draft.inspectionDateIso);
   const factoryLabel = getFactoryOption(draft.factoryId).label;
-  const naturalTableWidth =
-    previewSheet === 'sheet1' ? SHEET1_NATURAL_WIDTH : SHEET2_NATURAL_WIDTH;
+  const naturalTableWidth = isDt2Field
+    ? previewSheet === 'sheet1'
+      ? DT2_SUMMARY_NATURAL_WIDTH
+      : previewSheet === 'sheet2'
+        ? DT2_CARDS_NATURAL_WIDTH
+        : SHEET2_NATURAL_WIDTH
+    : previewSheet === 'sheet1'
+      ? SHEET1_NATURAL_WIDTH
+      : SHEET2_NATURAL_WIDTH;
+
+  const dt2Flattened = useMemo(
+    () => (isDt2Field ? flattenDraftFindingsForDt2(draft) : []),
+    [isDt2Field, draft],
+  );
 
   const { totalIssues, totalPhotos } = useMemo(() => {
     let issues = 0;
@@ -367,33 +398,31 @@ export const SpreadsheetPreview: React.FC<SpreadsheetPreviewProps> = ({
           </span>
         </div>
 
-        {/* Right Actions: Ops Layout + Area Group + Smart Resize + Fullscreen + Copy for Email */}
+        {/* Right Actions: Template Mode + Area Group + Smart Resize + Fullscreen + Copy for Email */}
         <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-          {onToggleReportLayoutMode && (
-            <button
-              type="button"
-              onClick={onToggleReportLayoutMode}
-              aria-pressed={isOps}
-              className={`inline-flex items-center gap-1.5 rounded border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
-                isOps
-                  ? 'border-sky-600 bg-sky-50 text-sky-800 hover:bg-sky-100 dark:border-sky-500/70 dark:bg-sky-950/60 dark:text-sky-300 dark:hover:bg-sky-900/60'
-                  : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800'
-              }`}
-              title={
-                isOps
-                  ? 'Đang bật Bố cục Vận hành: Căn giữa chữ, tô màu phân biệt Phân loại & Khu vực, mở rộng & căn giữa ảnh. Bấm để chuyển về Chuẩn cũ.'
-                  : 'Đang dùng Bố cục Chuẩn cũ. Bấm để bật Bố cục Vận hành (phân màu, căn giữa & ảnh lớn).'
-              }
-            >
-              <AlignCenter className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">
-                {isOps ? 'Bố cục Vận hành' : 'Bố cục Chuẩn cũ'}
-              </span>
-              <span className="sm:hidden">{isOps ? 'Vận hành' : 'Chuẩn cũ'}</span>
-            </button>
+          {onSelectReportLayoutMode && (
+            <div className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2 py-1 dark:border-slate-700 dark:bg-slate-900">
+              <AlignCenter className="h-3.5 w-3.5 shrink-0 text-slate-500 dark:text-slate-400" />
+              <select
+                aria-label="Chọn mẫu bố cục báo cáo"
+                value={layoutMode}
+                onChange={(e) => onSelectReportLayoutMode(e.target.value as ReportLayoutMode)}
+                className="bg-transparent text-xs font-semibold text-slate-800 focus:outline-none dark:text-slate-100"
+              >
+                {REPORT_LAYOUT_OPTIONS.map((opt) => (
+                  <option
+                    key={opt.id}
+                    value={opt.id}
+                    className="bg-white text-slate-900 dark:bg-slate-900 dark:text-slate-100"
+                  >
+                    {opt.shortLabel}
+                  </option>
+                ))}
+              </select>
+            </div>
           )}
 
-          {onToggleGroupByAreaInExport && previewSheet === 'sheet1' && (
+          {onToggleGroupByAreaInExport && (previewSheet === 'sheet1' || (isDt2Field && previewSheet === 'sheet2')) && (
             <button
               type="button"
               onClick={onToggleGroupByAreaInExport}
@@ -403,7 +432,7 @@ export const SpreadsheetPreview: React.FC<SpreadsheetPreviewProps> = ({
                   ? 'border-violet-600 bg-violet-50 text-violet-800 hover:bg-violet-100 dark:border-violet-500/70 dark:bg-violet-950/60 dark:text-violet-300 dark:hover:bg-violet-900/60'
                   : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800'
               }`}
-              title="Tự động xếp các lỗi cùng Khu vực đứng cạnh nhau để gộp ô Khu vực & tô màu theo từng cụm khu vực khi Xem trước / Xuất Excel"
+              title="Tự động xếp các lỗi cùng Khu vực đứng cạnh nhau khi Xem trước / Xuất Excel"
             >
               <Layers className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">Gom theo Khu vực</span>
@@ -411,7 +440,7 @@ export const SpreadsheetPreview: React.FC<SpreadsheetPreviewProps> = ({
             </button>
           )}
 
-          {onToggleSmartRowSizing && previewSheet === 'sheet1' && (
+          {onToggleSmartRowSizing && !isDt2Field && previewSheet === 'sheet1' && (
             <button
               type="button"
               onClick={onToggleSmartRowSizing}
@@ -497,7 +526,303 @@ export const SpreadsheetPreview: React.FC<SpreadsheetPreviewProps> = ({
               transformOrigin: 'top left',
             }}
           >
-            {previewSheet === 'sheet1' ? (
+            {isDt2Field && previewSheet === 'sheet1' ? (
+              (() => {
+                const areaCounts = new Map<string, number>();
+                for (const item of dt2Flattened) {
+                  const key = item.row.area.trim() || 'Chưa phân khu vực';
+                  areaCounts.set(key, (areaCounts.get(key) ?? 0) + 1);
+                }
+                const areaSummaryText =
+                  areaCounts.size > 0
+                    ? `Phân bổ theo khu vực: ${Array.from(areaCounts.entries())
+                        .map(([k, v]) => `${k} (${v})`)
+                        .join('  ·  ')}`
+                    : 'Phân bổ theo khu vực: (Chưa có dữ liệu)';
+                let globalIdx = 0;
+
+                return (
+                  <table className="font-excel w-[1180px] table-fixed border-collapse bg-white text-[12px] text-black">
+                    <colgroup>
+                      <col style={{ width: '65px' }} />
+                      <col style={{ width: '145px' }} />
+                      <col style={{ width: '105px' }} />
+                      <col style={{ width: '340px' }} />
+                      <col style={{ width: '120px' }} />
+                      <col style={{ width: '110px' }} />
+                      <col style={{ width: '115px' }} />
+                      <col style={{ width: '180px' }} />
+                    </colgroup>
+                    <thead>
+                      <tr>
+                        <th
+                          colSpan={8}
+                          className="border border-black bg-[#F3F4F6] py-2 text-center text-[15px] font-bold tracking-wide"
+                        >
+                          BÁO CÁO KIỂM TRA NHÀ XƯỞNG — BẢNG TÓM TẮT HIỆN TRƯỜNG
+                        </th>
+                      </tr>
+                      <tr>
+                        <td className="border border-black bg-white px-2 py-1.5 text-center font-bold">
+                          Ngày:
+                        </td>
+                        <td className="border border-black bg-white px-2 py-1.5 text-center font-bold">
+                          {formattedDate}
+                        </td>
+                        <td
+                          colSpan={2}
+                          className="border border-black bg-white px-2 py-1.5 text-left font-bold"
+                        >
+                          Nhà máy: {factoryLabel}
+                        </td>
+                        <td
+                          colSpan={2}
+                          className="border border-black bg-white px-2 py-1.5 text-left"
+                        >
+                          Tổng hợp: {totalIssues} vấn đề · {totalPhotos} ảnh
+                        </td>
+                        <td
+                          colSpan={2}
+                          className="border border-black bg-white px-2 py-1.5 text-left"
+                        >
+                          Người đi kiểm tra: ............................
+                        </td>
+                      </tr>
+                      <tr>
+                        <td
+                          colSpan={8}
+                          className="border border-black bg-white px-2.5 py-1.5 text-left text-[11.5px] italic"
+                        >
+                          {areaSummaryText}
+                        </td>
+                      </tr>
+                      <tr>
+                        <th className="border border-black bg-[#F3F4F6] px-2 py-1.5 text-center font-bold">
+                          Mã
+                        </th>
+                        <th className="border border-black bg-[#F3F4F6] px-2 py-1.5 text-center font-bold">
+                          Khu vực
+                        </th>
+                        <th className="border border-black bg-[#F3F4F6] px-2 py-1.5 text-center font-bold">
+                          Phân loại
+                        </th>
+                        <th className="border border-black bg-[#F3F4F6] px-2 py-1.5 text-center font-bold">
+                          Chi tiết
+                        </th>
+                        <th className="border border-black bg-[#F3F4F6] px-2 py-1.5 text-center font-bold">
+                          Người thực hiện
+                        </th>
+                        <th className="border border-black bg-[#F3F4F6] px-2 py-1.5 text-center font-bold">
+                          Ngày hoàn thành
+                        </th>
+                        <th className="border border-black bg-[#F3F4F6] px-2 py-1.5 text-center font-bold">
+                          Trang ảnh
+                        </th>
+                        <th className="border border-black bg-[#F3F4F6] px-2 py-1.5 text-center font-bold">
+                          Kiểm tra tại chỗ / Ghi chú
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {draft.sections.map((section) => {
+                        const renderRows = getSectionRowsForRender(section.rows, useGroupByArea);
+                        return (
+                          <React.Fragment key={section.id}>
+                            <tr>
+                              <td
+                                colSpan={8}
+                                className="border border-black bg-[#E5E7EB] px-2.5 py-1 text-left font-bold"
+                              >
+                                {section.title.trim() || 'LỖI MỚI'}
+                              </td>
+                            </tr>
+                            {renderRows.length === 0 ? (
+                              <tr>
+                                <td
+                                  colSpan={8}
+                                  className="border border-black bg-white px-3 py-4 text-center italic text-slate-500"
+                                >
+                                  (Chưa có dòng lỗi nào trong mục này)
+                                </td>
+                              </tr>
+                            ) : (
+                              renderRows.map((row) => {
+                                const item = dt2Flattened[globalIdx];
+                                globalIdx += 1;
+                                return (
+                                  <tr key={row.id}>
+                                    <td className="border border-black bg-white px-2 py-1.5 text-center font-bold">
+                                      {item?.code ?? ''}
+                                    </td>
+                                    <td className="border border-black bg-white px-2 py-1.5 text-center font-bold whitespace-pre-wrap">
+                                      {row.area}
+                                    </td>
+                                    <td className="border border-black bg-white px-2 py-1.5 text-center whitespace-pre-wrap">
+                                      {row.category}
+                                    </td>
+                                    <td className="border border-black bg-white px-2 py-1.5 text-left whitespace-pre-wrap">
+                                      {row.details}
+                                    </td>
+                                    <td className="border border-black bg-white px-2 py-1.5 text-center whitespace-pre-wrap">
+                                      {row.owner}
+                                    </td>
+                                    <td className="border border-black bg-white px-2 py-1.5 text-center whitespace-pre-wrap">
+                                      {row.dueDate}
+                                    </td>
+                                    <td className="border border-black bg-white px-2 py-1.5 text-center">
+                                      <button
+                                        type="button"
+                                        onClick={() => setPreviewSheet('sheet2')}
+                                        className="underline hover:text-slate-600"
+                                      >
+                                        Trang {item?.index ?? 1} ({row.images.length} ảnh) →
+                                      </button>
+                                    </td>
+                                    <td className="border border-black bg-white px-2 py-1.5 text-left whitespace-pre-wrap">
+                                      {row.notes.trim()
+                                        ? `[  ] Đạt · ${row.notes.trim()}`
+                                        : '[  ] Đạt   |   [  ] Chưa'}
+                                    </td>
+                                  </tr>
+                                );
+                              })
+                            )}
+                          </React.Fragment>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                );
+              })()
+            ) : isDt2Field && previewSheet === 'sheet2' ? (
+              <div className="font-excel w-[1080px] space-y-6 text-black">
+                {dt2Flattened.length === 0 ? (
+                  <div className="border border-black bg-white p-12 text-center text-[14px] italic text-slate-600">
+                    Chưa có lỗi nào để hiển thị trang ảnh hiện trường.
+                  </div>
+                ) : (
+                  dt2Flattened.map((item, idx) => {
+                    const placements = computeDt2PhotoPlacements(
+                      item.row.images,
+                      DT2_PHOTO_CANVAS_WIDTH_PX,
+                      DT2_PHOTO_CANVAS_HEIGHT_PX,
+                      14,
+                      12,
+                    );
+                    return (
+                      <div key={item.row.id} className="space-y-3">
+                        <table className="w-[1080px] table-fixed border-collapse bg-white text-[12px] text-black">
+                          <colgroup>
+                            <col style={{ width: '103px' }} />
+                            <col style={{ width: '173px' }} />
+                            <col style={{ width: '257px' }} />
+                            <col style={{ width: '173px' }} />
+                            <col style={{ width: '173px' }} />
+                            <col style={{ width: '201px' }} />
+                          </colgroup>
+                          <tbody>
+                            <tr style={{ height: '34px' }}>
+                              <td className="border-2 border-b border-black bg-[#E5E7EB] px-2 text-center text-[14px] font-bold">
+                                {item.code} / {String(dt2Flattened.length).padStart(2, '0')}
+                              </td>
+                              <td className="border-t-2 border-r border-b border-black bg-[#F3F4F6] px-2 text-left font-bold">
+                                Mục: {item.sectionTitle}
+                              </td>
+                              <td className="border-t-2 border-r border-b border-black bg-[#F3F4F6] px-2 text-left text-[12.5px] font-bold">
+                                KHU VỰC: {item.row.area.trim() || '(Chưa chọn)'}
+                              </td>
+                              <td className="border-t-2 border-r border-b border-black bg-[#F3F4F6] px-2 text-center font-bold">
+                                Loại: {item.row.category.trim() || '—'}
+                              </td>
+                              <td className="border-t-2 border-r border-b border-black bg-[#F3F4F6] px-2 text-left text-[11.5px]">
+                                Phụ trách: {item.row.owner.trim() || '............'}
+                              </td>
+                              <td className="border-t-2 border-r-2 border-b border-black bg-[#F3F4F6] px-2 text-center text-[11.5px]">
+                                Hạn: {item.row.dueDate.trim() || '.../...'} · {formattedDate}
+                              </td>
+                            </tr>
+                            <tr style={{ minHeight: '44px' }}>
+                              <td
+                                colSpan={6}
+                                className="border border-r-2 border-l-2 border-black bg-white px-3 py-2 text-left text-[13.5px]"
+                              >
+                                <span className="font-bold">VẤN ĐỀ: </span>
+                                <span className="font-bold whitespace-pre-wrap">
+                                  {item.row.details.trim() || '(Chưa nhập mô tả chi tiết)'}
+                                </span>
+                              </td>
+                            </tr>
+                            <tr>
+                              <td
+                                colSpan={6}
+                                className="border border-r-2 border-l-2 border-black bg-white p-0 align-top"
+                              >
+                                <div
+                                  className="relative bg-white"
+                                  style={{
+                                    width: `${DT2_PHOTO_CANVAS_WIDTH_PX}px`,
+                                    height: `${DT2_PHOTO_CANVAS_HEIGHT_PX}px`,
+                                  }}
+                                >
+                                  {placements.length === 0 ? (
+                                    <div className="flex h-full w-full items-center justify-center px-8 text-center text-[13px] italic text-slate-500">
+                                      (Chưa có ảnh hiện trường — Dùng khung trắng này để vẽ sơ đồ
+                                      hoặc ghi chú trực tiếp khi đi kiểm tra)
+                                    </div>
+                                  ) : (
+                                    placements.map((pl) => (
+                                      <img
+                                        key={pl.image.id}
+                                        src={pl.image.dataUrl}
+                                        alt={`Ảnh ${item.code}`}
+                                        style={{
+                                          position: 'absolute',
+                                          left: `${pl.x}px`,
+                                          top: `${pl.y}px`,
+                                          width: `${pl.width}px`,
+                                          height: `${pl.height}px`,
+                                          display: 'block',
+                                        }}
+                                      />
+                                    ))
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                            <tr style={{ height: '58px' }}>
+                              <td
+                                colSpan={4}
+                                className="border border-b-2 border-l-2 border-black bg-white px-3 py-2 text-left align-top text-[12px]"
+                              >
+                                <span className="font-bold">
+                                  Ghi chú hiện trường / Khoanh vùng xử lý:{' '}
+                                </span>
+                                <span className="whitespace-pre-wrap">
+                                  {item.row.notes.trim()}
+                                </span>
+                              </td>
+                              <td
+                                colSpan={2}
+                                className="border border-r-2 border-b-2 border-black bg-white px-3 py-2 text-left align-middle text-[12px] font-bold whitespace-pre-line"
+                              >
+                                {'[  ] Đạt (Đã xử lý)    [  ] Chưa đạt\nNgười kiểm tra / Ký: .......................'}
+                              </td>
+                            </tr>
+                          </tbody>
+                        </table>
+                        {idx < dt2Flattened.length - 1 && (
+                          <div className="flex items-center gap-3 py-1 text-[11px] font-sans text-slate-400">
+                            <div className="h-px flex-1 border-t border-dashed border-slate-300" />
+                            <span>Ngắt trang A4 · Trang {idx + 2}</span>
+                            <div className="h-px flex-1 border-t border-dashed border-slate-300" />
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            ) : !isDt2Field && previewSheet === 'sheet1' ? (
               <table
                 className={`font-excel w-[1585px] table-fixed border-collapse text-black ${
                   isOps ? 'text-[12.5px]' : 'text-[13px]'
@@ -838,7 +1163,9 @@ export const SpreadsheetPreview: React.FC<SpreadsheetPreviewProps> = ({
                   <tr>
                     <td
                       colSpan={7}
-                      className="border border-black bg-[#FFF200] px-2 py-2 text-left"
+                      className={`border border-black px-2 py-2 text-left ${
+                        isDt2Field ? 'bg-[#F3F4F6]' : 'bg-[#FFF200]'
+                      }`}
                     >
                       <div className="font-bold">{CHECKLIST_HEADER_TITLE}</div>
                       <div>{CHECKLIST_HEADER_NOTE}</div>
@@ -847,49 +1174,49 @@ export const SpreadsheetPreview: React.FC<SpreadsheetPreviewProps> = ({
                   <tr>
                     <th
                       className={`border border-black px-2 py-1.5 text-center font-bold ${
-                        isOps ? 'bg-[#E2E8F0]' : ''
+                        isDt2Field ? 'bg-[#E5E7EB]' : isOps ? 'bg-[#E2E8F0]' : ''
                       }`}
                     >
                       Phân loại
                     </th>
                     <th
                       className={`border border-black px-2 py-1.5 text-center font-bold ${
-                        isOps ? 'bg-[#E2E8F0]' : ''
+                        isDt2Field ? 'bg-[#E5E7EB]' : isOps ? 'bg-[#E2E8F0]' : ''
                       }`}
                     >
                       Khu vực
                     </th>
                     <th
                       className={`border border-black px-2 py-1.5 text-center font-bold ${
-                        isOps ? 'bg-[#E2E8F0]' : ''
+                        isDt2Field ? 'bg-[#E5E7EB]' : isOps ? 'bg-[#E2E8F0]' : ''
                       }`}
                     >
                       Chi tiết
                     </th>
                     <th
                       className={`border border-black px-2 py-1.5 text-center font-bold ${
-                        isOps ? 'bg-[#E2E8F0]' : ''
+                        isDt2Field ? 'bg-[#E5E7EB]' : isOps ? 'bg-[#E2E8F0]' : ''
                       }`}
                     >
                       Người thực hiện
                     </th>
                     <th
                       className={`border border-black px-2 py-1.5 text-center font-bold ${
-                        isOps ? 'bg-[#E2E8F0]' : ''
+                        isDt2Field ? 'bg-[#E5E7EB]' : isOps ? 'bg-[#E2E8F0]' : ''
                       }`}
                     >
                       Ngày hoàn thành
                     </th>
                     <th
                       className={`border border-black px-2 py-1.5 text-center font-bold ${
-                        isOps ? 'bg-[#E2E8F0]' : ''
+                        isDt2Field ? 'bg-[#E5E7EB]' : isOps ? 'bg-[#E2E8F0]' : ''
                       }`}
                     >
                       Hình ảnh
                     </th>
                     <th
                       className={`border border-black px-2 py-1.5 text-center font-bold ${
-                        isOps ? 'bg-[#E2E8F0]' : ''
+                        isDt2Field ? 'bg-[#E5E7EB]' : isOps ? 'bg-[#E2E8F0]' : ''
                       }`}
                     >
                       Ghi chú
@@ -978,13 +1305,26 @@ export const SpreadsheetPreview: React.FC<SpreadsheetPreviewProps> = ({
                 : 'border-transparent bg-slate-200/70 text-slate-600 hover:bg-slate-200 dark:bg-slate-900/50 dark:text-slate-400 dark:hover:bg-slate-800'
             }`}
           >
-            {sheet1TabName}
+            {isDt2Field ? `${sheet1TabName} - Tóm tắt` : sheet1TabName}
           </button>
+          {isDt2Field && (
+            <button
+              type="button"
+              onClick={() => setPreviewSheet('sheet2')}
+              className={`shrink-0 rounded-t border border-b-0 px-3.5 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors sm:px-4 ${
+                previewSheet === 'sheet2'
+                  ? 'border-slate-300 bg-white text-emerald-700 dark:border-slate-700 dark:bg-slate-900 dark:text-emerald-400'
+                  : 'border-transparent bg-slate-200/70 text-slate-600 hover:bg-slate-200 dark:bg-slate-900/50 dark:text-slate-400 dark:hover:bg-slate-800'
+              }`}
+            >
+              Ảnh hiện trường ({dt2Flattened.length} trang A4)
+            </button>
+          )}
           <button
             type="button"
-            onClick={() => setPreviewSheet('sheet2')}
+            onClick={() => setPreviewSheet(isDt2Field ? 'sheet3' : 'sheet2')}
             className={`shrink-0 rounded-t border border-b-0 px-3.5 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors sm:px-4 ${
-              previewSheet === 'sheet2'
+              (isDt2Field ? previewSheet === 'sheet3' : previewSheet === 'sheet2')
                 ? 'border-slate-300 bg-white text-emerald-700 dark:border-slate-700 dark:bg-slate-900 dark:text-emerald-400'
                 : 'border-transparent bg-slate-200/70 text-slate-600 hover:bg-slate-200 dark:bg-slate-900/50 dark:text-slate-400 dark:hover:bg-slate-800'
             }`}

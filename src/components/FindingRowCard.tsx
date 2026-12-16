@@ -31,6 +31,7 @@ import {
 } from '../utils/imageTransfer';
 import { RowMergeMeta } from '../utils/mergeHelpers';
 import {
+  expandComplianceNoteText,
   inferCategoryWithReason,
   matchPhraseRewriteRule,
   normalizeAreaName,
@@ -262,17 +263,29 @@ const FindingRowCardComponent: React.FC<FindingRowCardProps> = ({
   const liveInferenceHint = useMemo(() => {
     if (!row.details.trim() && !row.area.trim()) return null;
     const ruleMatch = matchPhraseRewriteRule(row.area, row.details, dictionary);
-    const catMatch = inferCategoryWithReason(row.area, row.details, dictionary);
+    const expanded = row.details.trim()
+      ? expandComplianceNoteText(row.area, row.details, dictionary)
+      : { details: '', ruleHit: null };
+    const catMatch = inferCategoryWithReason(
+      row.area,
+      `${row.details} ${expanded.details}`,
+      dictionary,
+    );
 
+    const candidateRewriteText = expanded.details || ruleMatch?.rule.rewriteDetails || '';
     const suggestedRewrite =
-      ruleMatch &&
-      ruleMatch.rule.rewriteDetails.trim().toLowerCase() !== row.details.trim().toLowerCase()
-        ? ruleMatch
+      candidateRewriteText &&
+      candidateRewriteText.trim().toLowerCase() !== row.details.trim().toLowerCase()
+        ? {
+            details: candidateRewriteText,
+            defaultCategory:
+              expanded.ruleHit?.rule.defaultCategory || ruleMatch?.rule.defaultCategory,
+          }
         : null;
 
     const suggestedCat =
-      (ruleMatch?.rule.defaultCategory || catMatch.category) !== row.category.trim()
-        ? ruleMatch?.rule.defaultCategory || catMatch.category
+      (suggestedRewrite?.defaultCategory || catMatch.category) !== row.category.trim()
+        ? suggestedRewrite?.defaultCategory || catMatch.category
         : null;
 
     if (!suggestedRewrite && !suggestedCat && !catMatch.matchedKeyword) return null;
@@ -280,7 +293,10 @@ const FindingRowCardComponent: React.FC<FindingRowCardProps> = ({
     return {
       suggestedRewrite,
       suggestedCat,
-      matchedKeyword: ruleMatch?.matchedPattern || catMatch.matchedKeyword,
+      matchedKeyword:
+        expanded.ruleHit?.matchedPattern ||
+        ruleMatch?.matchedPattern ||
+        catMatch.matchedKeyword,
     };
   }, [row.area, row.details, row.category, dictionary]);
 
@@ -904,15 +920,15 @@ const FindingRowCardComponent: React.FC<FindingRowCardProps> = ({
                     type="button"
                     onClick={() =>
                       onChange({
-                        details: liveInferenceHint.suggestedRewrite!.rule.rewriteDetails,
+                        details: liveInferenceHint.suggestedRewrite!.details,
                         category:
-                          liveInferenceHint.suggestedRewrite!.rule.defaultCategory ||
+                          liveInferenceHint.suggestedRewrite!.defaultCategory ||
                           row.category,
                       })
                     }
                     className="font-semibold text-emerald-700 hover:underline dark:text-emerald-400"
                   >
-                    Chuẩn hóa: &quot;{liveInferenceHint.suggestedRewrite.rule.rewriteDetails}&quot;
+                    Chuẩn hóa: &quot;{liveInferenceHint.suggestedRewrite.details}&quot;
                   </button>
                 )}
                 {liveInferenceHint.suggestedCat && (

@@ -1,9 +1,10 @@
 import ExcelJS from 'exceljs';
 import JSZip from 'jszip';
 import { CHECKLIST_HEADER_NOTE, CHECKLIST_HEADER_TITLE } from '../data/checklistDefaults';
-import { getFactoryOption } from '../data/presets';
+import { getEffectiveReportLayoutMode, getFactoryOption } from '../data/presets';
 import { CroppedImage, InspectionReportDraft, ReportLayoutMode } from '../types/report';
 import { formatIsoToDdMmYyyy, formatIsoToSheetTabName } from './dateHelpers';
+import { buildDt2FieldWorkbook } from './dt2FieldExport';
 import { ensureExcelCompatibleDataUrl } from './imageHelpers';
 import { computeSectionMergeSpans, getSectionRowsForRender } from './mergeHelpers';
 import { getAreaBandColorStyle, getCategoryColorStyle } from './reportColors';
@@ -140,6 +141,29 @@ async function patchExcelBufferForMobileViewers(rawBuffer: ArrayBuffer): Promise
       },
     );
 
+    xml = xml.replace(
+      /<xdr:oneCellAnchor([^>]*)>([\s\S]*?)<\/xdr:oneCellAnchor>/g,
+      (_full, attrs: string, inner: string) => {
+        const extMatch = inner.match(/<xdr:ext\s+cx="(\d+)"\s+cy="(\d+)"\s*\/>/);
+        let patchedInner = inner;
+        if (extMatch) {
+          const cx = Math.max(EMU_PER_PX, Number(extMatch[1]));
+          const cy = Math.max(EMU_PER_PX, Number(extMatch[2]));
+          patchedInner = patchedInner.replace(
+            /<a:xfrm>\s*<a:off[^>]*\/>\s*<a:ext[^>]*\/>\s*<\/a:xfrm>/,
+            `<a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm>`,
+          );
+        }
+
+        patchedInner = patchedInner.replace(
+          /<a:extLst>\s*<a:ext uri="\{FF2B5EF4-FFF2-40B4-BE49-F238E27FC236\}">[\s\S]*?<\/a:ext>\s*<\/a:extLst>/g,
+          '',
+        );
+
+        return `<xdr:oneCellAnchor${attrs}>${patchedInner}</xdr:oneCellAnchor>`;
+      },
+    );
+
     zip.file(drawingPath, xml);
   }
 
@@ -252,7 +276,11 @@ async function placeImagesInCellF(
 }
 
 export async function buildInspectionWorkbook(draft: InspectionReportDraft): Promise<ArrayBuffer> {
-  const layoutMode: ReportLayoutMode = draft.reportLayoutMode === 'classic' ? 'classic' : 'ops';
+  const layoutMode: ReportLayoutMode = getEffectiveReportLayoutMode(draft);
+  if (layoutMode === 'dt2_field') {
+    return buildDt2FieldWorkbook(draft, patchExcelBufferForMobileViewers);
+  }
+
   const isOps = layoutMode === 'ops';
   const useGroupByArea = draft.groupByAreaInExport ?? isOps;
 

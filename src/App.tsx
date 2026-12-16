@@ -68,7 +68,10 @@ import {
   createInitialDraft,
   FACTORY_OPTIONS,
   getAreaPresetsForFactory,
+  getDefaultReportLayoutModeForFactory,
+  getEffectiveReportLayoutMode,
   getFactoryOption,
+  REPORT_LAYOUT_OPTIONS,
 } from './data/presets';
 import { ComplianceDictionary } from './types/dictionary';
 import {
@@ -77,6 +80,7 @@ import {
   CroppedImage,
   FindingRow,
   InspectionReportDraft,
+  ReportLayoutMode,
   ReportSection,
   StagingPhoto,
   TourPendingComposer,
@@ -704,31 +708,51 @@ export default function App() {
   }, [collectRemovedDriveIds, driveSync, pushUndo, flushDraftNow, showToast]);
 
   const handleBulkImportRows = useCallback(
-    (targetSectionId: string, rows: FindingRow[], replaceExisting: boolean) => {
-      if (rows.length === 0) return;
+    (
+      targetSectionId: string,
+      rows: FindingRow[],
+      replaceExisting: boolean,
+      checklistItems: ChecklistItem[] = [],
+    ) => {
+      if (rows.length === 0 && checklistItems.length === 0) return;
       setDraft((prev) => {
-        const hasTarget = prev.sections.some((s) => s.id === targetSectionId);
-        const next: InspectionReportDraft = !hasTarget
-          ? {
-              ...prev,
-              sections: [
+        let nextSections = prev.sections;
+        if (rows.length > 0) {
+          const hasTarget = prev.sections.some((s) => s.id === targetSectionId);
+          nextSections = !hasTarget
+            ? [
                 ...prev.sections,
                 { id: createId('sec'), title: 'LỖI MỚI', rows },
-              ],
-            }
-          : {
-              ...prev,
-              sections: prev.sections.map((s) =>
+              ]
+            : prev.sections.map((s) =>
                 s.id === targetSectionId
                   ? { ...s, rows: replaceExisting ? rows : [...s.rows, ...rows] }
                   : s,
-              ),
-            };
+              );
+        }
+        const nextChecklist =
+          checklistItems.length > 0
+            ? [...checklistItems, ...prev.checklist]
+            : prev.checklist;
+
+        const next: InspectionReportDraft = {
+          ...prev,
+          sections: nextSections,
+          checklist: nextChecklist,
+        };
         flushDraftNow(next);
         return next;
       });
-      setSelectedRowId(rows[0].id);
-      showToast(`Đã tạo ${rows.length} dòng lỗi từ ghi chú và ảnh`);
+      if (rows.length > 0) {
+        setSelectedRowId(rows[0].id);
+      }
+      if (rows.length > 0 && checklistItems.length > 0) {
+        showToast(`Đã tạo ${rows.length} dòng lỗi và ${checklistItems.length} mục Checklist (@)`);
+      } else if (checklistItems.length > 0) {
+        showToast(`Đã thêm ${checklistItems.length} mục vào Checklist (@)`);
+      } else {
+        showToast(`Đã tạo ${rows.length} dòng lỗi từ ghi chú và ảnh`);
+      }
     },
     [showToast, flushDraftNow],
   );
@@ -1783,7 +1807,7 @@ export default function App() {
   };
 
   const performCopyHtml = useCallback(
-    async (sheet: 'sheet1' | 'sheet2' = 'sheet1') => {
+    async (sheet: 'sheet1' | 'sheet2' | 'sheet3' = 'sheet1') => {
       setIsCopyingClipboard(true);
       try {
         await copyReportHtmlToClipboard(draft, sheet);
@@ -1802,16 +1826,19 @@ export default function App() {
   );
 
   const handleCopyHtml = useCallback(
-    (sheet: 'sheet1' | 'sheet2' = 'sheet1') => {
-      if (sheet === 'sheet2') {
-        void performCopyHtml('sheet2');
+    (sheet: 'sheet1' | 'sheet2' | 'sheet3' = 'sheet1') => {
+      const effectiveMode = getEffectiveReportLayoutMode(draft);
+      const isChecklistSheet =
+        effectiveMode === 'dt2_field' ? sheet === 'sheet3' : sheet === 'sheet2';
+      if (isChecklistSheet) {
+        void performCopyHtml(sheet);
         return;
       }
       runWithCompletenessCheck('copy bảng vào Email', () => {
-        void performCopyHtml('sheet1');
+        void performCopyHtml(sheet);
       });
     },
-    [runWithCompletenessCheck, performCopyHtml],
+    [draft, runWithCompletenessCheck, performCopyHtml],
   );
 
   const handleToggleSmartRowSizing = useCallback(() => {
@@ -1831,26 +1858,27 @@ export default function App() {
     });
   }, [flushDraftNow, showToast]);
 
-  const handleToggleReportLayoutMode = useCallback(() => {
-    setDraft((prev) => {
-      const nextMode = prev.reportLayoutMode === 'classic' ? 'ops' : 'classic';
-      const nextDraft: InspectionReportDraft = {
-        ...prev,
-        reportLayoutMode: nextMode,
-      };
-      flushDraftNow(nextDraft);
-      showToast(
-        nextMode === 'ops'
-          ? 'Đã bật Bố cục Vận hành (Căn giữa chữ · Phân màu Khu vực · Ảnh lớn hơn)'
-          : 'Đã chuyển về Bố cục Chuẩn cũ',
-      );
-      return nextDraft;
-    });
-  }, [flushDraftNow, showToast]);
+  const handleSelectReportLayoutMode = useCallback(
+    (nextMode: ReportLayoutMode) => {
+      setDraft((prev) => {
+        const nextDraft: InspectionReportDraft = {
+          ...prev,
+          reportLayoutMode: nextMode,
+        };
+        flushDraftNow(nextDraft);
+        const label =
+          REPORT_LAYOUT_OPTIONS.find((opt) => opt.id === nextMode)?.label ?? nextMode;
+        showToast(`Đã chuyển mẫu báo cáo sang: ${label}`);
+        return nextDraft;
+      });
+    },
+    [flushDraftNow, showToast],
+  );
 
   const handleToggleGroupByAreaInExport = useCallback(() => {
     setDraft((prev) => {
-      const currentEffective = prev.groupByAreaInExport ?? prev.reportLayoutMode !== 'classic';
+      const currentEffective =
+        prev.groupByAreaInExport ?? getEffectiveReportLayoutMode(prev) !== 'classic';
       const nextVal = !currentEffective;
       const nextDraft: InspectionReportDraft = {
         ...prev,
@@ -2324,8 +2352,19 @@ export default function App() {
                   id="factory-selector"
                   value={selectedFactory.id}
                   onChange={(e) => {
+                    const nextFactoryId = e.target.value;
+                    const defaultMode = getDefaultReportLayoutModeForFactory(nextFactoryId);
                     setAreaFilter('__all__');
-                    setDraft((prev) => ({ ...prev, factoryId: e.target.value }));
+                    setDraft((prev) => ({
+                      ...prev,
+                      factoryId: nextFactoryId,
+                      reportLayoutMode: defaultMode,
+                    }));
+                    if (nextFactoryId === 'KL_B') {
+                      showToast(
+                        'Đã chọn Đức Thành 2 (KL) (B) — dùng Mẫu In A4 Ảnh lớn (Đen-Trắng)',
+                      );
+                    }
                   }}
                   className="min-w-0 flex-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm font-medium text-slate-900 focus:border-slate-900 focus:outline-none sm:flex-none sm:py-1 sm:text-xs dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:border-slate-400"
                 >
@@ -2433,32 +2472,43 @@ export default function App() {
                             </div>
                           </div>
                         </label>
-                        <label
-                          className="flex cursor-pointer items-start gap-2.5 border-t border-slate-100 px-3 py-2 hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-800"
-                          title="Căn giữa chữ, tô màu phân biệt Phân loại & Khu vực, mở rộng cột Hình ảnh và tối ưu khoảng trống cho đội Vận hành"
-                        >
-                          <input
-                            type="checkbox"
-                            checked={draft.reportLayoutMode !== 'classic'}
-                            onChange={handleToggleReportLayoutMode}
-                            className="mt-0.5 rounded accent-sky-600 dark:accent-sky-400"
-                          />
-                          <div>
-                            <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                              Bố cục Vận hành (Phân màu · Ảnh lớn)
-                            </div>
-                            <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                              Căn giữa, tô màu cụm Khu vực &amp; phóng to ảnh
-                            </div>
+                        <div className="border-t border-slate-100 px-3 py-2 dark:border-slate-800">
+                          <label
+                            htmlFor="settings-report-layout"
+                            className="block text-xs font-semibold text-slate-900 dark:text-slate-100"
+                          >
+                            Mẫu xuất Excel &amp; Xem trước
+                          </label>
+                          <select
+                            id="settings-report-layout"
+                            value={getEffectiveReportLayoutMode(draft)}
+                            onChange={(e) =>
+                              handleSelectReportLayoutMode(e.target.value as ReportLayoutMode)
+                            }
+                            className="mt-1.5 w-full rounded border border-slate-300 bg-white px-2 py-1.5 text-xs font-medium text-slate-900 focus:border-slate-900 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                          >
+                            {REPORT_LAYOUT_OPTIONS.map((opt) => (
+                              <option key={opt.id} value={opt.id}>
+                                {opt.label}
+                              </option>
+                            ))}
+                          </select>
+                          <div className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                            {REPORT_LAYOUT_OPTIONS.find(
+                              (opt) => opt.id === getEffectiveReportLayoutMode(draft),
+                            )?.description ?? ''}
                           </div>
-                        </label>
+                        </div>
                         <label
                           className="flex cursor-pointer items-start gap-2.5 border-t border-slate-100 px-3 py-2 hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-800"
                           title="Tự động xếp các lỗi cùng Khu vực đứng cạnh nhau để gộp ô & tô màu theo từng cụm khu vực khi Xem trước và xuất Excel"
                         >
                           <input
                             type="checkbox"
-                            checked={draft.groupByAreaInExport ?? draft.reportLayoutMode !== 'classic'}
+                            checked={
+                              draft.groupByAreaInExport ??
+                              getEffectiveReportLayoutMode(draft) !== 'classic'
+                            }
                             onChange={handleToggleGroupByAreaInExport}
                             className="mt-0.5 rounded accent-violet-600 dark:accent-violet-400"
                           />
@@ -2467,7 +2517,7 @@ export default function App() {
                               Tự gom cùng Khu vực khi xuất
                             </div>
                             <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                              Xếp lỗi chung Khu vực cạnh nhau để gộp ô
+                              Xếp lỗi chung Khu vực cạnh nhau
                             </div>
                           </div>
                         </label>
@@ -3332,7 +3382,7 @@ export default function App() {
             isCopyingClipboard={isCopyingClipboard}
             onCopyHtml={(sheet) => handleCopyHtml(sheet)}
             onToggleSmartRowSizing={handleToggleSmartRowSizing}
-            onToggleReportLayoutMode={handleToggleReportLayoutMode}
+            onSelectReportLayoutMode={handleSelectReportLayoutMode}
             onToggleGroupByAreaInExport={handleToggleGroupByAreaInExport}
           />
         )}

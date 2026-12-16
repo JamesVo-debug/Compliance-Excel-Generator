@@ -59,7 +59,7 @@ export interface TourPendingComposer {
   updatedAt: number;
 }
 
-export type ReportLayoutMode = 'ops' | 'classic';
+export type ReportLayoutMode = 'ops' | 'classic' | 'dt2_field';
 
 export interface InspectionReportDraft {
   version: 1;

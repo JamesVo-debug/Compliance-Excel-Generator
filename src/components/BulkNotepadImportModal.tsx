@@ -6,9 +6,11 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  ClipboardCheck,
   FileText,
   ImagePlus,
   Layers,
+  MapPin,
   RotateCcw,
   Trash2,
   Upload,
@@ -23,6 +25,8 @@ import { ReportSection, StagingPhoto } from '../types/report';
 import { PhotoSortMode, processImageBatch, sortStagingPhotos } from '../utils/imageHelpers';
 import {
   buildGroupedFindingPreviews,
+  computeEntryPhotoSlotMap,
+  materializeChecklistItemsFromEntries,
   materializeFindingsFromEntries,
   normalizeAreaName,
   ParsedNotepadEntry,
@@ -42,6 +46,7 @@ interface BulkNotepadImportModalProps {
     targetSectionId: string,
     rows: Awaited<ReturnType<typeof materializeFindingsFromEntries>>,
     replaceExisting: boolean,
+    checklistItems?: ReturnType<typeof materializeChecklistItemsFromEntries>,
   ) => void;
   onClose: () => void;
 }
@@ -62,6 +67,7 @@ export const BulkNotepadImportModal: React.FC<BulkNotepadImportModalProps> = ({
   const [stripLeadingNumbers, setStripLeadingNumbers] = useState(true);
   const [rewriteToFormal, setRewriteToFormal] = useState(true);
   const [mergeDuplicates, setMergeDuplicates] = useState(true);
+  const [checklistConsumesPhoto, setChecklistConsumesPhoto] = useState(false);
   const [replaceExisting, setReplaceExisting] = useState(false);
   const [targetSectionId, setTargetSectionId] = useState<string>(sections[0]?.id ?? '');
   const [entries, setEntries] = useState<ParsedNotepadEntry[]>([]);
@@ -109,15 +115,47 @@ export const BulkNotepadImportModal: React.FC<BulkNotepadImportModalProps> = ({
     );
   }, [rawText, stripLeadingNumbers, rewriteToFormal, dictionary, factoryId]);
 
-  const activeEntries = useMemo(() => entries.filter((e) => !e.skip), [entries]);
-  const skippedEntries = useMemo(() => entries.filter((e) => e.skip), [entries]);
-
-  const groupedPreviews = useMemo(
-    () => buildGroupedFindingPreviews(entries, mergeDuplicates),
-    [entries, mergeDuplicates],
+  const photoSlotMap = useMemo(
+    () => computeEntryPhotoSlotMap(entries, checklistConsumesPhoto),
+    [entries, checklistConsumesPhoto],
   );
 
-  const consolidatedCount = activeEntries.length - groupedPreviews.length;
+  const areaHeaderCount = useMemo(
+    () => entries.filter((e) => e.isAreaHeader).length,
+    [entries],
+  );
+  const activeEntries = useMemo(() => entries.filter((e) => !e.skip), [entries]);
+  const visibleTableEntries = useMemo(
+    () => entries.filter((e) => !e.skip || e.isAreaHeader),
+    [entries],
+  );
+  const findingEntriesCount = useMemo(
+    () => activeEntries.filter((e) => e.targetType !== 'checklist').length,
+    [activeEntries],
+  );
+  const checklistEntriesCount = useMemo(
+    () => activeEntries.filter((e) => e.targetType === 'checklist').length,
+    [activeEntries],
+  );
+  const skippedEntries = useMemo(
+    () => entries.filter((e) => e.skip && !e.isAreaHeader),
+    [entries],
+  );
+
+  const groupedPreviews = useMemo(
+    () => buildGroupedFindingPreviews(entries, mergeDuplicates, checklistConsumesPhoto),
+    [entries, mergeDuplicates, checklistConsumesPhoto],
+  );
+
+  const consolidatedCount = findingEntriesCount - groupedPreviews.length;
+
+  const photoConsumingCount = useMemo(() => {
+    let count = 0;
+    photoSlotMap.forEach((slot) => {
+      if (slot !== null) count += 1;
+    });
+    return count;
+  }, [photoSlotMap]);
 
   const nonNullPhotosCount = useMemo(
     () => localPhotos.filter((p): p is StagingPhoto => Boolean(p)).length,
@@ -234,20 +272,27 @@ export const BulkNotepadImportModal: React.FC<BulkNotepadImportModalProps> = ({
   };
 
   const handleConfirmImport = async () => {
-    if (groupedPreviews.length === 0) return;
+    if (groupedPreviews.length === 0 && checklistEntriesCount === 0) return;
     setIsApplying(true);
     try {
       const rows = await materializeFindingsFromEntries(
         entries,
         localPhotos,
         mergeDuplicates,
+        checklistConsumesPhoto,
       );
+      const checklistItems = materializeChecklistItemsFromEntries(entries);
       if (onSyncStagingPhotosOrder) {
         onSyncStagingPhotosOrder(
           localPhotos.filter((p): p is StagingPhoto => Boolean(p)),
         );
       }
-      onImportRows(targetSectionId || sections[0]?.id || '', rows, replaceExisting);
+      onImportRows(
+        targetSectionId || sections[0]?.id || '',
+        rows,
+        replaceExisting,
+        checklistItems,
+      );
       onClose();
     } finally {
       setIsApplying(false);
@@ -410,6 +455,15 @@ export const BulkNotepadImportModal: React.FC<BulkNotepadImportModalProps> = ({
                 />
                 <span>Tự bỏ số thứ tự đầu dòng (1., 2., ...)</span>
               </label>
+              <label className="flex cursor-pointer items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={!checklistConsumesPhoto}
+                  onChange={(e) => setChecklistConsumesPhoto(!e.target.checked)}
+                  className="rounded accent-slate-900 dark:accent-slate-100"
+                />
+                <span>Dòng &quot;@&quot; đưa vào Checklist (không chiếm lượt ảnh)</span>
+              </label>
               <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                 <div className="flex items-center gap-1.5">
                   <span className="text-slate-500 dark:text-slate-400">Vào mục:</span>
@@ -443,12 +497,26 @@ export const BulkNotepadImportModal: React.FC<BulkNotepadImportModalProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white px-3 py-2 text-xs sm:px-5 dark:border-slate-800 dark:bg-slate-900">
           <div className="font-mono-tabular flex flex-wrap items-center gap-2 text-slate-600 dark:text-slate-300">
             <span>
-              Tổng: <strong className="text-slate-900 dark:text-slate-100">{entries.length}</strong> dòng
+              Lỗi báo cáo: <strong className="text-emerald-700 dark:text-emerald-400">{findingEntriesCount}</strong>
             </span>
-            <span aria-hidden="true">·</span>
-            <span>
-              Hợp lệ: <strong className="text-emerald-700 dark:text-emerald-400">{activeEntries.length}</strong>
-            </span>
+            {checklistEntriesCount > 0 && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="inline-flex items-center gap-1 text-amber-700 dark:text-amber-400">
+                  <ClipboardCheck className="h-3.5 w-3.5" />
+                  Checklist (@): <strong>{checklistEntriesCount}</strong>
+                </span>
+              </>
+            )}
+            {areaHeaderCount > 0 && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="inline-flex items-center gap-1 text-slate-500 dark:text-slate-400">
+                  <MapPin className="h-3.5 w-3.5" />
+                  Nhóm (Khu vực): <strong>{areaHeaderCount}</strong>
+                </span>
+              </>
+            )}
             <span aria-hidden="true">·</span>
             <span>
               Đã bỏ (&quot;bỏ&quot;): <strong className="text-slate-600 dark:text-slate-300">{skippedEntries.length}</strong>
@@ -507,9 +575,9 @@ export const BulkNotepadImportModal: React.FC<BulkNotepadImportModalProps> = ({
                 Xem ảnh đã bỏ qua ({skippedEntries.length})
               </button>
             )}
-            {entries.length > 0 && entries.length !== nonNullPhotosCount && (
+            {photoConsumingCount > 0 && photoConsumingCount !== nonNullPhotosCount && (
               <span className="text-xs font-medium text-amber-700 dark:text-amber-400">
-                Ghi chú ({entries.length}) ≠ Số ảnh ({nonNullPhotosCount}) — dùng &quot;+ Chèn trống&quot; ở dòng bị thiếu ảnh để căn thẳng hàng
+                Dòng ghép ảnh ({photoConsumingCount}) ≠ Số ảnh ({nonNullPhotosCount}) — dùng &quot;+ Chèn trống&quot; để căn thẳng hàng
               </span>
             )}
           </div>
@@ -532,7 +600,8 @@ export const BulkNotepadImportModal: React.FC<BulkNotepadImportModalProps> = ({
             </div>
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4">
               {skippedEntries.map((entry) => {
-                const photo = localPhotos[entry.index];
+                const photoIdx = photoSlotMap.get(entry.index) ?? null;
+                const photo = photoIdx !== null ? localPhotos[photoIdx] : null;
                 return (
                   <div
                     key={entry.index}
@@ -602,45 +671,108 @@ export const BulkNotepadImportModal: React.FC<BulkNotepadImportModalProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                {activeEntries.map((entry) => {
-                  const photo = localPhotos[entry.index];
+                {visibleTableEntries.map((entry) => {
+                  if (entry.isAreaHeader) {
+                    return (
+                      <tr
+                        key={entry.index}
+                        className="bg-slate-100/80 dark:bg-slate-800/60"
+                      >
+                        <td
+                          colSpan={6}
+                          className="px-3 py-1.5 text-[11px] font-semibold text-slate-700 dark:text-slate-200"
+                        >
+                          <div className="flex items-center gap-2">
+                            <MapPin className="h-3.5 w-3.5 shrink-0 text-slate-500 dark:text-slate-400" />
+                            <span>Khu vực: {entry.area}</span>
+                            <span className="font-normal text-slate-400 dark:text-slate-500">
+                              (từ tiêu đề {entry.rawLine.trim()} · không chiếm lượt ảnh)
+                            </span>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  }
+
+                  const photoIdx = photoSlotMap.get(entry.index) ?? null;
+                  const photo = photoIdx !== null ? localPhotos[photoIdx] : null;
+                  const isChecklist = entry.targetType === 'checklist';
+
                   return (
-                    <tr key={entry.index} className="align-top hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                    <tr
+                      key={entry.index}
+                      className={`align-top transition-colors ${
+                        isChecklist
+                          ? 'bg-amber-50/50 hover:bg-amber-50/80 dark:bg-amber-950/20 dark:hover:bg-amber-950/35'
+                          : 'hover:bg-slate-50/70 dark:hover:bg-slate-800/40'
+                      }`}
+                    >
                       <td className="font-mono-tabular px-2.5 py-2 text-center text-slate-500 dark:text-slate-400">
-                        {entry.index + 1}
+                        <div>{entry.index + 1}</div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleUpdateEntry(entry.index, {
+                              targetType: isChecklist ? 'finding' : 'checklist',
+                            })
+                          }
+                          title={
+                            isChecklist
+                              ? 'Đang chuyển vào Checklist (@) — bấm để chuyển thành Lỗi báo cáo'
+                              : 'Đang ở Lỗi báo cáo — bấm để chuyển vào Checklist'
+                          }
+                          className={`mt-1 inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] font-semibold transition-colors ${
+                            isChecklist
+                              ? 'bg-amber-200/80 text-amber-900 hover:bg-amber-300 dark:bg-amber-900/70 dark:text-amber-200'
+                              : 'bg-slate-200/70 text-slate-700 hover:bg-slate-300 dark:bg-slate-800 dark:text-slate-300'
+                          }`}
+                        >
+                          {isChecklist ? '@ Check' : 'Lỗi'}
+                        </button>
                       </td>
                       <td
                         onDragOver={(e) => {
-                          if (e.dataTransfer.types.includes('application/x-bulk-photo-index')) {
+                          if (
+                            photoIdx !== null &&
+                            e.dataTransfer.types.includes('application/x-bulk-photo-index')
+                          ) {
                             e.preventDefault();
-                            setDragOverPhotoIdx(entry.index);
+                            setDragOverPhotoIdx(photoIdx);
                           }
                         }}
                         onDragLeave={() =>
-                          setDragOverPhotoIdx((cur) => (cur === entry.index ? null : cur))
+                          setDragOverPhotoIdx((cur) => (cur === photoIdx ? null : cur))
                         }
                         onDrop={(e) => {
+                          if (photoIdx === null) return;
                           const raw = e.dataTransfer.getData('application/x-bulk-photo-index');
                           setDragOverPhotoIdx(null);
                           if (!raw) return;
                           e.preventDefault();
                           const fromIdx = Number(raw);
                           if (!Number.isNaN(fromIdx)) {
-                            handleReorderLocalPhoto(fromIdx, entry.index, dragReorderMode);
+                            handleReorderLocalPhoto(fromIdx, photoIdx, dragReorderMode);
                           }
                         }}
                         className={`px-2.5 py-1.5 transition-colors ${
-                          dragOverPhotoIdx === entry.index ? 'bg-slate-200/70 dark:bg-slate-700/60' : ''
+                          photoIdx !== null && dragOverPhotoIdx === photoIdx
+                            ? 'bg-slate-200/70 dark:bg-slate-700/60'
+                            : ''
                         }`}
                       >
-                        {photo ? (
+                        {photoIdx === null ? (
+                          <div className="flex items-center gap-1 text-[11px] font-medium text-amber-700 dark:text-amber-300">
+                            <ClipboardCheck className="h-3.5 w-3.5 shrink-0" />
+                            <span>Vào Checklist (không ghép ảnh)</span>
+                          </div>
+                        ) : photo ? (
                           <div
                             draggable
                             onDragStart={(e) => {
                               e.dataTransfer.effectAllowed = 'move';
                               e.dataTransfer.setData(
                                 'application/x-bulk-photo-index',
-                                String(entry.index),
+                                String(photoIdx),
                               );
                             }}
                             className="flex cursor-grab items-center gap-2 active:cursor-grabbing"
@@ -657,13 +789,13 @@ export const BulkNotepadImportModal: React.FC<BulkNotepadImportModalProps> = ({
                                 className="truncate text-[11px] font-medium text-slate-700 dark:text-slate-200"
                                 title={photo.name}
                               >
-                                {photo.name}
+                                #{photoIdx + 1} · {photo.name}
                               </p>
                               <div className="mt-0.5 flex flex-wrap items-center gap-1">
                                 <button
                                   type="button"
-                                  disabled={entry.index === 0}
-                                  onClick={() => handleMoveLocalPhoto(entry.index, -1)}
+                                  disabled={photoIdx === 0}
+                                  onClick={() => handleMoveLocalPhoto(photoIdx, -1)}
                                   className="rounded p-0.5 text-slate-400 hover:bg-slate-200 hover:text-slate-700 disabled:opacity-30 dark:hover:bg-slate-700 dark:hover:text-slate-200"
                                   title="Đẩy ảnh lên 1 vị trí"
                                 >
@@ -671,8 +803,8 @@ export const BulkNotepadImportModal: React.FC<BulkNotepadImportModalProps> = ({
                                 </button>
                                 <button
                                   type="button"
-                                  disabled={entry.index >= localPhotos.length - 1}
-                                  onClick={() => handleMoveLocalPhoto(entry.index, 1)}
+                                  disabled={photoIdx >= localPhotos.length - 1}
+                                  onClick={() => handleMoveLocalPhoto(photoIdx, 1)}
                                   className="rounded p-0.5 text-slate-400 hover:bg-slate-200 hover:text-slate-700 disabled:opacity-30 dark:hover:bg-slate-700 dark:hover:text-slate-200"
                                   title="Đẩy ảnh xuống 1 vị trí"
                                 >
@@ -680,7 +812,7 @@ export const BulkNotepadImportModal: React.FC<BulkNotepadImportModalProps> = ({
                                 </button>
                                 <button
                                   type="button"
-                                  onClick={() => handleInsertBlankPhotoSlot(entry.index)}
+                                  onClick={() => handleInsertBlankPhotoSlot(photoIdx)}
                                   className="rounded border border-slate-200 bg-slate-50 px-1 py-0.5 text-[10px] font-medium text-slate-600 hover:bg-slate-200 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
                                   title="Chèn ô trống tại dòng này và đẩy ảnh từ đây xuống 1 dòng"
                                 >
@@ -688,7 +820,7 @@ export const BulkNotepadImportModal: React.FC<BulkNotepadImportModalProps> = ({
                                 </button>
                                 <button
                                   type="button"
-                                  onClick={() => handleRemovePhotoSlotAt(entry.index)}
+                                  onClick={() => handleRemovePhotoSlotAt(photoIdx)}
                                   className="rounded border border-slate-200 bg-slate-50 px-1 py-0.5 text-[10px] font-medium text-red-600 hover:bg-red-50 dark:border-slate-700 dark:bg-slate-800 dark:text-red-400 dark:hover:bg-red-950/50"
                                   title="Bỏ ảnh này và kéo ảnh phía dưới lên 1 dòng"
                                 >
@@ -702,10 +834,10 @@ export const BulkNotepadImportModal: React.FC<BulkNotepadImportModalProps> = ({
                             <span className="text-[11px] italic text-slate-400 dark:text-slate-500">
                               (Không có ảnh)
                             </span>
-                            {entry.index < localPhotos.length && (
+                            {photoIdx < localPhotos.length && (
                               <button
                                 type="button"
-                                onClick={() => handleRemovePhotoSlotAt(entry.index)}
+                                onClick={() => handleRemovePhotoSlotAt(photoIdx)}
                                 className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 hover:bg-slate-200 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
                                 title="Xóa ô trống này để kéo ảnh bên dưới lên"
                               >
@@ -816,7 +948,7 @@ export const BulkNotepadImportModal: React.FC<BulkNotepadImportModalProps> = ({
         {/* Footer Actions */}
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2.5 border-t border-slate-200 bg-slate-50 px-3.5 py-2.5 sm:px-5 sm:py-3 dark:border-slate-800 dark:bg-slate-950/60">
           <span className="text-[11px] text-slate-500 sm:text-xs dark:text-slate-400">
-            Sau khi tạo, bạn có thể bấm biểu tượng Cắt trên từng ảnh để khoanh đỏ chi tiết lỗi.
+            Dòng có tiền tố <code className="font-mono-tabular font-semibold">@</code> sẽ vào Checklist; sau khi tạo lỗi bạn có thể bấm Cắt trên từng ảnh để khoanh đỏ.
           </span>
           <div className="flex w-full items-center gap-2 sm:w-auto">
             <button
@@ -828,14 +960,18 @@ export const BulkNotepadImportModal: React.FC<BulkNotepadImportModalProps> = ({
             </button>
             <button
               type="button"
-              disabled={groupedPreviews.length === 0 || isApplying}
+              disabled={(groupedPreviews.length === 0 && checklistEntriesCount === 0) || isApplying}
               onClick={() => void handleConfirmImport()}
               className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-md bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50 sm:flex-initial dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
             >
               <Check className="h-3.5 w-3.5" />
               {isApplying
                 ? 'Đang xử lý ảnh...'
-                : `Tạo ${groupedPreviews.length} dòng lỗi vào biên bản`}
+                : groupedPreviews.length > 0 && checklistEntriesCount > 0
+                  ? `Tạo ${groupedPreviews.length} lỗi & ${checklistEntriesCount} Checklist`
+                  : checklistEntriesCount > 0
+                    ? `Thêm ${checklistEntriesCount} mục vào Checklist`
+                    : `Tạo ${groupedPreviews.length} dòng lỗi vào biên bản`}
             </button>
           </div>
         </div>

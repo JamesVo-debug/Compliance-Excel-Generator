@@ -28,6 +28,75 @@ function normalizeVocabulary(dict: ComplianceDictionary): ComplianceDictionary {
   };
 }
 
+function mergeBuiltInDictionaryDefaults(dict: ComplianceDictionary): ComplianceDictionary {
+  const mergeUniqueStrings = (existing: string[], defaults: string[]) => {
+    const seen = new Set(existing.map((s) => s.trim().toLowerCase()));
+    const merged = [...existing];
+    for (const item of defaults) {
+      if (!seen.has(item.trim().toLowerCase())) {
+        merged.push(item);
+        seen.add(item.trim().toLowerCase());
+      }
+    }
+    return merged;
+  };
+
+  const categoryRules = [...dict.categoryRules];
+  for (const defRule of DEFAULT_COMPLIANCE_DICTIONARY.categoryRules) {
+    const existingIdx = categoryRules.findIndex((r) => r.id === defRule.id);
+    if (existingIdx === -1) {
+      categoryRules.push(JSON.parse(JSON.stringify(defRule)) as typeof defRule);
+    } else {
+      const existingRule = categoryRules[existingIdx];
+      categoryRules[existingIdx] = {
+        ...existingRule,
+        keywords: mergeUniqueStrings(existingRule.keywords, defRule.keywords),
+        excludeKeywords:
+          defRule.excludeKeywords || existingRule.excludeKeywords
+            ? mergeUniqueStrings(
+                existingRule.excludeKeywords ?? [],
+                defRule.excludeKeywords ?? [],
+              )
+            : undefined,
+      };
+    }
+  }
+
+  const areaAliases = [...dict.areaAliases];
+  for (const defAlias of DEFAULT_COMPLIANCE_DICTIONARY.areaAliases) {
+    const existingIdx = areaAliases.findIndex((a) => a.id === defAlias.id);
+    if (existingIdx === -1) {
+      areaAliases.push(JSON.parse(JSON.stringify(defAlias)) as typeof defAlias);
+    } else {
+      areaAliases[existingIdx] = {
+        ...areaAliases[existingIdx],
+        aliases: mergeUniqueStrings(areaAliases[existingIdx].aliases, defAlias.aliases),
+      };
+    }
+  }
+
+  const existingRuleIds = new Set(dict.phraseRules.map((r) => r.id));
+  const phraseRules = [...dict.phraseRules];
+  for (const defPhrase of DEFAULT_COMPLIANCE_DICTIONARY.phraseRules) {
+    if (!existingRuleIds.has(defPhrase.id)) {
+      phraseRules.push(JSON.parse(JSON.stringify(defPhrase)) as typeof defPhrase);
+    }
+  }
+
+  return {
+    ...dict,
+    categories: mergeUniqueStrings(dict.categories, DEFAULT_COMPLIANCE_DICTIONARY.categories),
+    areas: mergeUniqueStrings(dict.areas, DEFAULT_COMPLIANCE_DICTIONARY.areas),
+    categoryRules,
+    areaAliases,
+    phraseRules,
+    detailTemplates: mergeUniqueStrings(
+      dict.detailTemplates,
+      DEFAULT_COMPLIANCE_DICTIONARY.detailTemplates,
+    ),
+  };
+}
+
 export function loadDictionaryFromStorage(): ComplianceDictionary {
   try {
     const raw = localStorage.getItem(DICT_STORAGE_KEY);
@@ -36,7 +105,7 @@ export function loadDictionaryFromStorage(): ComplianceDictionary {
     if (!validateDictionary(parsed)) {
       return cloneDefaultDictionary();
     }
-    return normalizeVocabulary(parsed);
+    return mergeBuiltInDictionaryDefaults(normalizeVocabulary(parsed));
   } catch {
     return cloneDefaultDictionary();
   }

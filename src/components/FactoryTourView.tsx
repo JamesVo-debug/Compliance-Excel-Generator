@@ -45,8 +45,8 @@ import {
   saveImagesBatchToAlbum,
 } from '../utils/imageHelpers';
 import {
+  expandComplianceNoteText,
   inferCategoryWithReason,
-  matchPhraseRewriteRule,
   normalizeAreaName,
 } from '../utils/notepadParser';
 import { getZoneToneStyleSet } from '../utils/reportColors';
@@ -504,8 +504,10 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
   const liveRewritePreview = useMemo(() => {
     const clean = activeDetails.trim();
     if (!clean || !composer.autoRewrite || editingRow) return null;
-    const ruleHit = matchPhraseRewriteRule(activeArea, clean, dictionary);
-    return ruleHit ? ruleHit.rule.rewriteDetails : null;
+    const expanded = expandComplianceNoteText(activeArea, clean, dictionary);
+    if (!expanded.details) return null;
+    if (expanded.ruleHit) return expanded.details;
+    return expanded.details.toLowerCase() !== clean.toLowerCase() ? expanded.details : null;
   }, [activeArea, activeDetails, composer.autoRewrite, editingRow, dictionary]);
 
   const handleCaptureFiles = async (
@@ -616,12 +618,12 @@ export const FactoryTourView: React.FC<FactoryTourViewProps> = ({
     let finalCategory = composer.category.trim();
 
     if (composer.autoRewrite && finalDetails) {
-      const ruleHit = matchPhraseRewriteRule(normalizedArea, finalDetails, dictionary);
-      if (ruleHit) {
-        finalDetails = ruleHit.rule.rewriteDetails;
-        if (!finalCategory && ruleHit.rule.defaultCategory) {
-          finalCategory = ruleHit.rule.defaultCategory;
-        }
+      const expanded = expandComplianceNoteText(normalizedArea, finalDetails, dictionary);
+      if (expanded.details) {
+        finalDetails = expanded.details;
+      }
+      if (!finalCategory && expanded.ruleHit?.rule.defaultCategory) {
+        finalCategory = expanded.ruleHit.rule.defaultCategory;
       }
     }
 

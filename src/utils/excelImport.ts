@@ -206,8 +206,8 @@ export async function parseFindingsFromExcelBuffer(
       if (text.includes('phân loại')) foundCatCol = colNumber;
       else if (text.includes('khu vực')) foundAreaCol = colNumber;
       else if (text.includes('chi tiết')) foundDetailsCol = colNumber;
-      else if (text.includes('người thực hiện')) foundOwnerCol = colNumber;
-      else if (text.includes('ngày hoàn thành')) foundDueCol = colNumber;
+      else if (text.includes('người thực hiện') || text.includes('phụ trách')) foundOwnerCol = colNumber;
+      else if (text.includes('ngày hoàn thành') || text.includes('hạn ht')) foundDueCol = colNumber;
       else if (text.includes('ghi chú')) foundNotesCol = colNumber;
     });
 
@@ -265,11 +265,41 @@ export async function parseFindingsFromExcelBuffer(
     imagesByRow.set(excelRow, list);
   }
 
+  // Fallback for DT2 Visual Field Print workbooks where images live on Sheet "Ảnh hiện trường"
+  const dt2PhotoSheet = wb.worksheets.find((sheet) =>
+    sheet.name.toLowerCase().includes('ảnh hiện trường'),
+  );
+  const dt2ImagesByCardIdx = new Map<
+    number,
+    { sortY: number; sortX: number; buffer: ArrayBuffer | Uint8Array; ext?: string }[]
+  >();
+  if (dt2PhotoSheet && imagesByRow.size === 0) {
+    for (const imgRef of dt2PhotoSheet.getImages()) {
+      const tl = imgRef.range?.tl as
+        | { nativeRow?: number; row?: number; nativeCol?: number; col?: number; nativeColOff?: number }
+        | undefined;
+      if (!tl) continue;
+      const zeroRow = typeof tl.nativeRow === 'number' ? tl.nativeRow : Math.floor(tl.row ?? -1);
+      if (zeroRow < 0) continue;
+      const cardIndex = Math.floor(zeroRow / 6) + 1;
+      const media = wb.getImage(Number(imgRef.imageId)) as
+        | { buffer?: ArrayBuffer | Uint8Array; extension?: string }
+        | undefined;
+      if (!media?.buffer) continue;
+      const col = typeof tl.nativeCol === 'number' ? tl.nativeCol : (tl.col ?? 0);
+      const colOff = typeof tl.nativeColOff === 'number' ? tl.nativeColOff : 0;
+      const list = dt2ImagesByCardIdx.get(cardIndex) ?? [];
+      list.push({ sortY: zeroRow, sortX: col * 10000000 + colOff, buffer: media.buffer, ext: media.extension });
+      dt2ImagesByCardIdx.set(cardIndex, list);
+    }
+  }
+
   const findings: ParsedExcelFinding[] = [];
   let currentSectionTitle = 'LỖI TỒN ĐỌNG';
   let lastCategory = '';
   let lastArea = '';
   let totalImagesImported = 0;
+  let dt2CardCounter = 0;
 
   const startRow = headerRowNum + 1;
   for (let r = startRow; r <= ws.rowCount; r += 1) {
@@ -292,7 +322,12 @@ export async function parseFindingsFromExcelBuffer(
     const detailsText = extractCellString(row.getCell(colMap.details).value);
     const ownerText = extractCellString(row.getCell(colMap.owner).value);
     const dueDateText = extractCellString(row.getCell(colMap.dueDate).value);
-    const notesText = extractCellString(row.getCell(colMap.notes).value);
+    let notesText = extractCellString(row.getCell(colMap.notes).value);
+    if (notesText === '[  ] Đạt   |   [  ] Chưa') {
+      notesText = '';
+    } else if (notesText.startsWith('[  ] Đạt · ')) {
+      notesText = notesText.slice('[  ] Đạt · '.length).trim();
+    }
 
     // Handle merged Category/Area cells in ExcelJS (master cell holds value)
     let categoryText = extractCellString(
@@ -302,7 +337,21 @@ export async function parseFindingsFromExcelBuffer(
       areaCell.isMerged && areaCell.master ? areaCell.master.value : areaCell.value,
     );
 
-    const rowImgSpecs = (imagesByRow.get(r) ?? []).sort((a, b) => a.sortX - b.sortX).slice(0, 3);
+    // Skip empty section placeholder rows
+    if (
+      detailsText.includes('Chưa có dòng lỗi nào') ||
+      categoryText.includes('Chưa có dòng lỗi nào')
+    ) {
+      continue;
+    }
+
+    let rowImgSpecs = (imagesByRow.get(r) ?? []).sort((a, b) => a.sortX - b.sortX).slice(0, 3);
+    if (rowImgSpecs.length === 0 && dt2ImagesByCardIdx.size > 0 && (detailsText || categoryText || areaText)) {
+      dt2CardCounter += 1;
+      rowImgSpecs = (dt2ImagesByCardIdx.get(dt2CardCounter) ?? [])
+        .sort((a, b) => a.sortY - b.sortY || a.sortX - b.sortX)
+        .slice(0, 3);
+    }
 
     // Heuristic section header if unmerged single bold Col A text without details/images
     if (categoryText && !areaText && !detailsText && rowImgSpecs.length === 0 && !ownerText) {
