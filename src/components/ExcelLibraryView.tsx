@@ -139,13 +139,13 @@ export const ExcelLibraryView: React.FC<ExcelLibraryViewProps> = ({
           <div>
             <h1 className="flex items-center gap-2 text-base font-bold text-slate-900 dark:text-slate-100">
               <FolderArchive className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />
-              <span>Thư viện file Excel (.xlsx)</span>
+              <span>Báo cáo đã lưu</span>
               <span className="font-mono-tabular rounded bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-300">
                 {items.length} file · {formatBytes(totalBytes)}
               </span>
             </h1>
             <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-              Lưu trữ ngoại tuyến (IndexedDB) các file Excel đã nhập hoặc đã xuất để xem lại, tải về hoặc chuyển tiếp lỗi tồn đọng sang tuần sau.
+              Các báo cáo được giữ trên máy này để xem lại, tải về hoặc lấy lỗi chưa xong.
             </p>
           </div>
 
@@ -165,19 +165,19 @@ export const ExcelLibraryView: React.FC<ExcelLibraryViewProps> = ({
               className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-md bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-60 sm:flex-initial dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
             >
               <Upload className="h-3.5 w-3.5" />
-              {isUploading ? 'Đang lưu file...' : 'Tải lên file .xlsx cũ'}
+              {isUploading ? 'Đang lưu file...' : 'Thêm báo cáo cũ'}
             </button>
             <button
               type="button"
               disabled={isSavingCurrent}
               onClick={() => void onSaveCurrentToLibrary()}
               className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-md border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-60 sm:flex-initial dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
-              title="Lưu bản Excel của biên bản đang soạn hiện tại vào Thư viện"
+              title="Giữ một bản của báo cáo đang làm"
             >
               <Save className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
               {isSavingCurrent
                 ? 'Đang lưu...'
-                : `Lưu biên bản hiện tại (${currentReportFindingCount} lỗi)`}
+                : `Lưu báo cáo đang làm (${currentReportFindingCount} lỗi)`}
             </button>
           </div>
         </div>
@@ -200,11 +200,11 @@ export const ExcelLibraryView: React.FC<ExcelLibraryViewProps> = ({
               { id: 'all' as const, label: `Tất cả (${items.length})` },
               {
                 id: 'imported' as const,
-                label: `Đã nhập (${items.filter((i) => i.source === 'imported').length})`,
+                label: `Thêm từ máy (${items.filter((i) => i.source === 'imported').length})`,
               },
               {
                 id: 'exported' as const,
-                label: `Đã xuất (${items.filter((i) => i.source === 'exported').length})`,
+                label: `Đã tải (${items.filter((i) => i.source === 'exported').length})`,
               },
             ].map((tab) => (
               <button
@@ -227,20 +227,20 @@ export const ExcelLibraryView: React.FC<ExcelLibraryViewProps> = ({
       {/* Empty or Loading State */}
       {isLoading ? (
         <div className="rounded-lg border border-slate-200 bg-white py-14 text-center text-xs text-slate-500 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-400">
-          Đang tải thư viện file Excel...
+          Đang mở
         </div>
       ) : filteredItems.length === 0 ? (
         <div className="flex flex-col items-center justify-center rounded-lg border border-dashed border-slate-300 bg-white px-4 py-14 text-center dark:border-slate-700 dark:bg-slate-900">
           <FileSpreadsheet className="mb-2.5 h-10 w-10 text-slate-400 dark:text-slate-500" />
           <p className="text-sm font-semibold text-slate-800 dark:text-slate-200">
             {items.length === 0
-              ? 'Thư viện chưa có file Excel nào'
-              : 'Không tìm thấy file phù hợp với bộ lọc'}
+              ? 'Chưa có báo cáo nào'
+              : 'Không tìm thấy báo cáo phù hợp'}
           </p>
           <p className="mt-1 max-w-md text-xs text-slate-500 dark:text-slate-400">
             {items.length === 0
-              ? 'Hãy tải lên các file báo cáo .xlsx cũ từ máy tính/điện thoại hoặc lưu trực tiếp biên bản hiện tại để sử dụng ngoại tuyến bất cứ lúc nào.'
-              : 'Thử xóa từ khóa tìm kiếm hoặc chuyển sang tab "Tất cả".'}
+              ? 'Mỗi báo cáo bạn tải về sẽ tự được giữ ở đây.'
+              : 'Thử tìm từ khác hoặc chọn "Tất cả".'}
           </p>
           {items.length === 0 && (
             <button
@@ -249,7 +249,7 @@ export const ExcelLibraryView: React.FC<ExcelLibraryViewProps> = ({
               className="mt-4 inline-flex items-center gap-1.5 rounded-md bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
             >
               <Upload className="h-3.5 w-3.5" />
-              Chọn file .xlsx để lưu ngay
+              Thêm báo cáo cũ
             </button>
           )}
         </div>
@@ -279,24 +279,24 @@ export const ExcelLibraryView: React.FC<ExcelLibraryViewProps> = ({
                           {item.fileName}
                         </span>
                         <span
-                          className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                          className={`rounded px-1.5 py-0.5 text-xs font-semibold ${
                             item.source === 'exported'
                               ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300'
                               : 'bg-sky-100 text-sky-800 dark:bg-sky-950/70 dark:text-sky-300'
                           }`}
                         >
-                          {item.source === 'exported' ? 'Đã xuất' : 'File cũ đã nhập'}
+                          {item.source === 'exported' ? 'Đã tải' : 'Thêm từ máy'}
                         </span>
                       </div>
 
-                      <div className="font-mono-tabular mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                      <div className="font-mono-tabular mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-slate-500 dark:text-slate-400">
                         {item.factoryLabel && (
                           <span className="font-sans font-medium text-slate-700 dark:text-slate-300">
                             {item.factoryLabel}
                           </span>
                         )}
                         {item.inspectionDateText && <span>Ngày: {item.inspectionDateText}</span>}
-                        <span>Sheet: {item.sheetName}</span>
+                        <span>Trang: {item.sheetName}</span>
                         <span>{item.findingCount} lỗi</span>
                         <span>{item.imageCount} ảnh</span>
                         <span>{formatBytes(item.fileSizeBytes)}</span>
@@ -339,10 +339,10 @@ export const ExcelLibraryView: React.FC<ExcelLibraryViewProps> = ({
                           )
                         }
                         className="inline-flex items-center gap-1 rounded border border-emerald-300 bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 dark:border-emerald-900 dark:bg-emerald-950/50 dark:text-emerald-300 dark:hover:bg-emerald-950"
-                        title="Đưa các lỗi trong file này vào mục LỖI TỒN ĐỌNG của biên bản hiện tại"
+                        title="Đưa lỗi chưa xong vào báo cáo đang làm"
                       >
                         <FolderInput className="h-3.5 w-3.5" />
-                        Nhập tồn đọng (
+                        Lấy lỗi chưa xong (
                         {isExpanded && selectedRows.length > 0
                           ? selectedRows.length
                           : item.findingCount}
@@ -354,28 +354,28 @@ export const ExcelLibraryView: React.FC<ExcelLibraryViewProps> = ({
                       type="button"
                       onClick={() => onOpenAsDraft(item)}
                       className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
-                      title="Mở toàn bộ nội dung file này vào trình soạn thảo biên bản"
+                      title="Mở báo cáo này để sửa"
                     >
                       <FilePlus2 className="h-3.5 w-3.5" />
-                      Mở thành biên bản
+                      Mở để sửa
                     </button>
 
                     <button
                       type="button"
                       onClick={() => downloadLibraryExcelItem(item)}
                       className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-                      title="Tải xuống file .xlsx gốc"
+                      title="Tải file Excel"
                     >
                       <Download className="h-3.5 w-3.5" />
-                      Tải .xlsx
+                      Tải Excel
                     </button>
 
                     <button
                       type="button"
                       onClick={() => onDeleteItem(item)}
                       className="inline-flex items-center justify-center rounded border border-slate-200 p-1.5 text-slate-400 hover:border-red-200 hover:bg-red-50 hover:text-red-600 dark:border-slate-800 dark:hover:border-red-900 dark:hover:bg-red-950/40 dark:hover:text-red-400"
-                      title="Xóa file khỏi Thư viện"
-                      aria-label="Xóa file khỏi Thư viện"
+                      title="Xóa báo cáo này"
+                      aria-label="Xóa báo cáo này"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
@@ -387,7 +387,7 @@ export const ExcelLibraryView: React.FC<ExcelLibraryViewProps> = ({
                   <div className="border-t border-slate-200 bg-slate-50/70 p-3 sm:px-4 dark:border-slate-800 dark:bg-slate-950/50">
                     {item.findings.length === 0 ? (
                       <p className="py-4 text-center text-xs text-slate-500 dark:text-slate-400">
-                        File Excel này không chứa dòng lỗi nào trong Sheet chính.
+                        Báo cáo này chưa có lỗi nào.
                       </p>
                     ) : (
                       <div className="space-y-2">
@@ -399,7 +399,7 @@ export const ExcelLibraryView: React.FC<ExcelLibraryViewProps> = ({
                             <button
                               type="button"
                               onClick={() => toggleSelectAllForItem(item)}
-                              className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                              className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
                             >
                               {selectedSet.size === item.findings.length ? (
                                 <>
@@ -417,10 +417,10 @@ export const ExcelLibraryView: React.FC<ExcelLibraryViewProps> = ({
                               type="button"
                               disabled={selectedRows.length === 0}
                               onClick={() => onImportFindingsAsCarryOver(item, selectedRows)}
-                              className="inline-flex items-center gap-1 rounded bg-slate-900 px-3 py-1 text-[11px] font-semibold text-white hover:bg-slate-800 disabled:opacity-50 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
+                              className="inline-flex items-center gap-1 rounded bg-slate-900 px-3 py-1 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
                             >
                               <FolderInput className="h-3 w-3" />
-                              Đưa {selectedRows.length} lỗi vào Lỗi tồn đọng
+                              Đưa {selectedRows.length} lỗi vào báo cáo
                             </button>
                           </div>
                         </div>
@@ -444,7 +444,7 @@ export const ExcelLibraryView: React.FC<ExcelLibraryViewProps> = ({
                                   className="mt-1 h-4 w-4 rounded accent-slate-900 dark:accent-slate-100"
                                 />
                                 <div className="min-w-0 flex-1 space-y-0.5">
-                                  <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                                  <div className="flex flex-wrap items-center gap-1.5 text-xs">
                                     <span className="font-mono-tabular rounded bg-slate-100 px-1.5 py-0.5 font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-300">
                                       {f.sectionTitle}
                                     </span>

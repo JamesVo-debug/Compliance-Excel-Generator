@@ -1,5 +1,7 @@
-import { CroppedImage, StagingPhoto } from '../types/report';
+import { CroppedImage, PhotoConcern, StagingPhoto } from '../types/report';
 import { createId } from '../data/presets';
+import { assessPhoto, sniffImageDataUrl } from './photoChecks';
+import { logTechnical } from './techLog';
 import { getPhotoBlobFromIndexedDB, savePhotoBlobToIndexedDB } from './storage';
 
 const MAX_STAGING_DIMENSION = 1280;
@@ -179,14 +181,13 @@ export async function ensureExcelCompatibleDataUrl(dataUrl: string): Promise<{
   dataUrl: string;
   extension: 'jpeg' | 'png' | 'gif';
 }> {
-  if (dataUrl.startsWith('data:image/png')) {
-    return { dataUrl, extension: 'png' };
+  // Trust the bytes, not the label: a mislabelled picture makes Excel "repair" the whole file.
+  const actualType = sniffImageDataUrl(dataUrl);
+  if (actualType === 'invalid') {
+    throw new Error('Ảnh không có nội dung');
   }
-  if (dataUrl.startsWith('data:image/gif')) {
-    return { dataUrl, extension: 'gif' };
-  }
-  if (dataUrl.startsWith('data:image/jpeg') || dataUrl.startsWith('data:image/jpg')) {
-    return { dataUrl, extension: 'jpeg' };
+  if (actualType !== 'other') {
+    return { dataUrl, extension: actualType };
   }
 
   // Transcode WebP / AVIF / BMP / etc. -> JPEG on-the-fly during Excel export
@@ -207,6 +208,47 @@ export async function ensureExcelCompatibleDataUrl(dataUrl: string): Promise<{
     dataUrl: canvas.toDataURL('image/jpeg', 0.85),
     extension: 'jpeg',
   };
+}
+
+/**
+ * Same as {@link ensureExcelCompatibleDataUrl}, but a picture that cannot be read returns null so
+ * one bad photo never blocks the whole report.
+ */
+export async function tryExcelImage(
+  img: Pick<CroppedImage, 'id' | 'dataUrl'>,
+  brightenForPrint = false,
+): Promise<{ dataUrl: string; extension: 'jpeg' | 'png' | 'gif' } | null> {
+  try {
+    return brightenForPrint
+      ? await applyInkSaverFilterToDataUrl(img.dataUrl)
+      : await ensureExcelCompatibleDataUrl(img.dataUrl);
+  } catch (err) {
+    logTechnical('Đưa ảnh vào Excel', err, img.id);
+    return null;
+  }
+}
+
+/** Looks at a small copy of the photo; any problem here simply means "nothing to report". */
+function findPhotoConcern(canvas: HTMLCanvasElement): PhotoConcern | undefined {
+  try {
+    const scale = Math.min(1, 320 / Math.max(canvas.width, canvas.height));
+    const w = Math.max(1, Math.round(canvas.width * scale));
+    const h = Math.max(1, Math.round(canvas.height * scale));
+    const small = document.createElement('canvas');
+    small.width = w;
+    small.height = h;
+    const ctx = small.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return undefined;
+    ctx.drawImage(canvas, 0, 0, w, h);
+    const { data } = ctx.getImageData(0, 0, w, h);
+    const gray = new Uint8ClampedArray(w * h);
+    for (let i = 0; i < gray.length; i += 1) {
+      gray[i] = data[i * 4] * 0.299 + data[i * 4 + 1] * 0.587 + data[i * 4 + 2] * 0.114;
+    }
+    return assessPhoto(gray, w, h, canvas.width, canvas.height);
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -497,6 +539,7 @@ export async function fileToStagingPhoto(
     ctx.drawImage(decoded.source, 0, 0, targetW, targetH);
 
     // Single-pass resize + 80% JPEG compression -> stored as .jpg Blob in IndexedDB
+    const concern = findPhotoConcern(canvas);
     const jpegBlob = await canvasToJpegBlob(canvas, quality);
     const id = createId('photo');
     await savePhotoBlobToIndexedDB(id, jpegBlob, targetW, targetH);
@@ -510,6 +553,7 @@ export async function fileToStagingPhoto(
       height: targetH,
       addedAt: Date.now(),
       lastModified: file.lastModified || Date.now(),
+      concern,
     };
   } finally {
     if (canvas) {
@@ -540,6 +584,7 @@ export async function processCameraCaptureFile(file: File): Promise<{
     width: staged.width,
     height: staged.height,
     sourceId: staged.id,
+    concern: staged.concern,
   };
   return { stagingPhoto: staged, croppedImage: cropped };
 }
@@ -550,6 +595,8 @@ export interface ImageBatchReport {
   convertedCount: number;
   failedFiles: string[];
   ignoredCount: number;
+  /** The original files, so "Thử lại" does not need them to be picked again. */
+  retryFiles?: File[];
 }
 
 /**
@@ -583,6 +630,7 @@ export async function processImageBatch(
 
   const results: StagingPhoto[] = [];
   const failedFiles: string[] = [];
+  const retryFiles: File[] = [];
   const chunkSize = 2;
 
   for (let i = 0; i < imageFiles.length; i += chunkSize) {
@@ -591,7 +639,9 @@ export async function processImageBatch(
       chunk.map(async (file) => {
         try {
           return await fileToStagingPhoto(file);
-        } catch {
+        } catch (err) {
+          logTechnical('Đọc ảnh', err, `${file.name} · ${file.type || '?'} · ${file.size} bytes`);
+          retryFiles.push(file);
           failedFiles.push(file.name || 'ảnh không rõ tên');
           return null;
         }
@@ -611,6 +661,7 @@ export async function processImageBatch(
     convertedCount: results.length,
     failedFiles,
     ignoredCount,
+    retryFiles,
   });
 
   return results;
@@ -632,18 +683,18 @@ export function formatImageBatchFeedback(
     if (report.failedFiles.length > 0) {
       return {
         hasIssues: true,
-        message: `Không thể đọc ${report.failedFiles.length} ảnh (${sampleFailed}). Vui lòng kiểm tra định dạng hoặc thử lại.`,
+        message: `${report.failedFiles.length} ảnh chưa mở được (${sampleFailed})`,
       };
     }
     return {
       hasIssues: true,
-      message: `Không tìm thấy tệp ảnh hợp lệ (hỗ trợ .heic, .jpg, .png, .webp).`,
+      message: `Chưa có ảnh nào trong các tệp đã chọn`,
     };
   }
 
   const issueParts: string[] = [];
   if (report.failedFiles.length > 0) {
-    issueParts.push(`${report.failedFiles.length} ảnh lỗi (${sampleFailed})`);
+    issueParts.push(`${report.failedFiles.length} ảnh chưa mở được (${sampleFailed})`);
   }
   if (report.ignoredCount > 0) {
     issueParts.push(`${report.ignoredCount} tệp không phải ảnh`);
@@ -652,7 +703,7 @@ export function formatImageBatchFeedback(
   if (issueParts.length > 0) {
     return {
       hasIssues: true,
-      message: `Đã nạp ${report.convertedCount}/${report.totalInput} ảnh vào ${destinationLabel} (bỏ qua ${issueParts.join(', ')}).`,
+      message: `Đã thêm ${report.convertedCount} ảnh vào ${destinationLabel} · ${issueParts.join(', ')}`,
     };
   }
 
@@ -690,6 +741,7 @@ export async function stagingPhotoToCroppedImage(photo: StagingPhoto): Promise<C
       width: photo.width,
       height: photo.height,
       sourceId: photo.id,
+      concern: photo.concern,
     };
   }
 
@@ -709,6 +761,7 @@ export async function stagingPhotoToCroppedImage(photo: StagingPhoto): Promise<C
       width: photo.width,
       height: photo.height,
       sourceId: photo.id,
+      concern: photo.concern,
     };
   }
   ctx.fillStyle = '#FFFFFF';
@@ -724,6 +777,7 @@ export async function stagingPhotoToCroppedImage(photo: StagingPhoto): Promise<C
     width: w,
     height: h,
     sourceId: photo.id,
+      concern: photo.concern,
   };
 }
 

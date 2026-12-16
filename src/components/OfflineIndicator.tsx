@@ -11,10 +11,10 @@ export const OfflineIndicator: React.FC = () => {
     <div
       role="status"
       aria-live="polite"
-      className="fixed bottom-4 left-4 z-40 flex items-center gap-2 rounded-lg border border-amber-600 bg-amber-500 px-3 py-1.5 text-xs font-semibold text-white shadow-lg"
+      className="fixed bottom-4 left-4 z-40 flex items-center gap-2 rounded-lg border border-amber-600 bg-amber-100 px-3 py-2 text-base font-semibold text-amber-950 shadow-lg"
     >
       <WifiOff className="h-3.5 w-3.5 shrink-0" />
-      <span>Đang Offline — Dữ liệu &amp; ảnh vẫn được lưu an toàn trên máy</span>
+      <span>Không có mạng. Báo cáo vẫn được lưu trên máy</span>
     </div>
   );
 };

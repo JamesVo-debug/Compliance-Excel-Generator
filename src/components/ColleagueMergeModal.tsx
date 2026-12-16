@@ -28,6 +28,7 @@ import {
   parseColleagueClipboardText,
   parseColleagueReportFile,
 } from '../utils/reportMerge';
+import { friendlyError } from '../utils/techLog';
 
 interface ColleagueMergeModalProps {
   isOpen: boolean;
@@ -100,9 +101,7 @@ export const ColleagueMergeModal: React.FC<ColleagueMergeModalProps> = ({
       rebuildCandidates(nextSources);
     } catch (err) {
       setErrorMsg(
-        err instanceof Error
-          ? err.message
-          : 'Không thể đọc tệp từ đồng nghiệp. Hãy thử file Excel (.xlsx) hoặc file Save (.json).',
+        friendlyError('Mở tệp của đồng nghiệp', err, 'Chưa mở được tệp này. Vui lòng chọn file Excel hoặc bản sao lưu.'),
       );
     } finally {
       setIsParsing(false);
@@ -114,7 +113,7 @@ export const ColleagueMergeModal: React.FC<ColleagueMergeModalProps> = ({
     const parsed = parseColleagueClipboardText(pasteText);
     if (!parsed) {
       setErrorMsg(
-        'Dữ liệu dán không đúng định dạng Memory Card hoặc không có dòng lỗi nào.',
+        'Nội dung dán chưa đầy đủ hoặc chưa có lỗi nào.',
       );
       return;
     }
@@ -214,7 +213,7 @@ export const ColleagueMergeModal: React.FC<ColleagueMergeModalProps> = ({
       onClose();
     } catch (err) {
       setErrorMsg(
-        err instanceof Error ? err.message : 'Không thể gộp dữ liệu lúc này',
+        friendlyError('Gộp báo cáo', err, 'Chưa gộp được, vui lòng thử lại'),
       );
     } finally {
       setIsApplying(false);
@@ -236,8 +235,8 @@ export const ColleagueMergeModal: React.FC<ColleagueMergeModalProps> = ({
               <h2 className="text-sm font-bold text-slate-900 sm:text-base dark:text-slate-100">
                 Gộp báo cáo từ đồng nghiệp
               </h2>
-              <p className="text-[11px] text-slate-500 sm:text-xs dark:text-slate-400">
-                Khi 2 người đi xưởng bằng tài khoản Google riêng, chọn file Excel (.xlsx) hoặc file Save (.json) từ máy đồng nghiệp để tự động lọc trùng &amp; gộp ảnh.
+              <p className="text-xs text-slate-500 sm:text-xs dark:text-slate-400">
+                Chọn file Excel hoặc bản sao lưu của đồng nghiệp. Các lỗi giống nhau sẽ được chỉ ra để bạn chọn.
               </p>
             </div>
           </div>
@@ -280,7 +279,7 @@ export const ColleagueMergeModal: React.FC<ColleagueMergeModalProps> = ({
                   <span>
                     {isParsing
                       ? 'Đang đọc file...'
-                      : 'Chọn file Excel (.xlsx) / Save (.json)'}
+                      : 'Chọn file của đồng nghiệp'}
                   </span>
                 </button>
 
@@ -290,7 +289,7 @@ export const ColleagueMergeModal: React.FC<ColleagueMergeModalProps> = ({
                   className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                 >
                   <ClipboardPaste className="h-3.5 w-3.5" />
-                  <span>Dán từ Zalo / Clipboard</span>
+                  <span>Dán từ Zalo</span>
                 </button>
               </div>
 
@@ -311,7 +310,7 @@ export const ColleagueMergeModal: React.FC<ColleagueMergeModalProps> = ({
                   rows={3}
                   value={pasteText}
                   onChange={(e) => setPasteText(e.target.value)}
-                  placeholder="Dán nội dung Memory Card (JSON) mà đồng nghiệp đã copy gửi qua Zalo vào đây..."
+                  placeholder="Dán nội dung đồng nghiệp gửi qua Zalo"
                   className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-slate-900 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
                 />
                 <div className="flex items-center gap-2">
@@ -321,7 +320,7 @@ export const ColleagueMergeModal: React.FC<ColleagueMergeModalProps> = ({
                     onClick={handleParseClipboard}
                     className="rounded-md bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
                   >
-                    Đọc dữ liệu đã dán
+                    Dùng nội dung này
                   </button>
                   <button
                     type="button"
@@ -336,9 +335,9 @@ export const ColleagueMergeModal: React.FC<ColleagueMergeModalProps> = ({
 
             {sources.length === 0 && libraryItems.length > 0 && (
               <div className="mt-3 border-t border-slate-200 pt-2.5 dark:border-slate-800">
-                <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                <div className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-slate-500 dark:text-slate-400">
                   <FolderArchive className="h-3.5 w-3.5" />
-                  <span>Hoặc lấy nhanh từ Thư viện đã lưu:</span>
+                  <span>Hoặc chọn từ Báo cáo đã lưu:</span>
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   {libraryItems.slice(0, 6).map((item) => (
@@ -346,7 +345,7 @@ export const ColleagueMergeModal: React.FC<ColleagueMergeModalProps> = ({
                       key={item.id}
                       type="button"
                       onClick={() => handlePickLibraryItem(item)}
-                      className="inline-flex items-center gap-1.5 rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                      className="inline-flex items-center gap-1.5 rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                     >
                       <FileSpreadsheet className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
                       <span className="max-w-[180px] truncate">{item.fileName}</span>
@@ -360,8 +359,8 @@ export const ColleagueMergeModal: React.FC<ColleagueMergeModalProps> = ({
             )}
 
             {sources.length > 0 && (
-              <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-600 dark:text-slate-300">
-                <span className="font-semibold">Nguồn đã nạp:</span>
+              <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300">
+                <span className="font-semibold">Đã chọn:</span>
                 {sources.map((src, idx) => (
                   <span
                     key={`${src.sourceName}_${idx}`}
@@ -393,7 +392,7 @@ export const ColleagueMergeModal: React.FC<ColleagueMergeModalProps> = ({
                   <div className="font-mono-tabular text-base font-bold text-slate-900 dark:text-slate-100">
                     {candidates.length}
                   </div>
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                  <div className="text-xs text-slate-500 dark:text-slate-400">
                     Lỗi đồng nghiệp
                   </div>
                 </div>
@@ -401,16 +400,16 @@ export const ColleagueMergeModal: React.FC<ColleagueMergeModalProps> = ({
                   <div className="font-mono-tabular text-base font-bold text-emerald-700 dark:text-emerald-300">
                     {newItems.length}
                   </div>
-                  <div className="text-[11px] text-emerald-700 dark:text-emerald-400">
-                    Lỗi mới hoàn toàn
+                  <div className="text-xs text-emerald-700 dark:text-emerald-400">
+                    Lỗi mới
                   </div>
                 </div>
                 <div className="rounded-lg border border-amber-200 bg-amber-50/70 px-2 py-2 dark:border-amber-900/50 dark:bg-amber-950/30">
                   <div className="font-mono-tabular text-base font-bold text-amber-700 dark:text-amber-300">
                     {duplicateItems.length}
                   </div>
-                  <div className="text-[11px] text-amber-700 dark:text-amber-400">
-                    Nghi trùng lặp
+                  <div className="text-xs text-amber-700 dark:text-amber-400">
+                    Có thể trùng
                   </div>
                 </div>
               </div>
@@ -420,10 +419,10 @@ export const ColleagueMergeModal: React.FC<ColleagueMergeModalProps> = ({
                 <div className="space-y-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <h3 className="text-xs font-bold tracking-wide text-amber-800 uppercase dark:text-amber-300">
-                      Cần xem xét: Nghi trùng lặp ({duplicateItems.length})
+                      Có thể trùng ({duplicateItems.length})
                     </h3>
-                    <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                      <span className="text-slate-500 dark:text-slate-400">Áp dụng nhanh:</span>
+                    <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                      <span className="text-slate-500 dark:text-slate-400">Cho tất cả:</span>
                       <button
                         type="button"
                         onClick={() => setAllDuplicatesResolution('merge_photos')}
@@ -457,7 +456,7 @@ export const ColleagueMergeModal: React.FC<ColleagueMergeModalProps> = ({
                           className="rounded-lg border border-amber-300/80 bg-amber-50/40 p-3 dark:border-amber-800/60 dark:bg-amber-950/15"
                         >
                           <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                            <span className="inline-flex items-center gap-1 rounded bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-900 dark:bg-amber-900/50 dark:text-amber-200">
+                            <span className="inline-flex items-center gap-1 rounded bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-900 dark:bg-amber-900/50 dark:text-amber-200">
                               {match.reason}
                             </span>
 
@@ -473,7 +472,7 @@ export const ColleagueMergeModal: React.FC<ColleagueMergeModalProps> = ({
                                   key={opt.id}
                                   type="button"
                                   onClick={() => setDuplicateResolution(item.id, opt.id)}
-                                  className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                                  className={`rounded-md px-2.5 py-1 text-xs font-semibold transition-colors ${
                                     item.resolution === opt.id
                                       ? opt.id === 'merge_photos'
                                         ? 'bg-emerald-600 text-white'
@@ -492,11 +491,11 @@ export const ColleagueMergeModal: React.FC<ColleagueMergeModalProps> = ({
                           <div className="grid gap-2 sm:grid-cols-2">
                             {/* Existing */}
                             <div className="rounded-md border border-slate-200 bg-white p-2.5 dark:border-slate-800 dark:bg-slate-900">
-                              <div className="mb-1 flex items-center justify-between text-[10px] font-bold tracking-wide text-slate-400 uppercase">
+                              <div className="mb-1 flex items-center justify-between text-xs font-bold tracking-wide text-slate-400 uppercase">
                                 <span>Biên bản hiện tại (#{match.target.rowIndex + 1})</span>
                                 <span>{match.target.row.images.length} ảnh</span>
                               </div>
-                              <div className="text-[11px] font-semibold text-slate-700 dark:text-slate-300">
+                              <div className="text-xs font-semibold text-slate-700 dark:text-slate-300">
                                 {[match.target.row.category, match.target.row.area]
                                   .filter(Boolean)
                                   .join(' · ') || 'Chưa phân loại'}
@@ -520,11 +519,11 @@ export const ColleagueMergeModal: React.FC<ColleagueMergeModalProps> = ({
 
                             {/* Incoming */}
                             <div className="rounded-md border border-slate-200 bg-white p-2.5 dark:border-slate-800 dark:bg-slate-900">
-                              <div className="mb-1 flex items-center justify-between text-[10px] font-bold tracking-wide text-emerald-600 uppercase dark:text-emerald-400">
+                              <div className="mb-1 flex items-center justify-between text-xs font-bold tracking-wide text-emerald-600 uppercase dark:text-emerald-400">
                                 <span>Từ đồng nghiệp</span>
                                 <span>{item.incoming.row.images.length} ảnh</span>
                               </div>
-                              <div className="text-[11px] font-semibold text-slate-700 dark:text-slate-300">
+                              <div className="text-xs font-semibold text-slate-700 dark:text-slate-300">
                                 {[item.incoming.row.category, item.incoming.row.area]
                                   .filter(Boolean)
                                   .join(' · ') || 'Chưa phân loại'}
@@ -592,7 +591,7 @@ export const ColleagueMergeModal: React.FC<ColleagueMergeModalProps> = ({
                           className="mt-1 rounded accent-emerald-600"
                         />
                         <div className="min-w-0 flex-1">
-                          <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold text-slate-600 dark:text-slate-400">
+                          <div className="flex flex-wrap items-center gap-1.5 text-xs font-semibold text-slate-600 dark:text-slate-400">
                             {item.incoming.row.category && (
                               <span className="rounded bg-slate-100 px-1.5 py-0.5 text-slate-700 dark:bg-slate-800 dark:text-slate-200">
                                 {item.incoming.row.category}
@@ -655,7 +654,7 @@ export const ColleagueMergeModal: React.FC<ColleagueMergeModalProps> = ({
                 className="rounded accent-emerald-600"
               />
               <Layers className="h-3.5 w-3.5 text-slate-500" />
-              <span>Tự động gộp nhóm trùng Phân loại &amp; Khu vực</span>
+              <span>Gom lỗi cùng phân loại và khu vực</span>
             </label>
           </div>
 
@@ -678,7 +677,7 @@ export const ColleagueMergeModal: React.FC<ColleagueMergeModalProps> = ({
               <span>
                 {isApplying
                   ? 'Đang gộp báo cáo...'
-                  : `Gộp vào biên bản (${actionableCount} mục)`}
+                  : `Gộp vào báo cáo (${actionableCount} mục)`}
               </span>
             </button>
           </div>

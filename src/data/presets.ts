@@ -34,27 +34,27 @@ export interface ReportLayoutOption {
 export const REPORT_LAYOUT_OPTIONS: ReportLayoutOption[] = [
   {
     id: 'ops',
-    label: 'Bố cục Vận hành (DT1 · Mặc định)',
-    shortLabel: 'Vận hành (DT1)',
-    description: 'Căn giữa chữ, tô màu cụm Khu vực & ảnh lớn trong bảng tổng hợp',
+    label: 'Bảng có ảnh',
+    shortLabel: 'Bảng có ảnh',
+    description: 'Mỗi lỗi một dòng, ảnh lớn bên cạnh',
   },
   {
     id: 'dt2_field',
-    label: 'In A4 Ảnh lớn (DT2 · Chuẩn cũ)',
-    shortLabel: 'DT2 · Chuẩn cũ (A4)',
-    description: 'Trang 1 Tóm tắt phân màu nhóm Khu vực + mỗi lỗi 1 trang A4 ảnh lớn tiết kiệm mực',
+    label: 'Mỗi lỗi một trang A4, đen trắng',
+    shortLabel: 'Trang A4 đen trắng',
+    description: 'Trang đầu tóm tắt, ảnh lớn, có ô đánh dấu hoàn thành',
   },
   {
     id: 'dt2_modern',
-    label: 'DT2 Hiện đại · Audit Pro (Mới)',
-    shortLabel: 'DT2 · Hiện đại (Audit Pro)',
-    description: 'Bảng điều khiển hiện đại, thẻ ảnh A4 kiểu Dossier sắc nét & ghim [TRƯỚC NGÀY AUDIT]',
+    label: 'Mỗi lỗi một trang A4, có màu',
+    shortLabel: 'Trang A4 có màu',
+    description: 'Trang đầu tóm tắt, ảnh lớn, trình bày hiện đại',
   },
   {
     id: 'classic',
-    label: 'Bố cục Chuẩn cũ',
-    shortLabel: 'Chuẩn cũ',
-    description: 'Bảng truyền thống căn trái, không tô màu nền',
+    label: 'Bảng đơn giản',
+    shortLabel: 'Bảng đơn giản',
+    description: 'Mỗi lỗi một dòng, không tô màu',
   },
 ];
 

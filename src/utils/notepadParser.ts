@@ -1,5 +1,7 @@
 import { DEFAULT_COMPLIANCE_DICTIONARY } from '../data/dictionaryDefaults';
 import {
+  DT1_ZONES,
+  isTightenedFactoryZones,
   resolveFactoryZoneMatch,
   stripVietnameseDiacritics,
 } from '../data/factoryZones';
@@ -7,6 +9,8 @@ import { createId } from '../data/presets';
 import { ComplianceDictionary, PhraseRewriteRule } from '../types/dictionary';
 import { ChecklistItem, FindingRow, StagingPhoto } from '../types/report';
 import { stagingPhotoToCroppedImage } from './imageHelpers';
+import { extractOwnerAndDue, prepareNoteLines, PreparedNoteLine } from './notePrep';
+import { logTechnical } from './techLog';
 
 export type NotepadTargetType = 'finding' | 'checklist';
 
@@ -22,6 +26,14 @@ export interface ParsedNotepadEntry {
   rawDetails: string;
   matchedRuleName?: string;
   matchedCategoryKeyword?: string;
+  owner?: string;
+  dueDate?: string;
+  /** An empty line in the notes (as opposed to an explicit "bỏ"). */
+  isBlank?: boolean;
+  /** Split out of the previous note line, so it belongs to the same photo. */
+  sharesPhoto?: boolean;
+  /** The note named no area, so this one was carried over from the line above. */
+  areaCarriedOver?: boolean;
 }
 
 const NON_AREA_TRAILING_PARENS = new Set([
@@ -141,6 +153,46 @@ function isKnownAreaCandidate(
   return /^(tổ|xưởng|xuong|kho|nhà|khu|phòng|trạm|cổng|wc)\b/i.test(trimmed);
 }
 
+const AREA_WORD = /^(?:tổ|to|xưởng|xuong|kho|nhà|nha|khu|phòng|phong|trạm|tram|cổng|cong|bếp|bep|căn|can|căng|cang|văn|van|đại|dai)\s/;
+
+/** Finds the one known area a sentence mentions; null when there is none, or several to choose from. */
+export function findAreaInText(
+  text: string,
+  dictionary: ComplianceDictionary,
+  factoryId?: string,
+): string | null {
+  const lower = text.toLowerCase();
+  // Notes typed without accents are compared without accents
+  const plain = stripVietnameseDiacritics(text) === lower.trim();
+  const names = [
+    ...(isTightenedFactoryZones(factoryId) ? DT1_ZONES.flatMap((z) => [z.name, ...z.aliases]) : []),
+    ...dictionary.areas,
+    ...dictionary.areaAliases.flatMap((r) => r.aliases),
+  ]
+    .map((n) => (plain ? stripVietnameseDiacritics(n) : n.toLowerCase()))
+    .filter((n) => AREA_WORD.test(n))
+    .sort((a, b) => b.length - a.length);
+
+  let rest = lower;
+  const found = new Set<string>();
+  for (const name of names) {
+    let at = rest.indexOf(name);
+    while (at >= 0) {
+      const end = at + name.length;
+      const isWhole =
+        !/[\p{L}\d]/u.test(rest[at - 1] ?? ' ') && !/[\p{L}\d]/u.test(rest[end] ?? ' ');
+      if (isWhole) {
+        const area = normalizeAreaName(name, dictionary, factoryId);
+        if (!rest.slice(0, at).trim()) return area;
+        found.add(area);
+        rest = rest.slice(0, at) + '\u0000'.repeat(name.length) + rest.slice(end);
+      }
+      at = rest.indexOf(name, end);
+    }
+  }
+  return found.size === 1 ? [...found][0] : null;
+}
+
 export function normalizeAreaName(
   rawArea: string,
   dictionary: ComplianceDictionary = DEFAULT_COMPLIANCE_DICTIONARY,
@@ -201,6 +253,24 @@ function translateLabelText(raw: string): string {
   return clean;
 }
 
+const MONTH_BEFORE =
+  /(?:\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)|tháng\s*\d{1,2})\s*(?:[,&+/-]|and)\s*$/i;
+
+/**
+ * This is a garment factory: "may" means sewing ("máy may", "Cắt & May") and an accent-free "sep"
+ * means the boss. They are read as months only when the note is plainly about a date: "for May",
+ * "May 2025", "April, May", or directly after a maintenance sheet. Otherwise they stay as typed.
+ */
+function isReallyAMonth(text: string, offset: number, word: string): boolean {
+  const before = text.slice(0, offset);
+  const after = text.slice(offset + word.length);
+  if (/^[\s,/-]*20\d{2}\b/.test(after)) return true;
+  if (!/^\s*(?:$|[,.;:)&+/-])/.test(after)) return false;
+  if (/\b(?:for|in|of|since|until|month)\s+$/i.test(before)) return true;
+  if (!/^[A-Z]/.test(word)) return false;
+  return MONTH_BEFORE.test(before) || /\b(?:sheet|maint\.?)[\s,:]*(?:missing[\s,:]*)?$/i.test(before);
+}
+
 function normalizeMonthsInText(text: string): string {
   let out = text;
   // Combine "Nov & Dec", "Nov+Dec", "Nov / Dec", "Nov and Dec"
@@ -215,7 +285,10 @@ function normalizeMonthsInText(text: string): string {
   // Single English month tokens
   out = out.replace(
     /\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b/gi,
-    (m) => MONTH_MAP[m.toLowerCase()] || m,
+    (m: string, _name: string, offset: number, whole: string) =>
+      /^(?:may|sep)$/i.test(m) && !isReallyAMonth(whole, offset, m)
+        ? m
+        : MONTH_MAP[m.toLowerCase()] || m,
   );
   // "month (tháng 12)" -> "tháng 12"
   out = out.replace(/\bmonth\s*\(\s*(tháng\s*\d+)\s*\)/gi, '$1');
@@ -724,7 +797,8 @@ export function expandComplianceNoteText(
   }
 
   const rawSegments = monthNormalized
-    .split(/\s*\+\s*/)
+    // "+84…" is a phone number, not two notes joined with a plus
+    .split(/\s*\+(?!\d{2})\s*/)
     .map((s) => s.trim())
     .filter(Boolean);
 
@@ -878,6 +952,7 @@ export function parseNotepadText(
     rewriteToFormal?: boolean;
     dictionary?: ComplianceDictionary;
     factoryId?: string;
+    inspectionDateIso?: string;
   } = {},
 ): ParsedNotepadEntry[] {
   const stripLeadingNumbers = options.stripLeadingNumbers ?? true;
@@ -885,19 +960,19 @@ export function parseNotepadText(
   const dictionary = options.dictionary ?? DEFAULT_COMPLIANCE_DICTIONARY;
   const factoryId = options.factoryId;
 
-  const rawLines = text.replace(/\r\n/g, '\n').split('\n');
-  while (rawLines.length > 0 && rawLines[rawLines.length - 1].trim() === '') {
-    rawLines.pop();
-  }
+  const preparedLines = prepareNoteLines(text);
 
   let lastNonEmptyArea = '';
+  let lastAreaIsHeading = false;
   let lastEquipmentSubject = '';
 
-  return rawLines.map((rawLine, index) => {
-    let line = rawLine.trim();
+  const readLine = (prepared: PreparedNoteLine, index: number): ParsedNotepadEntry => {
+    const rawLine = prepared.raw;
+    let line = prepared.text;
 
     if (stripLeadingNumbers) {
-      line = line.replace(/^\d+(?:\s*[\.\):]\s*|\s+-\s*|\s*-\s+)/, '').trim();
+      // The look-ahead keeps "3.5m dây" and "10:30" intact
+      line = line.replace(/^\d{1,3}(?:\s*[.):](?!\d)\s*|\s+-\s*|\s*-\s+)/, '').trim();
     }
 
     // Blank line or explicit "bỏ"
@@ -912,6 +987,7 @@ export function parseNotepadText(
         area: '',
         details: line || 'bỏ',
         rawDetails: line || 'bỏ',
+        isBlank: !rawLine,
       };
     }
 
@@ -927,6 +1003,7 @@ export function parseNotepadText(
       ) {
         const headerArea = normalizeAreaName(tag, dictionary, factoryId);
         lastNonEmptyArea = headerArea;
+        lastAreaIsHeading = true;
         lastEquipmentSubject = '';
         return {
           index,
@@ -962,6 +1039,9 @@ export function parseNotepadText(
         };
       }
     }
+
+    const assigned = extractOwnerAndDue(details, options.inspectionDateIso);
+    details = assigned.text || details;
 
     let area = '';
 
@@ -1025,6 +1105,9 @@ export function parseNotepadText(
       }
     }
 
+    // "nền ướt ở nhà ăn", "kho vải dây điện hở": the wording stays as typed, only the area is read
+    const mentionedArea = area ? null : findAreaInText(details, dictionary, factoryId);
+
     // 4. Equipment/subject header detection & carry-over (e.g., "Nồi đun điện, ...")
     const equipmentCommaMatch = details.match(/^(Nồi đun điện)\s*[,:]\s*(.+)$/i);
     if (equipmentCommaMatch) {
@@ -1041,10 +1124,16 @@ export function parseNotepadText(
       lastEquipmentSubject = '';
     }
 
-    if (area) {
+    let areaCarriedOver = false;
+    if (mentionedArea && !lastAreaIsHeading) {
+      area = mentionedArea;
+      lastNonEmptyArea = area;
+    } else if (area) {
+      if (area !== lastNonEmptyArea) lastAreaIsHeading = false;
       lastNonEmptyArea = area;
     } else if (lastNonEmptyArea) {
       area = lastNonEmptyArea;
+      areaCarriedOver = !lastAreaIsHeading;
     }
 
     const rawDetails = capitalizeFirst(details);
@@ -1090,7 +1179,31 @@ export function parseNotepadText(
       rawDetails,
       matchedRuleName,
       matchedCategoryKeyword,
+      owner: assigned.owner,
+      dueDate: assigned.dueDate,
+      areaCarriedOver,
+      sharesPhoto: prepared.sharesPhoto,
     };
+  };
+
+  return preparedLines.map((prepared, index) => {
+    try {
+      return readLine(prepared, index);
+    } catch (err) {
+      // One odd line must never lose the rest of the notes: keep it exactly as typed.
+      logTechnical('Đọc ghi chú', err, prepared.raw);
+      return {
+        index,
+        rawLine: prepared.raw,
+        skip: false,
+        targetType: 'finding',
+        category: '',
+        area: lastNonEmptyArea,
+        details: prepared.text,
+        rawDetails: prepared.text,
+        sharesPhoto: prepared.sharesPhoto,
+      };
+    }
   });
 }
 
@@ -1102,9 +1215,11 @@ export function parseNotepadText(
 export function computeEntryPhotoSlotMap(
   entries: ParsedNotepadEntry[],
   checklistConsumesPhoto: boolean = false,
+  blankLinesConsumePhoto: boolean = true,
 ): Map<number, number | null> {
   const map = new Map<number, number | null>();
   let nextSlot = 0;
+  let lastSlot: number | null = null;
 
   for (const entry of entries) {
     if (entry.isAreaHeader) {
@@ -1115,7 +1230,16 @@ export function computeEntryPhotoSlotMap(
       map.set(entry.index, null);
       continue;
     }
+    if (entry.isBlank && !blankLinesConsumePhoto) {
+      map.set(entry.index, null);
+      continue;
+    }
+    if (entry.sharesPhoto && lastSlot !== null) {
+      map.set(entry.index, lastSlot);
+      continue;
+    }
     map.set(entry.index, nextSlot);
+    lastSlot = nextSlot;
     nextSlot += 1;
   }
 
@@ -1127,6 +1251,10 @@ export interface GroupedImportPreview {
   area: string;
   details: string;
   photoIndices: number[];
+  owner: string;
+  dueDate: string;
+  sourceNote: string;
+  areaCarriedOver?: boolean;
 }
 
 /**
@@ -1137,8 +1265,13 @@ export function buildGroupedFindingPreviews(
   entries: ParsedNotepadEntry[],
   mergeConsecutiveDuplicates: boolean,
   checklistConsumesPhoto: boolean = false,
+  blankLinesConsumePhoto: boolean = true,
 ): GroupedImportPreview[] {
-  const photoMap = computeEntryPhotoSlotMap(entries, checklistConsumesPhoto);
+  const photoMap = computeEntryPhotoSlotMap(
+    entries,
+    checklistConsumesPhoto,
+    blankLinesConsumePhoto,
+  );
   const groups: GroupedImportPreview[] = [];
 
   for (const entry of entries) {
@@ -1152,7 +1285,9 @@ export function buildGroupedFindingPreviews(
       last.photoIndices.length < 3 &&
       last.category.trim().toLowerCase() === entry.category.trim().toLowerCase() &&
       last.area.trim().toLowerCase() === entry.area.trim().toLowerCase() &&
-      last.details.trim().toLowerCase() === entry.details.trim().toLowerCase();
+      last.details.trim().toLowerCase() === entry.details.trim().toLowerCase() &&
+      last.owner === (entry.owner ?? '') &&
+      last.dueDate === (entry.dueDate ?? '');
 
     if (isSameAsLast) {
       if (photoSlot !== null && photoSlot !== undefined) {
@@ -1164,6 +1299,10 @@ export function buildGroupedFindingPreviews(
         area: entry.area,
         details: entry.details,
         photoIndices: photoSlot !== null && photoSlot !== undefined ? [photoSlot] : [],
+        owner: entry.owner ?? '',
+        dueDate: entry.dueDate ?? '',
+        sourceNote: entry.rawLine,
+        areaCarriedOver: entry.areaCarriedOver,
       });
     }
   }
@@ -1176,11 +1315,13 @@ export async function materializeFindingsFromEntries(
   photos: (StagingPhoto | null)[],
   mergeConsecutiveDuplicates: boolean,
   checklistConsumesPhoto: boolean = false,
+  blankLinesConsumePhoto: boolean = true,
 ): Promise<FindingRow[]> {
   const groups = buildGroupedFindingPreviews(
     entries,
     mergeConsecutiveDuplicates,
     checklistConsumesPhoto,
+    blankLinesConsumePhoto,
   );
   const rows: FindingRow[] = [];
 
@@ -1189,8 +1330,11 @@ export async function materializeFindingsFromEntries(
     for (const photoIdx of grp.photoIndices) {
       const sourcePhoto = photos[photoIdx];
       if (sourcePhoto) {
-        const cropped = await stagingPhotoToCroppedImage(sourcePhoto);
-        croppedImages.push(cropped);
+        try {
+          croppedImages.push(await stagingPhotoToCroppedImage(sourcePhoto));
+        } catch (err) {
+          logTechnical('Ghép ảnh vào dòng', err, sourcePhoto.name);
+        }
       }
     }
 
@@ -1199,10 +1343,12 @@ export async function materializeFindingsFromEntries(
       category: grp.category,
       area: grp.area,
       details: grp.details,
-      owner: '',
-      dueDate: '',
+      owner: grp.owner,
+      dueDate: grp.dueDate,
       images: croppedImages,
       notes: '',
+      sourceNote: grp.sourceNote,
+      ...(grp.areaCarriedOver && grp.area ? { areaFromAbove: grp.area } : {}),
     });
   }
 
@@ -1217,10 +1363,11 @@ export function materializeChecklistItemsFromEntries(
     .map((entry) => ({
       id: createId('chk'),
       category: entry.category,
-      area: entry.area,
+      // Checklist lines stand alone, so an area is only used when it was written
+      area: entry.areaCarriedOver ? '' : entry.area,
       details: entry.details,
-      owner: '',
-      dueDate: '',
+      owner: entry.owner ?? '',
+      dueDate: entry.dueDate ?? '',
       imageNote: '',
       notes: '',
       included: true,

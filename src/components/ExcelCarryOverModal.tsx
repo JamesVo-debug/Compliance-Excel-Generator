@@ -19,6 +19,7 @@ import {
   SavedExcelLibraryItem,
   saveExcelFileToLibrary,
 } from '../utils/libraryStorage';
+import { friendlyError } from '../utils/techLog';
 
 interface ExcelCarryOverModalProps {
   isOpen: boolean;
@@ -87,9 +88,7 @@ export const ExcelCarryOverModal: React.FC<ExcelCarryOverModalProps> = ({
       setParsedResult(null);
       setSelectedIds(new Set());
       setParseError(
-        err instanceof Error
-          ? err.message
-          : 'Không thể đọc tệp Excel (.xlsx). Vui lòng kiểm tra định dạng tệp.',
+        friendlyError('Mở báo cáo cũ', err, 'Chưa mở được file này. Vui lòng chọn file báo cáo Excel.'),
       );
     } finally {
       setIsParsing(false);
@@ -162,10 +161,10 @@ export const ExcelCarryOverModal: React.FC<ExcelCarryOverModalProps> = ({
           <div className="min-w-0">
             <h2 className="flex items-center gap-2 text-sm font-semibold text-slate-900 sm:text-base dark:text-slate-100">
               <FileSpreadsheet className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
-              <span className="truncate">Nhập từ Excel — Chuyển tiếp lỗi tồn đọng (.xlsx)</span>
+              <span className="truncate">Lấy lỗi từ báo cáo cũ</span>
             </h2>
             <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-              Tự động tách Phân loại, Khu vực, Chi tiết, Người thực hiện và ảnh nhúng trong báo cáo cũ để chuyển tiếp
+              Chọn các lỗi chưa xong để đưa vào báo cáo này, kèm cả ảnh
             </p>
           </div>
           <button
@@ -195,7 +194,7 @@ export const ExcelCarryOverModal: React.FC<ExcelCarryOverModalProps> = ({
               className="inline-flex items-center gap-1.5 rounded-md bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-60 sm:py-1.5 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
             >
               <Upload className="h-3.5 w-3.5" />
-              {isParsing ? 'Đang đọc file Excel...' : 'Chọn file báo cáo .xlsx cũ'}
+              {isParsing ? 'Đang đọc file Excel...' : 'Chọn báo cáo cũ'}
             </button>
             {fileName && (
               <span className="font-mono-tabular text-xs font-medium text-slate-700 dark:text-slate-300">
@@ -239,10 +238,10 @@ export const ExcelCarryOverModal: React.FC<ExcelCarryOverModalProps> = ({
               <div className="flex flex-col items-center justify-center rounded-lg border border-dashed border-slate-300 px-4 py-10 text-center dark:border-slate-700">
                 <FileSpreadsheet className="mb-2 h-8 w-8 text-slate-400 dark:text-slate-500" />
                 <p className="text-sm font-medium text-slate-700 dark:text-slate-300">
-                  Chọn file Excel báo cáo tuần trước (.xlsx) để lấy nhanh các lỗi chưa khắc phục
+                  Chọn file Excel của báo cáo trước
                 </p>
                 <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                  Hệ thống đọc trực tiếp trên máy bạn, tự lưu vào Thư viện và nén ảnh JPEG tương thích Outlook/Zalo.
+                  Báo cáo cũng sẽ được giữ trong Báo cáo đã lưu.
                 </p>
               </div>
 
@@ -250,7 +249,7 @@ export const ExcelCarryOverModal: React.FC<ExcelCarryOverModalProps> = ({
                 <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-950/50">
                   <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300">
                     <FolderArchive className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-                    <span>Hoặc mở nhanh từ Thư viện đã lưu ({libraryItems.length})</span>
+                    <span>Hoặc chọn từ Báo cáo đã lưu ({libraryItems.length})</span>
                   </div>
                   <div className="grid gap-2 sm:grid-cols-2">
                     {libraryItems.slice(0, 6).map((item) => (
@@ -264,11 +263,11 @@ export const ExcelCarryOverModal: React.FC<ExcelCarryOverModalProps> = ({
                           <div className="truncate text-xs font-semibold text-slate-900 dark:text-slate-100">
                             {item.fileName}
                           </div>
-                          <div className="font-mono-tabular mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                            {item.findingCount} lỗi · {item.imageCount} ảnh · Sheet {item.sheetName}
+                          <div className="font-mono-tabular mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                            {item.findingCount} lỗi · {item.imageCount} ảnh
                           </div>
                         </div>
-                        <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                        <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-xs font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
                           Chọn
                         </span>
                       </button>
@@ -281,7 +280,7 @@ export const ExcelCarryOverModal: React.FC<ExcelCarryOverModalProps> = ({
 
           {parsedResult && parsedResult.findings.length === 0 && (
             <div className="rounded-lg border border-dashed border-slate-300 px-4 py-10 text-center text-sm text-slate-600 dark:border-slate-700 dark:text-slate-300">
-              Không tìm thấy dòng lỗi nào trong trang tính &quot;{parsedResult.sheetName}&quot;.
+              Chưa tìm thấy lỗi nào trong file này.
             </div>
           )}
 
@@ -289,7 +288,7 @@ export const ExcelCarryOverModal: React.FC<ExcelCarryOverModalProps> = ({
             <div className="space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-300">
                 <span>
-                  Trang tính: <strong className="text-slate-900 dark:text-slate-100">{parsedResult.sheetName}</strong>
+                  Trang: <strong className="text-slate-900 dark:text-slate-100">{parsedResult.sheetName}</strong>
                   {' · '}
                   Tìm thấy <strong>{parsedResult.findings.length}</strong> dòng ({parsedResult.totalImagesImported} ảnh)
                 </span>
@@ -332,7 +331,7 @@ export const ExcelCarryOverModal: React.FC<ExcelCarryOverModalProps> = ({
                       />
                       <div className="min-w-0 flex-1 space-y-1">
                         <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                          <span className="font-mono-tabular rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                          <span className="font-mono-tabular rounded bg-slate-100 px-1.5 py-0.5 text-xs font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-300">
                             {item.sectionTitle}
                           </span>
                           {item.row.category && (
@@ -346,7 +345,7 @@ export const ExcelCarryOverModal: React.FC<ExcelCarryOverModalProps> = ({
                             </span>
                           )}
                           {(item.row.owner || item.row.dueDate) && (
-                            <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                            <span className="text-xs text-slate-500 dark:text-slate-400">
                               · {[item.row.owner, item.row.dueDate].filter(Boolean).join(' · ')}
                             </span>
                           )}
@@ -355,7 +354,7 @@ export const ExcelCarryOverModal: React.FC<ExcelCarryOverModalProps> = ({
                           {item.row.details || '(Không có mô tả chi tiết)'}
                         </p>
                         {item.row.notes && (
-                          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                          <p className="text-xs text-slate-500 dark:text-slate-400">
                             Ghi chú: {item.row.notes}
                           </p>
                         )}
@@ -384,7 +383,7 @@ export const ExcelCarryOverModal: React.FC<ExcelCarryOverModalProps> = ({
         {/* Footer */}
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2.5 border-t border-slate-200 bg-slate-50 px-4 py-3 sm:px-5 dark:border-slate-800 dark:bg-slate-950/60">
           <span className="text-xs text-slate-500 dark:text-slate-400">
-            Mẹo: Chỉ tích chọn các lỗi chưa khắc phục xong để đưa vào mục LỖI TỒN ĐỌNG tuần này.
+            Chọn các lỗi chưa xong.
           </span>
           <div className="flex w-full items-center gap-2 sm:w-auto">
             <button
@@ -401,7 +400,7 @@ export const ExcelCarryOverModal: React.FC<ExcelCarryOverModalProps> = ({
               className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-md bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50 sm:flex-initial dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
             >
               <Check className="h-3.5 w-3.5" />
-              Đưa {selectedCount} lỗi vào biên bản
+              Đưa {selectedCount} lỗi vào báo cáo
             </button>
           </div>
         </div>

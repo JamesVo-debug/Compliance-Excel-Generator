@@ -122,8 +122,8 @@ export const ChecklistView: React.FC<ChecklistViewProps> = ({
             )}
           </div>
         </div>
-        <p className="mt-2 text-[11px] font-medium text-slate-800/85">
-          Tick chọn các mục cần đưa vào Sheet &quot;Lỗi khắc phục khi kiểm tra&quot; khi xuất Excel/Email. Các dòng nhập từ <code className="font-mono-tabular font-bold">@</code> được tự động chọn và ghim lên đầu với nhãn <span className="font-bold text-red-700">{PRE_AUDIT_BADGE_TEXT}</span>.
+        <p className="mt-2 text-xs font-medium text-slate-800/85">
+          Chọn các mục cần đưa vào trang &quot;Lỗi khắc phục khi kiểm tra&quot; của báo cáo. Các dòng nhập từ <code className="font-mono-tabular font-bold">@</code> được tự động chọn và ghim lên đầu với nhãn <span className="font-bold text-red-700">{PRE_AUDIT_BADGE_TEXT}</span>.
         </p>
       </div>
 
@@ -175,7 +175,7 @@ export const ChecklistView: React.FC<ChecklistViewProps> = ({
                   : 'text-slate-600 hover:bg-slate-200/60 dark:text-slate-300 dark:hover:bg-slate-800'
               }`}
             >
-              Đã chọn xuất ({includedCount})
+              Đã chọn ({includedCount})
             </button>
             <button
               type="button"
@@ -186,7 +186,7 @@ export const ChecklistView: React.FC<ChecklistViewProps> = ({
                   : 'text-slate-600 hover:bg-slate-200/60 dark:text-slate-300 dark:hover:bg-slate-800'
               }`}
             >
-              Trước Audit (@)
+              Trước ngày audit
             </button>
           </div>
         </div>
@@ -206,7 +206,7 @@ export const ChecklistView: React.FC<ChecklistViewProps> = ({
             ) : (
               <>
                 <CheckSquare className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-                Chọn tất cả đang lọc
+                Chọn tất cả
               </>
             )}
           </button>
@@ -230,15 +230,15 @@ export const ChecklistView: React.FC<ChecklistViewProps> = ({
       </div>
 
       {/* Checklist Editable Table */}
-      <div className="border-b border-slate-200 px-1 text-[11px] text-slate-500 md:hidden dark:border-slate-800 dark:text-slate-400">
+      <div className="border-b border-slate-200 px-1 text-xs text-slate-500 md:hidden dark:border-slate-800 dark:text-slate-400">
         Vuốt ngang bảng bên dưới để tick chọn xuất báo cáo và chỉnh sửa nội dung.
       </div>
       <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
         <table className="w-full min-w-[1140px] border-collapse text-left text-xs">
           <thead>
             <tr className="border-b border-slate-200 bg-slate-100 text-slate-700 dark:border-slate-800 dark:bg-slate-800/80 dark:text-slate-200">
-              <th className="w-20 px-3 py-2.5 text-center font-semibold">Xuất BC</th>
-              <th className="w-28 px-2 py-2.5 text-center font-semibold">Ghim @</th>
+              <th className="w-20 px-3 py-2.5 text-center font-semibold">Đưa vào</th>
+              <th className="w-28 px-2 py-2.5 text-center font-semibold">Lên đầu</th>
               <th className="w-36 px-3 py-2.5 font-semibold">Phân loại</th>
               <th className="w-36 px-3 py-2.5 font-semibold">Khu vực</th>
               <th className="min-w-[270px] px-3 py-2.5 font-semibold">Chi tiết</th>
@@ -283,7 +283,7 @@ export const ChecklistView: React.FC<ChecklistViewProps> = ({
                           className="h-4 w-4 rounded accent-emerald-600 dark:accent-emerald-400"
                           aria-label={`Đưa mục ${idx + 1} vào báo cáo`}
                         />
-                        <span className="font-mono-tabular text-[10px] text-slate-400 dark:text-slate-500">
+                        <span className="font-mono-tabular text-xs text-slate-400 dark:text-slate-500">
                           #{idx + 1}
                         </span>
                       </label>
@@ -299,17 +299,17 @@ export const ChecklistView: React.FC<ChecklistViewProps> = ({
                         }
                         title={
                           isPriority
-                            ? 'Đang ghim lên đầu Sheet 3 với nhãn [TRƯỚC NGÀY AUDIT] — bấm để bỏ ghim'
-                            : 'Ghim lên đầu Sheet 3 với nhãn [TRƯỚC NGÀY AUDIT]'
+                            ? 'Đang ở đầu danh sách với nhãn [TRƯỚC NGÀY AUDIT]. Bấm để bỏ'
+                            : 'Đưa lên đầu danh sách với nhãn [TRƯỚC NGÀY AUDIT]'
                         }
-                        className={`inline-flex items-center gap-1 whitespace-nowrap rounded border px-2 py-1 text-[10px] font-bold transition-colors ${
+                        className={`inline-flex items-center gap-1 whitespace-nowrap rounded border px-2 py-1 text-xs font-bold transition-colors ${
                           isPriority
                             ? 'border-red-600 bg-red-600 text-white'
                             : 'border-slate-200 bg-white text-slate-500 hover:border-red-300 hover:text-red-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400 dark:hover:border-red-500/60 dark:hover:text-red-300'
                         }`}
                       >
                         <Pin className="h-3 w-3" />
-                        {isPriority ? 'TRƯỚC AUDIT' : 'Ghim @'}
+                        {isPriority ? 'TRƯỚC AUDIT' : 'Lên đầu'}
                       </button>
                     </td>
                     <td className="px-2 py-2">
@@ -333,7 +333,7 @@ export const ChecklistView: React.FC<ChecklistViewProps> = ({
                     <td className="px-2 py-2">
                       {isPriority && (
                         <div className="mb-1 px-2">
-                          <span className="inline-block rounded bg-red-600 px-1.5 py-0.5 text-[10px] font-bold tracking-wide text-white">
+                          <span className="inline-block rounded bg-red-600 px-1.5 py-0.5 text-xs font-bold tracking-wide text-white">
                             {PRE_AUDIT_BADGE_TEXT}
                           </span>
                         </div>
@@ -387,7 +387,7 @@ export const ChecklistView: React.FC<ChecklistViewProps> = ({
                         <button
                           type="button"
                           onClick={() => onPromoteToReport(item, resolvedCategory)}
-                          className="inline-flex items-center gap-1 whitespace-nowrap rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-800 transition-colors hover:border-slate-900 hover:bg-slate-900 hover:text-white dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-slate-100 dark:hover:bg-slate-100 dark:hover:text-slate-900"
+                          className="inline-flex items-center gap-1 whitespace-nowrap rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-800 transition-colors hover:border-slate-900 hover:bg-slate-900 hover:text-white dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-slate-100 dark:hover:bg-slate-100 dark:hover:text-slate-900"
                           title="Sao chép lỗi này sang Biên bản kiểm tra chính"
                         >
                           <ArrowRightCircle className="h-3.5 w-3.5" />

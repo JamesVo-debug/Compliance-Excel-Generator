@@ -109,7 +109,9 @@ export const BulkNotepadImportModal: React.FC<BulkNotepadImportModalProps> = ({
         sections.some((s) => s.id === prev) ? prev : sections[0].id,
       );
     }
-  }, [isOpen, stagingPhotos, sections]);
+    // Only when the window opens: adding a photo must not undo the order arranged so far
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen]);
 
   const useTightenedDt1 = isTightenedFactoryZones(factoryId);
   const areaOptionNames = useMemo(
@@ -365,17 +367,17 @@ export const BulkNotepadImportModal: React.FC<BulkNotepadImportModalProps> = ({
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-2 backdrop-blur-[2px] sm:p-4"
       role="dialog"
       aria-modal="true"
-      aria-label="Nhập thông minh từ Ghi chú tốc ký và Ảnh hiện trường"
+      aria-label="Nhập ghi chú và ảnh"
     >
       <div className="flex max-h-[94dvh] w-full max-w-7xl flex-col overflow-hidden rounded-lg border border-slate-200 bg-white shadow-xl dark:border-slate-800 dark:bg-slate-900">
         {/* Modal Header */}
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2.5 border-b border-slate-200 px-3.5 py-2.5 sm:gap-3 sm:px-5 sm:py-3.5 dark:border-slate-800">
           <div className="min-w-0 flex-1">
             <h2 className="text-sm font-semibold text-slate-900 sm:text-base dark:text-slate-100">
-              Nhập từ ghi chú / Zalo &amp; Ảnh hiện trường
+              Nhập ghi chú và ảnh
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Dán ghi chú từ Zalo/điện thoại hoặc tải file .txt — tự chuẩn hóa câu văn báo cáo và ghép ảnh theo thứ tự
+              Mỗi lỗi một dòng. Ảnh được ghép theo thứ tự.
             </p>
           </div>
           <div className="flex shrink-0 items-center gap-2">
@@ -385,7 +387,7 @@ export const BulkNotepadImportModal: React.FC<BulkNotepadImportModalProps> = ({
               className="inline-flex items-center gap-1.5 rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
             >
               <BookOpen className="h-3.5 w-3.5" />
-              Từ điển quy tắc
+              Từ ngữ thường dùng
             </button>
             <button
               type="button"
@@ -407,7 +409,7 @@ export const BulkNotepadImportModal: React.FC<BulkNotepadImportModalProps> = ({
               <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
                 <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-slate-200">
                   <FileText className="h-3.5 w-3.5 text-slate-600 dark:text-slate-400" />
-                  Ghi chú tốc ký (.txt) — 1 dòng tương ứng 1 ảnh
+                  Ghi chú, mỗi dòng một ảnh
                 </label>
               <div className="flex items-center gap-2">
                 <input
@@ -423,7 +425,7 @@ export const BulkNotepadImportModal: React.FC<BulkNotepadImportModalProps> = ({
                   className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                 >
                   <Upload className="h-3 w-3" />
-                  Tải file .txt
+                  Mở tệp ghi chú
                 </button>
               </div>
             </div>
@@ -431,7 +433,7 @@ export const BulkNotepadImportModal: React.FC<BulkNotepadImportModalProps> = ({
               rows={5}
               value={rawText}
               onChange={(e) => setRawText(e.target.value)}
-              placeholder={`Dán ghi chú tốc ký từ điện thoại / Notepad vào đây:\n1. Cảnh báo cần dịch bảng TV\n(tổ cắt) vệ sinh bình PCCC\nlấn lối exit (tổ cắt)\nbỏ\nnhà vệ sinh (nữ) trần nhà bị thấm nước`}
+              placeholder={`Dán ghi chú vào đây, ví dụ:\n1. Cảnh báo cần dịch bảng TV\n(tổ cắt) vệ sinh bình PCCC\nlấn lối exit (tổ cắt)\nbỏ\nnhà vệ sinh (nữ) trần nhà bị thấm nước`}
               className="font-mono-tabular w-full rounded-md border border-slate-300 bg-white p-2.5 text-sm leading-relaxed text-slate-900 placeholder:text-slate-400 focus:border-slate-900 focus:outline-none sm:text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-slate-400"
             />
           </div>
@@ -479,12 +481,12 @@ export const BulkNotepadImportModal: React.FC<BulkNotepadImportModalProps> = ({
                 <Upload className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" />
                 {uploadProgress
                   ? `Đang xử lý ${uploadProgress.done}/${uploadProgress.total} ảnh...`
-                  : 'Tải thêm ảnh hàng loạt (.heic, .jpg, .png, .webp)'}
+                  : 'Thêm ảnh'}
               </button>
 
               {photoUploadNotice && (
                 <p
-                  className={`mt-1.5 rounded border px-2.5 py-1.5 text-[11px] ${
+                  className={`mt-1.5 rounded border px-2.5 py-1.5 text-xs ${
                     photoUploadNotice.hasIssues
                       ? 'border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-700/70 dark:bg-amber-950/50 dark:text-amber-200'
                       : 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800/70 dark:bg-emerald-950/40 dark:text-emerald-200'
@@ -504,7 +506,7 @@ export const BulkNotepadImportModal: React.FC<BulkNotepadImportModalProps> = ({
                   onChange={(e) => setRewriteToFormal(e.target.checked)}
                   className="rounded accent-slate-900 dark:accent-slate-100"
                 />
-                <span>Chuẩn hóa tốc ký sang văn phong báo cáo chuẩn</span>
+                <span>Viết lại thành câu đầy đủ</span>
               </label>
               <label className="flex cursor-pointer items-center gap-2">
                 <input
@@ -533,7 +535,7 @@ export const BulkNotepadImportModal: React.FC<BulkNotepadImportModalProps> = ({
                   onChange={(e) => setChecklistConsumesPhoto(!e.target.checked)}
                   className="rounded accent-slate-900 dark:accent-slate-100"
                 />
-                <span>Dòng &quot;@&quot; đưa vào Checklist (không chiếm lượt ảnh)</span>
+                <span>Dòng có dấu @ vào Danh mục kiểm tra, không ghép ảnh</span>
               </label>
               <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                 <div className="flex items-center gap-1.5">
@@ -575,7 +577,7 @@ export const BulkNotepadImportModal: React.FC<BulkNotepadImportModalProps> = ({
                 <span aria-hidden="true">·</span>
                 <span className="inline-flex items-center gap-1 text-amber-700 dark:text-amber-400">
                   <ClipboardCheck className="h-3.5 w-3.5" />
-                  Checklist (@): <strong>{checklistEntriesCount}</strong>
+                  Danh mục kiểm tra: <strong>{checklistEntriesCount}</strong>
                 </span>
               </>
             )}
@@ -595,7 +597,7 @@ export const BulkNotepadImportModal: React.FC<BulkNotepadImportModalProps> = ({
             <span aria-hidden="true">·</span>
             <span className="inline-flex items-center gap-1">
               <Layers className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" />
-              Xuất ra: <strong className="text-slate-900 dark:text-slate-100">{groupedPreviews.length}</strong> dòng Excel
+              Sẽ tạo: <strong className="text-slate-900 dark:text-slate-100">{groupedPreviews.length}</strong> lỗi
               {consolidatedCount > 0 && (
                 <span className="text-emerald-700 dark:text-emerald-400">
                   (đã gộp {consolidatedCount} ảnh trùng)
@@ -610,7 +612,7 @@ export const BulkNotepadImportModal: React.FC<BulkNotepadImportModalProps> = ({
                 <button
                   type="button"
                   onClick={() => handleRemovePhotoSlotAt(0)}
-                  className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                  className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2 py-0.5 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                   title="Bỏ ô ảnh #1 và kéo toàn bộ ảnh từ #2 trở xuống lên 1 dòng"
                 >
                   <ArrowUp className="h-3 w-3" />
@@ -620,7 +622,7 @@ export const BulkNotepadImportModal: React.FC<BulkNotepadImportModalProps> = ({
                   <button
                     type="button"
                     onClick={handleUndoPhotoChange}
-                    className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                    className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2 py-0.5 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                     title="Hoàn tác thao tác sắp xếp ảnh vừa rồi"
                   >
                     <RotateCcw className="h-3 w-3" />
@@ -635,7 +637,7 @@ export const BulkNotepadImportModal: React.FC<BulkNotepadImportModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setDragReorderMode('insert')}
-                  className={`rounded px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                  className={`rounded px-2 py-0.5 text-xs font-medium transition-colors ${
                     dragReorderMode === 'insert'
                       ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-700 dark:text-slate-100'
                       : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
@@ -646,7 +648,7 @@ export const BulkNotepadImportModal: React.FC<BulkNotepadImportModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setDragReorderMode('swap')}
-                  className={`rounded px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                  className={`rounded px-2 py-0.5 text-xs font-medium transition-colors ${
                     dragReorderMode === 'swap'
                       ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-700 dark:text-slate-100'
                       : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
@@ -710,15 +712,15 @@ export const BulkNotepadImportModal: React.FC<BulkNotepadImportModalProps> = ({
                           className="h-14 w-16 shrink-0 rounded border border-slate-200 object-cover opacity-70 dark:border-slate-700"
                         />
                       ) : (
-                        <div className="flex h-14 w-16 shrink-0 items-center justify-center rounded border border-dashed border-slate-200 text-[10px] text-slate-400 dark:border-slate-700 dark:text-slate-500">
+                        <div className="flex h-14 w-16 shrink-0 items-center justify-center rounded border border-dashed border-slate-200 text-xs text-slate-400 dark:border-slate-700 dark:text-slate-500">
                           #{entry.index + 1}
                         </div>
                       )}
                       <div className="min-w-0">
-                        <p className="font-mono-tabular truncate text-[11px] font-medium text-slate-700 dark:text-slate-200">
+                        <p className="font-mono-tabular truncate text-xs font-medium text-slate-700 dark:text-slate-200">
                           #{entry.index + 1} · {photo ? photo.name : 'Không ảnh'}
                         </p>
-                        <p className="truncate text-[10px] text-slate-400 dark:text-slate-500">
+                        <p className="truncate text-xs text-slate-400 dark:text-slate-500">
                           {entry.rawLine || 'Trống'}
                         </p>
                       </div>
@@ -726,7 +728,7 @@ export const BulkNotepadImportModal: React.FC<BulkNotepadImportModalProps> = ({
                     <button
                       type="button"
                       onClick={() => handleRestoreSkippedEntry(entry)}
-                      className="inline-flex shrink-0 items-center gap-1 rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-900 hover:text-white dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-100 dark:hover:text-slate-900"
+                      className="inline-flex shrink-0 items-center gap-1 rounded border border-slate-300 bg-white px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-900 hover:text-white dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-100 dark:hover:text-slate-900"
                     >
                       <RotateCcw className="h-3 w-3" />
                       Khôi phục
@@ -743,13 +745,13 @@ export const BulkNotepadImportModal: React.FC<BulkNotepadImportModalProps> = ({
           {entries.length === 0 ? (
             <div className="flex flex-col items-center justify-center rounded-lg border border-dashed border-slate-300 px-3 py-10 text-center sm:py-12 dark:border-slate-700">
               <p className="text-sm font-medium text-slate-600 dark:text-slate-300">
-                Dán nội dung ghi chú hoặc tải tệp .txt ở phía trên để xem bản chuẩn hóa tự động.
+                Dán ghi chú ở trên để xem trước.
               </p>
             </div>
           ) : activeEntries.length === 0 ? (
             <div className="flex flex-col items-center justify-center rounded-lg border border-dashed border-slate-300 px-3 py-10 text-center sm:py-12 dark:border-slate-700">
               <p className="text-sm font-medium text-slate-600 dark:text-slate-300">
-                Tất cả các dòng hiện đang ở trạng thái bỏ qua. Mở mục &quot;Xem ảnh đã bỏ qua&quot; để khôi phục.
+                Tất cả các dòng đang được bỏ qua. Bấm &quot;Xem ảnh đã bỏ qua&quot; để lấy lại.
               </p>
             </div>
           ) : (
@@ -761,7 +763,7 @@ export const BulkNotepadImportModal: React.FC<BulkNotepadImportModalProps> = ({
                   <th className="w-64 px-2.5 py-2 font-semibold sm:w-72">Ảnh khớp</th>
                   <th className="w-32 px-2.5 py-2 font-semibold">Phân loại</th>
                   <th className="w-40 px-2.5 py-2 font-semibold">Khu vực</th>
-                  <th className="px-2.5 py-2 font-semibold">Nội dung chuẩn hóa (Chi tiết)</th>
+                  <th className="px-2.5 py-2 font-semibold">Mô tả</th>
                   <th className="w-12 px-2.5 py-2 text-center font-semibold">Bỏ</th>
                 </tr>
               </thead>
@@ -775,7 +777,7 @@ export const BulkNotepadImportModal: React.FC<BulkNotepadImportModalProps> = ({
                       >
                         <td
                           colSpan={6}
-                          className="px-3 py-1.5 text-[11px] font-semibold text-slate-700 dark:text-slate-200"
+                          className="px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200"
                         >
                           <div className="flex items-center gap-2">
                             <MapPin className="h-3.5 w-3.5 shrink-0 text-slate-500 dark:text-slate-400" />
@@ -813,16 +815,16 @@ export const BulkNotepadImportModal: React.FC<BulkNotepadImportModalProps> = ({
                           }
                           title={
                             isChecklist
-                              ? 'Đang chuyển vào Checklist (@) — bấm để chuyển thành Lỗi báo cáo'
-                              : 'Đang ở Lỗi báo cáo — bấm để chuyển vào Checklist'
+                              ? 'Đang ở Danh mục kiểm tra. Bấm để chuyển thành lỗi'
+                              : 'Đang là lỗi. Bấm để chuyển vào Danh mục kiểm tra'
                           }
-                          className={`mt-1 inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] font-semibold transition-colors ${
+                          className={`mt-1 inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-xs font-semibold transition-colors ${
                             isChecklist
                               ? 'bg-amber-200/80 text-amber-900 hover:bg-amber-300 dark:bg-amber-900/70 dark:text-amber-200'
                               : 'bg-slate-200/70 text-slate-700 hover:bg-slate-300 dark:bg-slate-800 dark:text-slate-300'
                           }`}
                         >
-                          {isChecklist ? '@ Check' : 'Lỗi'}
+                          {isChecklist ? 'Danh mục' : 'Lỗi'}
                         </button>
                       </td>
                       <td
@@ -856,9 +858,9 @@ export const BulkNotepadImportModal: React.FC<BulkNotepadImportModalProps> = ({
                         }`}
                       >
                         {photoIdx === null ? (
-                          <div className="flex items-center gap-1 text-[11px] font-medium text-amber-700 dark:text-amber-300">
+                          <div className="flex items-center gap-1 text-xs font-medium text-amber-700 dark:text-amber-300">
                             <ClipboardCheck className="h-3.5 w-3.5 shrink-0" />
-                            <span>Vào Checklist (không ghép ảnh)</span>
+                            <span>Danh mục kiểm tra</span>
                           </div>
                         ) : photo ? (
                           <div
@@ -881,7 +883,7 @@ export const BulkNotepadImportModal: React.FC<BulkNotepadImportModalProps> = ({
                             />
                             <div className="min-w-0 flex-1 space-y-1">
                               <p
-                                className="truncate text-[11px] font-medium text-slate-700 dark:text-slate-200"
+                                className="truncate text-xs font-medium text-slate-700 dark:text-slate-200"
                                 title={photo.name}
                               >
                                 #{photoIdx + 1} · {photo.name}
@@ -908,7 +910,7 @@ export const BulkNotepadImportModal: React.FC<BulkNotepadImportModalProps> = ({
                                 <button
                                   type="button"
                                   onClick={() => handleRemovePhotoSlotAt(photoIdx)}
-                                  className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-medium text-red-600 hover:bg-red-50 dark:border-slate-700 dark:bg-slate-800 dark:text-red-400 dark:hover:bg-red-950/50"
+                                  className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-xs font-medium text-red-600 hover:bg-red-50 dark:border-slate-700 dark:bg-slate-800 dark:text-red-400 dark:hover:bg-red-950/50"
                                   title="Bỏ ảnh này và kéo ảnh phía dưới lên 1 dòng"
                                 >
                                   − Bỏ ảnh
@@ -918,7 +920,7 @@ export const BulkNotepadImportModal: React.FC<BulkNotepadImportModalProps> = ({
                                 <button
                                   type="button"
                                   onClick={() => handleInsertBlankPhotoSlot(photoIdx)}
-                                  className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 hover:bg-slate-200 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+                                  className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-xs font-medium text-slate-600 hover:bg-slate-200 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
                                   title="Chèn ô trống tại dòng này và đẩy ảnh từ đây xuống 1 dòng"
                                 >
                                   + Chèn trống
@@ -927,7 +929,7 @@ export const BulkNotepadImportModal: React.FC<BulkNotepadImportModalProps> = ({
                                   type="button"
                                   disabled={photoIdx === 0}
                                   onClick={() => handlePullPhotosUpFrom(photoIdx)}
-                                  className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-medium text-slate-700 hover:bg-slate-200 disabled:opacity-35 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                                  className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-xs font-medium text-slate-700 hover:bg-slate-200 disabled:opacity-35 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                                   title={
                                     photoIdx === 0
                                       ? 'Ảnh đang ở vị trí đầu tiên — dùng "− Bỏ ảnh" hoặc "Kéo tất cả lên 1" ở thanh trên'
@@ -941,14 +943,14 @@ export const BulkNotepadImportModal: React.FC<BulkNotepadImportModalProps> = ({
                           </div>
                         ) : (
                           <div className="flex flex-wrap items-center justify-between gap-1">
-                            <span className="text-[11px] italic text-slate-400 dark:text-slate-500">
+                            <span className="text-xs italic text-slate-400 dark:text-slate-500">
                               (Không có ảnh)
                             </span>
                             {photoIdx < localPhotos.length && (
                               <button
                                 type="button"
                                 onClick={() => handleRemovePhotoSlotAt(photoIdx)}
-                                className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 hover:bg-slate-200 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+                                className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-xs font-medium text-slate-600 hover:bg-slate-200 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
                                 title="Xóa ô trống này để kéo ảnh bên dưới lên"
                               >
                                 − Bỏ trống
@@ -981,7 +983,7 @@ export const BulkNotepadImportModal: React.FC<BulkNotepadImportModalProps> = ({
                           ))}
                         </select>
                         {entry.matchedCategoryKeyword && (
-                          <p className="mt-0.5 truncate text-[10px] text-slate-400 dark:text-slate-500">
+                          <p className="mt-0.5 truncate text-xs text-slate-400 dark:text-slate-500">
                             Khớp: {entry.matchedCategoryKeyword}
                           </p>
                         )}
@@ -1017,13 +1019,13 @@ export const BulkNotepadImportModal: React.FC<BulkNotepadImportModalProps> = ({
                           }
                           className="w-full rounded border border-slate-200 bg-white px-2 py-1 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                         />
-                        <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[10px] text-slate-400 dark:text-slate-500">
+                        <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-slate-400 dark:text-slate-500">
                           <span className="truncate">Gốc: {entry.rawLine}</span>
                           {entry.matchedRuleName && (
                             <>
                               <span aria-hidden="true">·</span>
                               <span className="text-emerald-700 dark:text-emerald-400">
-                                Chuẩn hóa: {entry.matchedRuleName}
+                                Câu mẫu: {entry.matchedRuleName}
                               </span>
                             </>
                           )}
@@ -1057,7 +1059,7 @@ export const BulkNotepadImportModal: React.FC<BulkNotepadImportModalProps> = ({
 
         {/* Footer Actions */}
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2.5 border-t border-slate-200 bg-slate-50 px-3.5 py-2.5 sm:px-5 sm:py-3 dark:border-slate-800 dark:bg-slate-950/60">
-          <span className="text-[11px] text-slate-500 sm:text-xs dark:text-slate-400">
+          <span className="text-xs text-slate-500 sm:text-xs dark:text-slate-400">
             Dòng có tiền tố <code className="font-mono-tabular font-semibold">@</code> tự động tick vào báo cáo &amp; ghim <span className="font-semibold text-red-600 dark:text-red-400">[TRƯỚC NGÀY AUDIT]</span>; sau khi tạo lỗi bạn có thể bấm Cắt trên từng ảnh để khoanh đỏ.
           </span>
           <div className="flex w-full items-center gap-2 sm:w-auto">
@@ -1078,10 +1080,10 @@ export const BulkNotepadImportModal: React.FC<BulkNotepadImportModalProps> = ({
               {isApplying
                 ? 'Đang xử lý ảnh...'
                 : groupedPreviews.length > 0 && checklistEntriesCount > 0
-                  ? `Tạo ${groupedPreviews.length} lỗi & ${checklistEntriesCount} Checklist`
+                  ? `Tạo ${groupedPreviews.length} lỗi và ${checklistEntriesCount} mục kiểm tra`
                   : checklistEntriesCount > 0
-                    ? `Thêm ${checklistEntriesCount} mục vào Checklist`
-                    : `Tạo ${groupedPreviews.length} dòng lỗi vào biên bản`}
+                    ? `Thêm ${checklistEntriesCount} mục vào Danh mục kiểm tra`
+                    : `Tạo ${groupedPreviews.length} lỗi`}
             </button>
           </div>
         </div>

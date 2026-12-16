@@ -81,15 +81,15 @@ export const GoogleDriveSyncBadge: React.FC<GoogleDriveSyncBadgeProps> = ({
       case 'disconnected':
         return 'Kết nối Google Drive';
       case 'syncing':
-        return 'Đang đồng bộ Drive...';
+        return 'Đang lưu lên Google Drive';
       case 'synced':
         return lastSyncedLabel
-          ? `✓ Đã đồng bộ Drive (${lastSyncedLabel})`
-          : '✓ Đã đồng bộ Drive';
+          ? `Đã lưu lên Google Drive (${lastSyncedLabel})`
+          : 'Đã lưu lên Google Drive';
       case 'offline_queued':
-        return `Chờ có mạng để đồng bộ (${pendingCount} mục)`;
+        return `Chờ có mạng để lưu lên Google Drive (${pendingCount} mục)`;
       case 'token_expired':
-        return 'Phiên Drive hết hạn — Bấm để kết nối lại';
+        return 'Kết nối lại Google Drive';
     }
   })();
 
@@ -133,7 +133,7 @@ export const GoogleDriveSyncBadge: React.FC<GoogleDriveSyncBadgeProps> = ({
       <button
         type="button"
         onClick={handlePrimaryClick}
-        className={`inline-flex max-w-[165px] items-center gap-1.5 rounded-md border px-2 py-1.5 text-[11px] font-medium transition-colors sm:max-w-none sm:px-2.5 sm:text-xs ${buttonClasses}`}
+        className={`inline-flex max-w-[165px] items-center gap-1.5 rounded-md border px-2 py-1.5 text-xs font-medium transition-colors sm:max-w-none sm:px-2.5 sm:text-xs ${buttonClasses}`}
         title={`${label} · Thư mục Drive: ${rootFolderName}/${tourFolderName}`}
       >
         {status === 'disconnected' && <GoogleGLogo className="h-3.5 w-3.5 shrink-0" />}
@@ -180,22 +180,22 @@ export const GoogleDriveSyncBadge: React.FC<GoogleDriveSyncBadgeProps> = ({
                   {user?.displayName || 'Tài khoản Google Drive'}
                 </div>
                 {user?.emailAddress && (
-                  <div className="truncate text-[11px] text-slate-500 dark:text-slate-400">
+                  <div className="truncate text-xs text-slate-500 dark:text-slate-400">
                     {user.emailAddress}
                   </div>
                 )}
-                <div className="mt-1 inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+                <div className="mt-1 inline-flex items-center gap-1 text-xs font-medium text-emerald-700 dark:text-emerald-400">
                   <Check className="h-3 w-3 shrink-0" />
-                  <span>Chỉ truy cập tệp do ứng dụng tạo</span>
+                  <span>Chỉ dùng tệp do ứng dụng này tạo</span>
                 </div>
               </div>
             </div>
 
-            <div className="space-y-2 py-2.5 text-[11px] text-slate-600 dark:text-slate-300">
+            <div className="space-y-2 py-2.5 text-xs text-slate-600 dark:text-slate-300">
               <div className="rounded-md border border-slate-200/80 bg-slate-50/80 p-2 dark:border-slate-800 dark:bg-slate-950/60">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-medium text-slate-500 dark:text-slate-400">
-                    Thư mục lưu Drive:
+                    Thư mục:
                   </span>
                   {!isEditingFolder && (
                     <button
@@ -204,7 +204,7 @@ export const GoogleDriveSyncBadge: React.FC<GoogleDriveSyncBadgeProps> = ({
                         setFolderDraftInput(tourFolderName);
                         setIsEditingFolder(true);
                       }}
-                      className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-slate-600 hover:bg-slate-200/70 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white"
+                      className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs font-medium text-slate-600 hover:bg-slate-200/70 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white"
                     >
                       <Pencil className="h-3 w-3" />
                       <span>Đổi tên</span>
@@ -218,7 +218,7 @@ export const GoogleDriveSyncBadge: React.FC<GoogleDriveSyncBadgeProps> = ({
                   </div>
                 ) : (
                   <div className="mt-1.5 space-y-2">
-                    <div className="text-[10px] text-slate-400 dark:text-slate-500">
+                    <div className="text-xs text-slate-400 dark:text-slate-500">
                       \{rootFolderName}\
                     </div>
                     <input
@@ -238,14 +238,14 @@ export const GoogleDriveSyncBadge: React.FC<GoogleDriveSyncBadgeProps> = ({
                       autoFocus
                       className="font-mono-tabular w-full rounded border border-slate-300 bg-white px-2 py-1.5 text-xs font-medium text-slate-900 focus:border-slate-900 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:focus:border-slate-400"
                     />
-                    <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                    <div className="text-xs text-slate-500 dark:text-slate-400">
                       Mặc định: <span className="font-mono-tabular">{defaultTourFolderName}</span>
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5">
                       <button
                         type="button"
                         onClick={handleSaveFolderName}
-                        className="rounded bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-slate-800 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
+                        className="rounded bg-slate-900 px-2.5 py-1 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
                       >
                         Lưu tên
                       </button>
@@ -256,7 +256,7 @@ export const GoogleDriveSyncBadge: React.FC<GoogleDriveSyncBadgeProps> = ({
                             onResetFolderName();
                             setIsEditingFolder(false);
                           }}
-                          className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                          className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                         >
                           <RotateCcw className="h-3 w-3" />
                           <span>Mặc định</span>
@@ -265,7 +265,7 @@ export const GoogleDriveSyncBadge: React.FC<GoogleDriveSyncBadgeProps> = ({
                       <button
                         type="button"
                         onClick={() => setIsEditingFolder(false)}
-                        className="rounded px-2 py-1 text-[11px] text-slate-500 hover:bg-slate-200/60 dark:text-slate-400 dark:hover:bg-slate-800"
+                        className="rounded px-2 py-1 text-xs text-slate-500 hover:bg-slate-200/60 dark:text-slate-400 dark:hover:bg-slate-800"
                       >
                         Hủy
                       </button>
@@ -282,20 +282,20 @@ export const GoogleDriveSyncBadge: React.FC<GoogleDriveSyncBadgeProps> = ({
               </div>
               {pendingCount > 0 && (
                 <div>
-                  <span className="text-slate-400 dark:text-slate-500">Hàng đợi đồng bộ:</span>{' '}
+                  <span className="text-slate-400 dark:text-slate-500">Đang chờ:</span>{' '}
                   <span className="font-mono-tabular font-semibold text-amber-700 dark:text-amber-300">
                     {pendingCount} mục
                   </span>
                 </div>
               )}
               {errorMessage && (
-                <div className="rounded bg-red-50 px-2 py-1 text-[11px] text-red-700 dark:bg-red-950/40 dark:text-red-300">
+                <div className="rounded bg-red-50 px-2 py-1 text-xs text-red-700 dark:bg-red-950/40 dark:text-red-300">
                   {errorMessage}
                 </div>
               )}
               {status === 'offline_queued' && (
-                <div className="rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] leading-relaxed text-slate-600 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-300">
-                  Ảnh &amp; lỗi đã lưu an toàn trên máy. Khi có Wi-Fi/4G trở lại, ứng dụng sẽ tự tải phần còn thiếu lên Drive (không tải trùng ảnh cũ).
+                <div className="rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs leading-relaxed text-slate-600 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-300">
+                  Báo cáo vẫn được lưu trên máy và sẽ tự lên Google Drive khi có mạng.
                 </div>
               )}
             </div>

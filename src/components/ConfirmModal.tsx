@@ -33,7 +33,7 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
         <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3 sm:px-5 sm:py-3.5 dark:border-slate-800">
           <div className="flex items-center gap-2 text-slate-900 dark:text-slate-100">
             <AlertTriangle className={`h-4 w-4 shrink-0 ${danger ? 'text-red-600 dark:text-red-400' : 'text-amber-600 dark:text-amber-400'}`} />
-            <h3 className="text-sm font-semibold">{title}</h3>
+            <h3 className="text-lg font-bold">{title}</h3>
           </div>
           <button
             type="button"
@@ -46,21 +46,21 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
         </div>
 
         <div className="px-4 py-3.5 sm:px-5 sm:py-4">
-          <p className="text-sm leading-relaxed text-slate-600 dark:text-slate-300">{message}</p>
+          <p className="text-base leading-relaxed text-slate-600 dark:text-slate-300">{message}</p>
         </div>
 
         <div className="flex items-center justify-end gap-2 border-t border-slate-200 bg-slate-50 px-4 py-3 sm:px-5 dark:border-slate-800 dark:bg-slate-950/60">
           <button
             type="button"
             onClick={onCancel}
-            className="whitespace-nowrap rounded-md border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 sm:py-1.5 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+            className="whitespace-nowrap rounded-md border border-slate-300 bg-white min-h-12 px-5 text-base font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
           >
             Hủy
           </button>
           <button
             type="button"
             onClick={onConfirm}
-            className={`whitespace-nowrap rounded-md px-3.5 py-2 text-xs font-semibold sm:py-1.5 ${
+            className={`whitespace-nowrap rounded-md min-h-12 px-5 text-base font-semibold ${
               danger
                 ? 'bg-red-600 text-white hover:bg-red-700'
                 : 'bg-slate-900 text-white hover:bg-slate-800 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white'

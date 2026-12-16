@@ -45,7 +45,7 @@ export const AppSplashScreen: React.FC<AppSplashScreenProps> = ({ isDataReady })
           <ClipboardCheck className="h-8 w-8 text-emerald-600 dark:text-emerald-400" />
         </div>
 
-        <span className="mb-2 rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold tracking-wide text-emerald-800 dark:border-emerald-900/70 dark:bg-emerald-950/60 dark:text-emerald-300">
+        <span className="mb-2 rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold tracking-wide text-emerald-800 dark:border-emerald-900/70 dark:bg-emerald-950/60 dark:text-emerald-300">
           Phiên bản Tiếng Việt
         </span>
 
@@ -66,7 +66,7 @@ export const AppSplashScreen: React.FC<AppSplashScreenProps> = ({ isDataReady })
           />
         </div>
 
-        <p className="mt-2.5 text-[11px] text-slate-400 dark:text-slate-500">
+        <p className="mt-2.5 text-xs text-slate-400 dark:text-slate-500">
           {isDataReady ? 'Sẵn sàng làm việc' : 'Đang nạp dữ liệu biên bản...'}
         </p>
       </div>
@@ -76,7 +76,7 @@ export const AppSplashScreen: React.FC<AppSplashScreenProps> = ({ isDataReady })
           Composed and Designed by{' '}
           <span className="font-semibold text-slate-800 dark:text-slate-200">Tân Võ</span>
         </div>
-        <div className="mt-0.5 text-[11px] text-slate-400 dark:text-slate-500">
+        <div className="mt-0.5 text-xs text-slate-400 dark:text-slate-500">
           James.vo@dtuniforms.com
         </div>
       </div>

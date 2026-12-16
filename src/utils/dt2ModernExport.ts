@@ -23,10 +23,14 @@ import {
   orderDt2FindingsForSheet2,
   resolveDt2Sheet2Anchor,
 } from './dt2FieldExport';
+import { tryExcelImage } from './imageHelpers';
 import {
-  applyInkSaverFilterToDataUrl,
-  ensureExcelCompatibleDataUrl,
-} from './imageHelpers';
+  letScreenUpdate,
+  makeWorkbookSafe,
+  photoSkippedNotice,
+  unreadablePhotoText,
+  WorkbookBuildOptions,
+} from './workbookSafety';
 import { getSectionRowsForRender } from './mergeHelpers';
 import { getCategoryColorStyle, getZoneGroupVisualStyle } from './reportColors';
 
@@ -102,6 +106,7 @@ function estimateModernIssueHeightPt(details: string, isPortrait: boolean): numb
 export async function buildDt2ModernWorkbook(
   draft: InspectionReportDraft,
   patchBuffer: (raw: ArrayBuffer) => Promise<ArrayBuffer>,
+  options: WorkbookBuildOptions = {},
 ): Promise<ArrayBuffer> {
   const baseFont: Partial<ExcelJS.Font> = {
     name: 'Calibri',
@@ -159,7 +164,7 @@ export async function buildDt2ModernWorkbook(
       },
     },
     headerFooter: {
-      oddFooter: `&L${factoryLabel} · Audit Pro · Ngày ${formattedDate}&RTrang &P / &N`,
+      oddFooter: `&L${factoryLabel} · Ngày ${formattedDate}&RTrang &P / &N`,
     },
   });
 
@@ -401,7 +406,7 @@ export async function buildDt2ModernWorkbook(
       },
     },
     headerFooter: {
-      oddFooter: `&L${factoryLabel} · Audit Pro · Ngày ${formattedDate}&RTrang &P / &N`,
+      oddFooter: `&L${factoryLabel} · Ngày ${formattedDate}&RTrang &P / &N`,
     },
   });
 
@@ -418,6 +423,10 @@ export async function buildDt2ModernWorkbook(
     emptyCell.border = MODERN_CARD_BORDER;
   } else {
     for (let i = 0; i < sheet2Items.length; i += 1) {
+      if (i > 0 && i % 10 === 0) {
+        options.onProgress?.(`Đang tạo trang ảnh: ${i}/${sheet2Items.length}`);
+        await letScreenUpdate();
+      }
       const item = sheet2Items[i];
       const zoneStyle = getZoneGroupVisualStyle(item.zoneGroup.id);
       const catStyle = getCategoryColorStyle(item.row.category);
@@ -540,15 +549,19 @@ export async function buildDt2ModernWorkbook(
           12,
         );
         const compatible = await Promise.all(
-          placements.map((p) =>
-            useInkSaver
-              ? applyInkSaverFilterToDataUrl(p.image.dataUrl)
-              : ensureExcelCompatibleDataUrl(p.image.dataUrl),
-          ),
+          placements.map((p) => tryExcelImage(p.image, useInkSaver)),
         );
+        const unreadable = compatible.filter((file) => !file).length;
+        if (unreadable > 0) {
+          photoCell.value = unreadablePhotoText(unreadable);
+          photoCell.font = { ...baseFont, size: 12, italic: true, color: { argb: 'FF64748B' } };
+          photoCell.alignment = { horizontal: 'center', vertical: 'bottom', wrapText: true };
+          options.onNotice?.(photoSkippedNotice(unreadable, item.row.details));
+        }
         for (let pIdx = 0; pIdx < placements.length; pIdx += 1) {
           const pl = placements[pIdx];
           const safe = compatible[pIdx];
+          if (!safe) continue;
           const imageId = wb.addImage({
             base64: safe.dataUrl,
             extension: safe.extension,
@@ -755,6 +768,9 @@ export async function buildDt2ModernWorkbook(
     }
   }
 
+  options.onProgress?.('Đang hoàn tất file Excel');
+  await letScreenUpdate();
+  makeWorkbookSafe(wb, options);
   const rawBuffer = (await wb.xlsx.writeBuffer()) as ArrayBuffer;
   return patchBuffer(rawBuffer);
 }

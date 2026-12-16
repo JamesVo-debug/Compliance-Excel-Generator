@@ -32,6 +32,7 @@ import {
   loadDriveSyncMeta,
   saveDriveSyncMeta,
 } from '../utils/storage';
+import { friendlyError, logTechnical } from '../utils/techLog';
 
 const REPORT_SYNC_DEBOUNCE_MS = 3500;
 const TOKEN_PREEMPTIVE_REFRESH_MS = 4 * 60 * 1000;
@@ -553,12 +554,16 @@ export function useGoogleDriveSync({
         } catch (err) {
           if (err instanceof DriveAuthExpiredError) {
             setStatus('token_expired');
-            setErrorMessage(err.message);
+            logTechnical('Google Drive', err);
+            setErrorMessage('Vui lòng kết nối lại Google Drive');
           } else if (err instanceof DriveOfflineError) {
             setStatus('offline_queued');
           } else {
-            const msg =
-              err instanceof Error ? err.message : 'Lỗi đồng bộ Google Drive';
+            const msg = friendlyError(
+              'Google Drive',
+              err,
+              'Chưa lưu lên Google Drive được. Báo cáo vẫn ở trên máy này',
+            );
             setErrorMessage(msg);
             setStatus(
               typeof navigator !== 'undefined' && !navigator.onLine
@@ -566,7 +571,7 @@ export function useGoogleDriveSync({
                 : 'synced',
             );
             if (typeof navigator === 'undefined' || navigator.onLine) {
-              onNotify?.(`Google Drive: ${msg}`);
+              onNotify?.(msg);
             }
           }
         }
@@ -727,9 +732,7 @@ export function useGoogleDriveSync({
       } else {
         setStatus('disconnected');
       }
-      if (err instanceof Error && err.message) {
-        onNotify?.(err.message);
-      }
+      onNotify?.(friendlyError('Google Drive', err, 'Chưa kết nối được Google Drive'));
     }
   }, [onNotify, runSync, scheduleTokenRenewalCheck, tourKey, updateMeta]);
 

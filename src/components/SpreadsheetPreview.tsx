@@ -496,7 +496,7 @@ export const SpreadsheetPreview: React.FC<SpreadsheetPreviewProps> = ({
                   ? 'border-violet-600 bg-violet-50 text-violet-800 hover:bg-violet-100 dark:border-violet-500/70 dark:bg-violet-950/60 dark:text-violet-300 dark:hover:bg-violet-900/60'
                   : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800'
               }`}
-              title="Tự động xếp các mục cùng Khu vực đứng cạnh nhau trong từng phần khi Xem trước / Xuất Excel"
+              title="Tự động xếp các mục cùng Khu vực đứng cạnh nhau trong từng phần khi Xem trước / Tải Excel"
             >
               <Layers className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">Gom theo Khu vực</span>
@@ -551,7 +551,7 @@ export const SpreadsheetPreview: React.FC<SpreadsheetPreviewProps> = ({
                   ? 'border-sky-600 bg-sky-50 text-sky-800 hover:bg-sky-100 dark:border-sky-500/70 dark:bg-sky-950/60 dark:text-sky-300 dark:hover:bg-sky-900/60'
                   : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800'
               }`}
-              title="Đổi hướng giấy A4 cho Sheet Ảnh hiện trường (mặc định: Dọc / Portrait)"
+              title="Đổi hướng giấy của trang ảnh"
             >
               <FileText className="h-3.5 w-3.5" />
               <span>{isDt2Portrait ? 'A4 Dọc' : 'A4 Ngang'}</span>
@@ -568,7 +568,7 @@ export const SpreadsheetPreview: React.FC<SpreadsheetPreviewProps> = ({
                   ? 'border-amber-600 bg-amber-50 text-amber-800 hover:bg-amber-100 dark:border-amber-500/70 dark:bg-amber-950/60 dark:text-amber-300 dark:hover:bg-amber-900/60'
                   : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800'
               }`}
-              title="Tự động tăng sáng & tương phản ảnh khi xuất Excel / Email mẫu ĐT2 để in laser đen-trắng không bị bệt tối"
+              title="Ảnh sáng và rõ hơn khi in đen trắng"
             >
               <Sun className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">Sáng rõ in ĐT</span>
@@ -608,7 +608,7 @@ export const SpreadsheetPreview: React.FC<SpreadsheetPreviewProps> = ({
                   ? 'border-slate-900 bg-slate-900 text-white hover:bg-slate-800 dark:border-slate-100 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white'
                   : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800'
               }`}
-              title="Xem trước toàn bộ bảng & ảnh ở chế độ mô phỏng máy in laser Đen–Trắng"
+              title="Xem thử bản in đen trắng"
             >
               <Printer className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">Xem bản in Đen–Trắng</span>
@@ -621,10 +621,10 @@ export const SpreadsheetPreview: React.FC<SpreadsheetPreviewProps> = ({
               type="button"
               onClick={onOpenBatchBwOptimizer}
               className="inline-flex items-center gap-1.5 rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap text-slate-800 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800"
-              title="Tăng sáng & tương phản hàng loạt toàn bộ ảnh để in laser đen–trắng không bị tối"
+              title="Làm rõ tất cả ảnh để in đen trắng"
             >
               <Sparkles className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
-              <span className="hidden sm:inline">Tối ưu ảnh ĐT</span>
+              <span className="hidden sm:inline">Làm rõ ảnh</span>
               <span className="sm:hidden">Tối ưu ảnh</span>
             </button>
           )}
@@ -658,10 +658,10 @@ export const SpreadsheetPreview: React.FC<SpreadsheetPreviewProps> = ({
             >
               <ClipboardCopy className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">
-                {isCopyingClipboard ? 'Đang copy...' : 'Copy để paste vào Email'}
+                {isCopyingClipboard ? 'Đang chép' : 'Chép vào email'}
               </span>
               <span className="sm:hidden">
-                {isCopyingClipboard ? 'Đang copy...' : 'Copy Email'}
+                {isCopyingClipboard ? 'Đang chép' : 'Chép'}
               </span>
             </button>
           )}
@@ -674,7 +674,7 @@ export const SpreadsheetPreview: React.FC<SpreadsheetPreviewProps> = ({
               className="inline-flex items-center gap-1.5 rounded bg-slate-900 px-3 py-1.5 text-xs font-semibold whitespace-nowrap text-white hover:bg-slate-800 disabled:opacity-60 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
             >
               <Download className="h-3.5 w-3.5" />
-              <span>{isExporting ? 'Đang xuất...' : 'Xuất Excel'}</span>
+              <span>{isExporting ? 'Đang xuất...' : 'Tải Excel'}</span>
             </button>
           )}
         </div>
@@ -686,7 +686,7 @@ export const SpreadsheetPreview: React.FC<SpreadsheetPreviewProps> = ({
           <div className="flex flex-wrap items-center gap-2">
             <Printer className="h-3.5 w-3.5 shrink-0 text-slate-700 dark:text-slate-300" />
             <span className="font-semibold text-slate-900 dark:text-slate-100">
-              Mô phỏng bản in laser Đen–Trắng
+              Xem thử bản in đen trắng
             </span>
             <span className="hidden text-slate-500 sm:inline dark:text-slate-400">
               · Kiểm tra độ rõ ảnh hiện trường &amp; khoảng trống ghi tay trước khi xuất Excel
@@ -1816,7 +1816,7 @@ export const SpreadsheetPreview: React.FC<SpreadsheetPreviewProps> = ({
                           isDt2Modern ? 'border-slate-300' : 'border-black'
                         }`}
                       >
-                        Chưa chọn hạng mục nào trong "Lỗi khắc phục khi kiểm tra" — hãy tích chọn ở tab Checklist hoặc dán ghi chú có @.
+                        Chưa chọn hạng mục nào trong "Lỗi khắc phục khi kiểm tra" — chọn ở Danh mục kiểm tra hoặc dán ghi chú có dấu @.
                       </td>
                     </tr>
                   ) : (

@@ -55,7 +55,7 @@ export const DictionaryModal: React.FC<DictionaryModalProps> = ({
     a.click();
     document.body.removeChild(a);
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-    onNotify('Đã xuất tệp Từ điển chuẩn hóa (.json)');
+    onNotify('Đã tải danh sách từ ngữ');
   };
 
   const handleImportDict = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -65,22 +65,22 @@ export const DictionaryModal: React.FC<DictionaryModalProps> = ({
     try {
       const parsed = JSON.parse(await file.text()) as unknown;
       if (!validateDictionary(parsed)) {
-        onNotify('Tệp JSON không đúng cấu trúc Từ điển tuân thủ');
+        onNotify('Tệp này không phải danh sách từ ngữ');
         return;
       }
       onChangeDictionary(parsed);
-      onNotify('Đã nhập Từ điển chuẩn hóa mới');
+      onNotify('Đã dùng danh sách từ ngữ mới');
     } catch {
-      onNotify('Không thể đọc tệp từ điển JSON');
+      onNotify('Chưa mở được tệp này');
     }
   };
 
   const handleAddPhraseRule = () => {
     const newRule: PhraseRewriteRule = {
       id: createId('rule'),
-      name: 'Quy tắc mới',
+      name: 'Câu mới',
       patterns: ['từ khóa viết tắt'],
-      rewriteDetails: 'Nội dung chuẩn hóa đầy đủ cho báo cáo',
+      rewriteDetails: 'Câu đầy đủ trong báo cáo',
       defaultCategory: dictionary.categories[0] ?? 'An toàn',
       enabled: true,
     };
@@ -142,7 +142,7 @@ export const DictionaryModal: React.FC<DictionaryModalProps> = ({
     const newRule: AreaAliasRule = {
       id: createId('area'),
       aliases: ['viết tắt khu vực'],
-      normalizedArea: 'Tên khu vực chuẩn',
+      normalizedArea: 'Tên khu vực đầy đủ',
     };
     onChangeDictionary({
       ...dictionary,
@@ -155,17 +155,17 @@ export const DictionaryModal: React.FC<DictionaryModalProps> = ({
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-2 backdrop-blur-[2px] sm:p-4"
       role="dialog"
       aria-modal="true"
-      aria-label="Quản lý Từ điển chuẩn hóa & Tự điền"
+      aria-label="Từ ngữ thường dùng"
     >
       <div className="flex max-h-[94dvh] w-full max-w-5xl flex-col overflow-hidden rounded-lg border border-slate-200 bg-white shadow-xl dark:border-slate-800 dark:bg-slate-900">
         {/* Header */}
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2.5 border-b border-slate-200 px-3.5 py-2.5 sm:gap-3 sm:px-5 sm:py-3.5 dark:border-slate-800">
           <div className="min-w-0 flex-1">
             <h2 className="text-sm font-semibold text-slate-900 sm:text-base dark:text-slate-100">
-              Từ điển Chuẩn hóa &amp; Tự động điền
+              Từ ngữ thường dùng
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Tùy chỉnh từ khóa nhận diện Phân loại, chuẩn hóa Khu vực và quy tắc viết lại ghi chú tốc ký · Tự lưu trên trình duyệt
+              Từ viết tắt, câu mẫu, phân loại và khu vực. Thay đổi được lưu ngay.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
@@ -182,7 +182,7 @@ export const DictionaryModal: React.FC<DictionaryModalProps> = ({
               className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
             >
               <Upload className="h-3.5 w-3.5" />
-              Nhập .json
+              Mở danh sách
             </button>
             <button
               type="button"
@@ -190,13 +190,13 @@ export const DictionaryModal: React.FC<DictionaryModalProps> = ({
               className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
             >
               <Download className="h-3.5 w-3.5" />
-              Xuất .json
+              Tải danh sách
             </button>
             <button
               type="button"
               onClick={() => {
                 onChangeDictionary(cloneDefaultDictionary());
-                onNotify('Đã khôi phục từ điển chuẩn hóa mặc định');
+                onNotify('Đã dùng lại danh sách ban đầu');
               }}
               className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
             >
@@ -225,7 +225,7 @@ export const DictionaryModal: React.FC<DictionaryModalProps> = ({
                 : 'border-transparent text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
             }`}
           >
-            Quy tắc chuẩn hóa câu ({dictionary.phraseRules.length})
+            Câu mẫu ({dictionary.phraseRules.length})
           </button>
           <button
             type="button"
@@ -236,7 +236,7 @@ export const DictionaryModal: React.FC<DictionaryModalProps> = ({
                 : 'border-transparent text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
             }`}
           >
-            Nhận diện Phân loại ({dictionary.categoryRules.length})
+            Phân loại ({dictionary.categoryRules.length})
           </button>
           <button
             type="button"
@@ -247,7 +247,7 @@ export const DictionaryModal: React.FC<DictionaryModalProps> = ({
                 : 'border-transparent text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
             }`}
           >
-            Khu vực &amp; Bí danh ({dictionary.areas.length})
+            Khu vực ({dictionary.areas.length})
           </button>
         </div>
 
@@ -257,7 +257,7 @@ export const DictionaryModal: React.FC<DictionaryModalProps> = ({
             <div className="space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-xs text-slate-600 dark:text-slate-400">
-                  Mỗi quy tắc khớp các cụm viết tắt (phân tách bằng dấu phẩy) và chuyển sang câu văn báo cáo chuẩn.
+                  Khi ghi chú có từ viết tắt, báo cáo sẽ dùng câu đầy đủ.
                 </p>
                 <button
                   type="button"
@@ -265,7 +265,7 @@ export const DictionaryModal: React.FC<DictionaryModalProps> = ({
                   className="inline-flex shrink-0 items-center gap-1 rounded-md bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
                 >
                   <Plus className="h-3.5 w-3.5" />
-                  Thêm quy tắc câu
+                  Thêm câu mẫu
                 </button>
               </div>
 
@@ -274,9 +274,9 @@ export const DictionaryModal: React.FC<DictionaryModalProps> = ({
                   <thead>
                     <tr className="border-b border-slate-200 bg-slate-100 text-slate-700 dark:border-slate-800 dark:bg-slate-800/80 dark:text-slate-200">
                       <th className="w-12 px-2.5 py-2 text-center font-semibold">Bật</th>
-                      <th className="w-40 px-2.5 py-2 font-semibold">Tên quy tắc</th>
-                      <th className="w-56 px-2.5 py-2 font-semibold">Từ khóa / Viết tắt (dấu phẩy)</th>
-                      <th className="px-2.5 py-2 font-semibold">Câu chuẩn báo cáo</th>
+                      <th className="w-40 px-2.5 py-2 font-semibold">Tên</th>
+                      <th className="w-56 px-2.5 py-2 font-semibold">Từ viết tắt (cách nhau bằng dấu phẩy)</th>
+                      <th className="px-2.5 py-2 font-semibold">Câu trong báo cáo</th>
                       <th className="w-32 px-2.5 py-2 font-semibold">Phân loại</th>
                       <th className="w-10 px-2.5 py-2" />
                     </tr>
@@ -341,7 +341,7 @@ export const DictionaryModal: React.FC<DictionaryModalProps> = ({
                             }
                             className="w-full rounded border border-slate-200 bg-white px-2 py-1 text-xs text-slate-800 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                           >
-                            <option value="">Tự suy luận</option>
+                            <option value="">Tự chọn</option>
                             {dictionary.categories.map((cat) => (
                               <option key={cat} value={cat}>
                                 {cat}
@@ -354,7 +354,7 @@ export const DictionaryModal: React.FC<DictionaryModalProps> = ({
                             type="button"
                             onClick={() => handleDeletePhraseRule(rule.id)}
                             className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600 dark:text-slate-500 dark:hover:bg-red-950/50 dark:hover:text-red-400"
-                            title="Xóa quy tắc"
+                            title="Xóa câu này"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
@@ -371,7 +371,7 @@ export const DictionaryModal: React.FC<DictionaryModalProps> = ({
             <div className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <p className="text-xs text-slate-600 dark:text-slate-400">
-                  Hệ thống tự gán Phân loại dựa trên thứ tự ưu tiên từ trên xuống dưới.
+                  Ghi chú có từ khóa nào sẽ được xếp vào phân loại đó, xét từ trên xuống.
                 </p>
                 <div className="flex items-center gap-2">
                   <input
@@ -399,7 +399,7 @@ export const DictionaryModal: React.FC<DictionaryModalProps> = ({
                     className="grid grid-cols-1 gap-3 rounded-md border border-slate-200 bg-slate-50/50 p-3 md:grid-cols-12 dark:border-slate-800 dark:bg-slate-800/40"
                   >
                     <div className="md:col-span-3">
-                      <label className="mb-1 block text-[11px] font-semibold text-slate-700 dark:text-slate-300">
+                      <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
                         Phân loại
                       </label>
                       <input
@@ -412,8 +412,8 @@ export const DictionaryModal: React.FC<DictionaryModalProps> = ({
                       />
                     </div>
                     <div className="md:col-span-6">
-                      <label className="mb-1 block text-[11px] font-semibold text-slate-700 dark:text-slate-300">
-                        Từ khóa nhận diện (phân tách dấu phẩy)
+                      <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                        Từ khóa (cách nhau bằng dấu phẩy)
                       </label>
                       <input
                         type="text"
@@ -430,8 +430,8 @@ export const DictionaryModal: React.FC<DictionaryModalProps> = ({
                       />
                     </div>
                     <div className="md:col-span-3">
-                      <label className="mb-1 block text-[11px] font-semibold text-slate-700 dark:text-slate-300">
-                        Ngoại trừ từ khóa (nếu có)
+                      <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                        Trừ khi có từ
                       </label>
                       <input
                         type="text"
@@ -459,16 +459,16 @@ export const DictionaryModal: React.FC<DictionaryModalProps> = ({
               {isTightenedFactoryZones(factoryId) && (
                 <div className="rounded-md border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-xs text-emerald-900 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-200">
                   <strong>Nhà máy Đức Thành 1 (TI)</strong> đang dùng danh sách{' '}
-                  <strong>23 khu vực chuẩn theo Sơ đồ PCCC</strong> (đã tự động quy đổi{' '}
+                  <strong>23 khu vực theo Sơ đồ PCCC</strong> ({' '}
                   <span className="font-semibold">&quot;Xưởng 3&quot;, &quot;Tổ cắt&quot; → Cắt Phối Hàng</span>
-                  ). Danh sách dưới đây áp dụng cho các nhà máy khác hoặc khi nhập dữ liệu ngoài sơ đồ.
+                  ). Danh sách dưới đây dùng cho các nhà máy khác.
                 </div>
               )}
               <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
               {/* Area list */}
               <div className="space-y-3 lg:col-span-5">
                 <h3 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                  Danh sách Khu vực gợi ý tự điền
+                  Khu vực gợi ý
                 </h3>
                 <div className="flex gap-2">
                   <input
@@ -525,7 +525,7 @@ export const DictionaryModal: React.FC<DictionaryModalProps> = ({
               <div className="space-y-3 lg:col-span-7">
                 <div className="flex items-center justify-between">
                   <h3 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                    Chuẩn hóa tên Khu vực từ ghi chú tốc ký
+                    Tên gọi tắt của khu vực
                   </h3>
                   <button
                     type="button"
@@ -533,7 +533,7 @@ export const DictionaryModal: React.FC<DictionaryModalProps> = ({
                     className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                   >
                     <Plus className="h-3 w-3" />
-                    Thêm ánh xạ
+                    Thêm tên gọi tắt
                   </button>
                 </div>
                 <div className="space-y-2">
@@ -561,7 +561,7 @@ export const DictionaryModal: React.FC<DictionaryModalProps> = ({
                             ),
                           })
                         }
-                        placeholder="Từ khóa (nhà vệ sinh (nữ), nvs nữ...)"
+                        placeholder="Tên gọi tắt, ví dụ: nvs nữ"
                         className="font-mono-tabular min-w-[160px] flex-1 rounded border border-slate-300 bg-white px-2 py-1 text-xs text-slate-700 placeholder:text-slate-400 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200 dark:placeholder:text-slate-500"
                       />
                       <span className="text-xs text-slate-400 dark:text-slate-500">→</span>
@@ -578,7 +578,7 @@ export const DictionaryModal: React.FC<DictionaryModalProps> = ({
                             ),
                           })
                         }
-                        placeholder="Tên khu vực chuẩn"
+                        placeholder="Tên khu vực đầy đủ"
                         className="w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs font-semibold text-slate-900 placeholder:text-slate-400 sm:w-44 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500"
                       />
                       <button
