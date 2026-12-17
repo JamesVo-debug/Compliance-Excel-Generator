@@ -118,6 +118,7 @@ export function repairDraft(raw: unknown): InspectionReportDraft | null {
         } as InspectionReportDraft['tourComposer'])
       : undefined,
     quickNotes: typeof raw.quickNotes === 'string' ? raw.quickNotes : undefined,
+    colleagueNotes: typeof raw.colleagueNotes === 'string' ? raw.colleagueNotes : undefined,
     reviewedFlags: Array.isArray(raw.reviewedFlags)
       ? raw.reviewedFlags.filter((f): f is string => typeof f === 'string')
       : undefined,

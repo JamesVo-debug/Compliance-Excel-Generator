@@ -1,3 +1,5 @@
+import { resolveFactoryZoneMatch } from '../data/factoryZones';
+
 export interface CategoryColorStyle {
   bgHex: string;
   textHex: string;
@@ -417,4 +419,182 @@ const ZONE_GROUP_VISUAL_STYLES: Record<string, ZoneGroupVisualStyle> = {
 export function getZoneGroupVisualStyle(groupId: string): ZoneGroupVisualStyle {
   return ZONE_GROUP_VISUAL_STYLES[groupId] ?? ZONE_GROUP_VISUAL_STYLES.unassigned;
 }
+
+export type ZoneShapeId = 'circle' | 'diamond' | 'triangle' | 'square' | 'hexagon' | 'octagon';
+
+export type BoardZoneTone = 'sky' | 'emerald' | 'amber' | 'violet' | 'rose' | 'teal' | 'neutral';
+
+export interface BoardZoneVisual {
+  tone: BoardZoneTone;
+  shape: ZoneShapeId;
+  canonicalArea: string;
+  /** Soft full-card tint + crisp 1px all-around border (light & dark balanced) */
+  cardClass: string;
+  /** Header hairline divider inside card */
+  headerBorderClass: string;
+  /** Solid accent color for the geometric SVG emblem & swatch */
+  glyphClass: string;
+  /** Muted title/area text color matching card tone */
+  areaTextClass: string;
+  /** Drop slot border/bg inside this card */
+  slotClass: string;
+  /** Filter chip styling in the Zone Legend bar */
+  legendIdleClass: string;
+  legendActiveClass: string;
+}
+
+const BOARD_ZONE_TOKENS: Record<BoardZoneTone, Omit<BoardZoneVisual, 'tone' | 'shape' | 'canonicalArea'>> = {
+  sky: {
+    cardClass:
+      'border-sky-300/80 bg-sky-50/75 text-slate-900 dark:border-sky-800/80 dark:bg-sky-950/35 dark:text-slate-100',
+    headerBorderClass: 'border-sky-200/80 dark:border-sky-800/60',
+    glyphClass: 'text-sky-600 dark:text-sky-400',
+    areaTextClass: 'text-sky-900 dark:text-sky-200',
+    slotClass:
+      'border-sky-300/80 bg-white/80 hover:border-sky-500 dark:border-sky-800/70 dark:bg-slate-900/60 dark:hover:border-sky-400',
+    legendIdleClass:
+      'border-sky-200 bg-sky-50/80 text-sky-950 hover:bg-sky-100 dark:border-sky-800 dark:bg-sky-950/40 dark:text-sky-200 dark:hover:bg-sky-900/50',
+    legendActiveClass:
+      'border-sky-700 bg-sky-700 text-white dark:border-sky-400 dark:bg-sky-500 dark:text-slate-950',
+  },
+  emerald: {
+    cardClass:
+      'border-emerald-300/80 bg-emerald-50/70 text-slate-900 dark:border-emerald-800/80 dark:bg-emerald-950/35 dark:text-slate-100',
+    headerBorderClass: 'border-emerald-200/80 dark:border-emerald-800/60',
+    glyphClass: 'text-emerald-600 dark:text-emerald-400',
+    areaTextClass: 'text-emerald-900 dark:text-emerald-200',
+    slotClass:
+      'border-emerald-300/80 bg-white/80 hover:border-emerald-500 dark:border-emerald-800/70 dark:bg-slate-900/60 dark:hover:border-emerald-400',
+    legendIdleClass:
+      'border-emerald-200 bg-emerald-50/80 text-emerald-950 hover:bg-emerald-100 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200 dark:hover:bg-emerald-900/50',
+    legendActiveClass:
+      'border-emerald-700 bg-emerald-700 text-white dark:border-emerald-400 dark:bg-emerald-500 dark:text-slate-950',
+  },
+  amber: {
+    cardClass:
+      'border-amber-300/85 bg-amber-50/75 text-slate-900 dark:border-amber-800/80 dark:bg-amber-950/30 dark:text-slate-100',
+    headerBorderClass: 'border-amber-200/80 dark:border-amber-800/60',
+    glyphClass: 'text-amber-600 dark:text-amber-400',
+    areaTextClass: 'text-amber-900 dark:text-amber-200',
+    slotClass:
+      'border-amber-300/80 bg-white/80 hover:border-amber-500 dark:border-amber-800/70 dark:bg-slate-900/60 dark:hover:border-amber-400',
+    legendIdleClass:
+      'border-amber-200 bg-amber-50/80 text-amber-950 hover:bg-amber-100 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200 dark:hover:bg-amber-900/50',
+    legendActiveClass:
+      'border-amber-700 bg-amber-700 text-white dark:border-amber-400 dark:bg-amber-500 dark:text-slate-950',
+  },
+  violet: {
+    cardClass:
+      'border-violet-300/80 bg-violet-50/70 text-slate-900 dark:border-violet-800/80 dark:bg-violet-950/35 dark:text-slate-100',
+    headerBorderClass: 'border-violet-200/80 dark:border-violet-800/60',
+    glyphClass: 'text-violet-600 dark:text-violet-400',
+    areaTextClass: 'text-violet-900 dark:text-violet-200',
+    slotClass:
+      'border-violet-300/80 bg-white/80 hover:border-violet-500 dark:border-violet-800/70 dark:bg-slate-900/60 dark:hover:border-violet-400',
+    legendIdleClass:
+      'border-violet-200 bg-violet-50/80 text-violet-950 hover:bg-violet-100 dark:border-violet-800 dark:bg-violet-950/40 dark:text-violet-200 dark:hover:bg-violet-900/50',
+    legendActiveClass:
+      'border-violet-700 bg-violet-700 text-white dark:border-violet-400 dark:bg-violet-500 dark:text-slate-950',
+  },
+  rose: {
+    cardClass:
+      'border-rose-300/80 bg-rose-50/70 text-slate-900 dark:border-rose-800/80 dark:bg-rose-950/35 dark:text-slate-100',
+    headerBorderClass: 'border-rose-200/80 dark:border-rose-800/60',
+    glyphClass: 'text-rose-600 dark:text-rose-400',
+    areaTextClass: 'text-rose-900 dark:text-rose-200',
+    slotClass:
+      'border-rose-300/80 bg-white/80 hover:border-rose-500 dark:border-rose-800/70 dark:bg-slate-900/60 dark:hover:border-rose-400',
+    legendIdleClass:
+      'border-rose-200 bg-rose-50/80 text-rose-950 hover:bg-rose-100 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-200 dark:hover:bg-rose-900/50',
+    legendActiveClass:
+      'border-rose-700 bg-rose-700 text-white dark:border-rose-400 dark:bg-rose-500 dark:text-slate-950',
+  },
+  teal: {
+    cardClass:
+      'border-teal-300/80 bg-teal-50/70 text-slate-900 dark:border-teal-800/80 dark:bg-teal-950/35 dark:text-slate-100',
+    headerBorderClass: 'border-teal-200/80 dark:border-teal-800/60',
+    glyphClass: 'text-teal-600 dark:text-teal-400',
+    areaTextClass: 'text-teal-900 dark:text-teal-200',
+    slotClass:
+      'border-teal-300/80 bg-white/80 hover:border-teal-500 dark:border-teal-800/70 dark:bg-slate-900/60 dark:hover:border-teal-400',
+    legendIdleClass:
+      'border-teal-200 bg-teal-50/80 text-teal-950 hover:bg-teal-100 dark:border-teal-800 dark:bg-teal-950/40 dark:text-teal-200 dark:hover:bg-teal-900/50',
+    legendActiveClass:
+      'border-teal-700 bg-teal-700 text-white dark:border-teal-400 dark:bg-teal-500 dark:text-slate-950',
+  },
+  neutral: {
+    cardClass:
+      'border-slate-300 bg-white text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100',
+    headerBorderClass: 'border-slate-200 dark:border-slate-800',
+    glyphClass: 'text-slate-400 dark:text-slate-500',
+    areaTextClass: 'text-slate-500 dark:text-slate-400',
+    slotClass:
+      'border-slate-300 bg-slate-50 hover:border-slate-500 dark:border-slate-700 dark:bg-slate-950/60 dark:hover:border-slate-500',
+    legendIdleClass:
+      'border-slate-300 bg-slate-100 text-slate-700 hover:bg-slate-200 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300',
+    legendActiveClass:
+      'border-slate-900 bg-slate-900 text-white dark:border-slate-100 dark:bg-slate-100 dark:text-slate-900',
+  },
+};
+
+const BOARD_TONE_CYCLE: Exclude<BoardZoneTone, 'neutral'>[] = [
+  'sky',
+  'emerald',
+  'amber',
+  'violet',
+  'rose',
+  'teal',
+];
+
+const ZONE_SHAPE_CYCLE: ZoneShapeId[] = [
+  'circle',
+  'diamond',
+  'triangle',
+  'square',
+  'hexagon',
+  'octagon',
+];
+
+/**
+ * Deterministic "show don't tell" color + shape signature per Area/Zone.
+ * Matching areas (including factory-zone aliases) always share the exact same color tint & geometric glyph.
+ */
+export function getBoardZoneVisual(area: string, factoryId?: string): BoardZoneVisual {
+  const trimmed = area.trim();
+  if (!trimmed) {
+    return {
+      tone: 'neutral',
+      shape: 'circle',
+      canonicalArea: 'Chưa rõ khu vực',
+      ...BOARD_ZONE_TOKENS.neutral,
+    };
+  }
+
+  const zoneMatch = factoryId ? resolveFactoryZoneMatch(trimmed, factoryId) : null;
+  const canonicalArea = zoneMatch?.zone.name ?? trimmed;
+  const groupId = zoneMatch?.zone.groupId;
+
+  const key = canonicalArea.toLowerCase();
+  let hash = 0;
+  for (let i = 0; i < key.length; i += 1) {
+    hash = (hash * 31 + key.charCodeAt(i)) >>> 0;
+  }
+
+  let tone: Exclude<BoardZoneTone, 'neutral'>;
+  if (groupId && DT1_GROUP_TONES[groupId]) {
+    tone = DT1_GROUP_TONES[groupId];
+  } else {
+    tone = BOARD_TONE_CYCLE[hash % BOARD_TONE_CYCLE.length];
+  }
+
+  const shape = ZONE_SHAPE_CYCLE[(hash + (groupId ? groupId.charCodeAt(0) : 0)) % ZONE_SHAPE_CYCLE.length];
+
+  return {
+    tone,
+    shape,
+    canonicalArea,
+    ...BOARD_ZONE_TOKENS[tone],
+  };
+}
+
 

@@ -1,4 +1,4 @@
-import { CroppedImage, PhotoConcern, StagingPhoto } from '../types/report';
+import { CroppedImage, PhotoConcern, PhotoContributor, StagingPhoto } from '../types/report';
 import { createId } from '../data/presets';
 import { assessPhoto, sniffImageDataUrl } from './photoChecks';
 import { logTechnical } from './techLog';
@@ -8,7 +8,13 @@ const MAX_STAGING_DIMENSION = 1280;
 const MAX_REPORT_DIMENSION = 1280;
 const SINGLE_PASS_JPEG_QUALITY = 0.8;
 
-export type PhotoSortMode = 'custom' | 'name-asc' | 'name-desc' | 'time-asc' | 'time-desc';
+export type PhotoSortMode =
+  | 'custom'
+  | 'name-asc'
+  | 'name-desc'
+  | 'time-asc'
+  | 'time-desc'
+  | 'contributor';
 
 export function isHeicFile(file: File): boolean {
   const mime = (file.type || '').toLowerCase();
@@ -226,6 +232,74 @@ export async function tryExcelImage(
     logTechnical('Đưa ảnh vào Excel', err, img.id);
     return null;
   }
+}
+
+/** Computes a 64-bit difference hash (9x8 grayscale) to catch re-compressed Zalo duplicate photos. */
+export function computeCanvasDHash(canvas: HTMLCanvasElement): string | undefined {
+  try {
+    const small = document.createElement('canvas');
+    small.width = 9;
+    small.height = 8;
+    const ctx = small.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return undefined;
+    ctx.drawImage(canvas, 0, 0, 9, 8);
+    const { data } = ctx.getImageData(0, 0, 9, 8);
+    let hex = '';
+    for (let y = 0; y < 8; y += 1) {
+      let byte = 0;
+      for (let x = 0; x < 8; x += 1) {
+        const i1 = (y * 9 + x) * 4;
+        const i2 = (y * 9 + x + 1) * 4;
+        const l1 = data[i1] * 0.299 + data[i1 + 1] * 0.587 + data[i1 + 2] * 0.114;
+        const l2 = data[i2] * 0.299 + data[i2 + 1] * 0.587 + data[i2 + 2] * 0.114;
+        if (l1 > l2) {
+          byte |= 1 << (7 - x);
+        }
+      }
+      hex += byte.toString(16).padStart(2, '0');
+    }
+    return hex;
+  } catch {
+    return undefined;
+  }
+}
+
+export function dHashDistance(a?: string, b?: string): number {
+  if (!a || !b || a.length !== 16 || b.length !== 16) return 64;
+  let dist = 0;
+  for (let i = 0; i < 16; i += 2) {
+    let x = parseInt(a.slice(i, i + 2), 16) ^ parseInt(b.slice(i, i + 2), 16);
+    while (x > 0) {
+      dist += x & 1;
+      x >>= 1;
+    }
+  }
+  return dist;
+}
+
+export function findSimilarPhotos<T extends { id: string; dHash?: string; dataUrl?: string }>(
+  photos: T[],
+  maxDistance = 8,
+): Map<string, { id: string; index: number; distance: number }[]> {
+  const result = new Map<string, { id: string; index: number; distance: number }[]>();
+  for (let i = 0; i < photos.length; i += 1) {
+    const a = photos[i];
+    if (!a.dHash && !a.dataUrl) continue;
+    for (let j = i + 1; j < photos.length; j += 1) {
+      const b = photos[j];
+      const exactData = Boolean(a.dataUrl && b.dataUrl && a.dataUrl === b.dataUrl);
+      const dist = exactData ? 0 : dHashDistance(a.dHash, b.dHash);
+      if (dist <= maxDistance) {
+        const listA = result.get(a.id) ?? [];
+        listA.push({ id: b.id, index: j, distance: dist });
+        result.set(a.id, listA);
+        const listB = result.get(b.id) ?? [];
+        listB.push({ id: a.id, index: i, distance: dist });
+        result.set(b.id, listB);
+      }
+    }
+  }
+  return result;
 }
 
 /** Looks at a small copy of the photo; any problem here simply means "nothing to report". */
@@ -513,6 +587,7 @@ export async function fileToStagingPhoto(
   file: File,
   maxDimension = MAX_STAGING_DIMENSION,
   quality = SINGLE_PASS_JPEG_QUALITY,
+  contributor?: PhotoContributor,
 ): Promise<StagingPhoto> {
   const decoded = await decodeFileRespectingExif(file);
   let canvas: HTMLCanvasElement | null = null;
@@ -540,6 +615,7 @@ export async function fileToStagingPhoto(
 
     // Single-pass resize + 80% JPEG compression -> stored as .jpg Blob in IndexedDB
     const concern = findPhotoConcern(canvas);
+    const dHash = computeCanvasDHash(canvas);
     const jpegBlob = await canvasToJpegBlob(canvas, quality);
     const id = createId('photo');
     await savePhotoBlobToIndexedDB(id, jpegBlob, targetW, targetH);
@@ -554,6 +630,8 @@ export async function fileToStagingPhoto(
       addedAt: Date.now(),
       lastModified: file.lastModified || Date.now(),
       concern,
+      ...(dHash ? { dHash } : {}),
+      ...(contributor ? { contributor } : {}),
     };
   } finally {
     if (canvas) {
@@ -585,6 +663,8 @@ export async function processCameraCaptureFile(file: File): Promise<{
     height: staged.height,
     sourceId: staged.id,
     concern: staged.concern,
+    ...(staged.dHash ? { dHash: staged.dHash } : {}),
+    ...(staged.contributor ? { contributor: staged.contributor } : {}),
   };
   return { stagingPhoto: staged, croppedImage: cropped };
 }
@@ -607,6 +687,7 @@ export async function processImageBatch(
   files: FileList | File[],
   onProgress?: (completed: number, total: number) => void,
   onReport?: (report: ImageBatchReport) => void,
+  options?: { contributor?: PhotoContributor; preserveOrder?: boolean },
 ): Promise<StagingPhoto[]> {
   const allFiles = Array.from(files);
   const imageFiles = allFiles.filter(isSupportedImageFile);
@@ -623,10 +704,12 @@ export async function processImageBatch(
     return [];
   }
 
-  // Default initial order: natural filename ascending so IMG_2 comes before IMG_10
-  imageFiles.sort((a, b) =>
-    a.name.localeCompare(b.name, 'vi', { numeric: true, sensitivity: 'base' }),
-  );
+  // Natural filename ascending unless preserveOrder is requested (e.g. Zalo hex names)
+  if (!options?.preserveOrder) {
+    imageFiles.sort((a, b) =>
+      a.name.localeCompare(b.name, 'vi', { numeric: true, sensitivity: 'base' }),
+    );
+  }
 
   const results: StagingPhoto[] = [];
   const failedFiles: string[] = [];
@@ -638,7 +721,12 @@ export async function processImageBatch(
     const processed = await Promise.all(
       chunk.map(async (file) => {
         try {
-          return await fileToStagingPhoto(file);
+          return await fileToStagingPhoto(
+            file,
+            MAX_STAGING_DIMENSION,
+            SINGLE_PASS_JPEG_QUALITY,
+            options?.contributor,
+          );
         } catch (err) {
           logTechnical('Đọc ảnh', err, `${file.name} · ${file.type || '?'} · ${file.size} bytes`);
           retryFiles.push(file);
@@ -724,6 +812,13 @@ export function sortStagingPhotos(photos: StagingPhoto[], mode: PhotoSortMode): 
     copy.sort((a, b) => (a.lastModified ?? a.addedAt) - (b.lastModified ?? b.addedAt));
   } else if (mode === 'time-desc') {
     copy.sort((a, b) => (b.lastModified ?? b.addedAt) - (a.lastModified ?? a.addedAt));
+  } else if (mode === 'contributor') {
+    copy.sort((a, b) => {
+      const ca = a.contributor === 'colleague' ? 1 : 0;
+      const cb = b.contributor === 'colleague' ? 1 : 0;
+      if (ca !== cb) return ca - cb;
+      return (a.lastModified ?? a.addedAt) - (b.lastModified ?? b.addedAt);
+    });
   }
   return copy;
 }
@@ -742,6 +837,8 @@ export async function stagingPhotoToCroppedImage(photo: StagingPhoto): Promise<C
       height: photo.height,
       sourceId: photo.id,
       concern: photo.concern,
+      ...(photo.dHash ? { dHash: photo.dHash } : {}),
+      ...(photo.contributor ? { contributor: photo.contributor } : {}),
     };
   }
 
@@ -762,6 +859,8 @@ export async function stagingPhotoToCroppedImage(photo: StagingPhoto): Promise<C
       height: photo.height,
       sourceId: photo.id,
       concern: photo.concern,
+      ...(photo.dHash ? { dHash: photo.dHash } : {}),
+      ...(photo.contributor ? { contributor: photo.contributor } : {}),
     };
   }
   ctx.fillStyle = '#FFFFFF';
@@ -777,7 +876,9 @@ export async function stagingPhotoToCroppedImage(photo: StagingPhoto): Promise<C
     width: w,
     height: h,
     sourceId: photo.id,
-      concern: photo.concern,
+    concern: photo.concern,
+    ...(photo.dHash ? { dHash: photo.dHash } : {}),
+    ...(photo.contributor ? { contributor: photo.contributor } : {}),
   };
 }
 

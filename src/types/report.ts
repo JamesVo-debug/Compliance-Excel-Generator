@@ -1,6 +1,8 @@
 /** Set only when a photo looks hard to read; absent means nothing was noticed. */
 export type PhotoConcern = 'dark' | 'bright' | 'blurry' | 'small';
 
+export type PhotoContributor = 'self' | 'colleague';
+
 export interface CroppedImage {
   id: string;
   dataUrl: string;
@@ -10,6 +12,8 @@ export interface CroppedImage {
   driveFileId?: string;
   driveUploadedAt?: number;
   concern?: PhotoConcern;
+  contributor?: PhotoContributor;
+  dHash?: string;
 }
 
 export interface StagingPhoto {
@@ -23,6 +27,8 @@ export interface StagingPhoto {
   driveFileId?: string;
   driveUploadedAt?: number;
   concern?: PhotoConcern;
+  contributor?: PhotoContributor;
+  dHash?: string;
 }
 
 export interface FindingRow {
@@ -36,6 +42,8 @@ export interface FindingRow {
   notes: string; // Col G: Ghi chú
   sourceNote?: string; // What was typed before the wording was tidied up
   areaFromAbove?: string; // Area carried over from the previous note, until someone changes it
+  isPreAuditPriority?: boolean; // Marked with @: appears in both FindingRows and Checklist [TRƯỚC NGÀY AUDIT]
+  contributor?: PhotoContributor;
 }
 
 export interface ReportSection {
@@ -55,6 +63,7 @@ export interface ChecklistItem {
   notes: string; // Col G: Ghi chú
   included?: boolean; // Auditor toggle: include in exported Excel / Email
   isPreAuditPriority?: boolean; // Pin to top of Sheet 3 with [TRƯỚC NGÀY AUDIT] badge
+  linkedRowId?: string; // Optional FindingRow id kept in sync with this pre-audit checklist item
 }
 
 export interface TourPendingComposer {
@@ -88,6 +97,8 @@ export interface InspectionReportDraft {
   dt2InkSaverImages?: boolean;
   /** Notes typed in step 1 that have not been turned into rows yet */
   quickNotes?: string;
+  /** Notes received from colleague (e.g. Zalo) in step 1 */
+  colleagueNotes?: string;
   /** Review questions the user already answered "Đúng rồi" to */
   reviewedFlags?: string[];
   /** Adds the "Tổng hợp" and "Danh sách để lọc" pages (on unless set to false) */

@@ -4,6 +4,7 @@ import { FindingRow, InspectionReportDraft } from '../types/report';
 import { splitRunOnLine, toDdMmYyyy } from './notePrep';
 import { inferCategoryWithReason } from './notepadParser';
 import { PHOTO_CONCERN_TEXT, sniffImageDataUrl } from './photoChecks';
+import { computeFindingSimilarity } from './reportMerge';
 
 export type ReviewField = 'category' | 'area' | 'details' | 'dueDate' | 'images';
 
@@ -16,6 +17,17 @@ export interface ReviewFlag {
   message: string;
   /** 'fix' = something is missing; 'check' = probably fine, worth a glance (can be confirmed). */
   level: 'fix' | 'check';
+  /** When code === 'duplicate', points to the earlier matching row for 1-click jump & merge. */
+  relatedRowId?: string;
+  relatedRowNumber?: number;
+  similarityPct?: number;
+}
+
+interface DuplicateMatchInfo {
+  targetRowId: string;
+  targetRowNumber: number;
+  similarityPct: number;
+  isExact: boolean;
 }
 
 const PLACEHOLDER_DETAILS = new Set([
@@ -44,8 +56,7 @@ function flagsForRow(
     factoryId?: string;
     dictionary: ComplianceDictionary;
     mostRowsHavePhotos: boolean;
-    firstSeenAt: Map<string, number>;
-    rowNumber: number;
+    duplicateMatch: DuplicateMatchInfo | null;
   },
 ): ReviewFlag[] {
   const flags: ReviewFlag[] = [];
@@ -55,7 +66,17 @@ function flagsForRow(
     level: ReviewFlag['level'],
     message: string,
     value: string,
-  ) => flags.push({ key: `${row.id}|${code}|${value.slice(0, 60)}`, rowId: row.id, field, code, level, message });
+    extra?: Pick<ReviewFlag, 'relatedRowId' | 'relatedRowNumber' | 'similarityPct'>,
+  ) =>
+    flags.push({
+      key: `${row.id}|${code}|${value.slice(0, 60)}`,
+      rowId: row.id,
+      field,
+      code,
+      level,
+      message,
+      ...extra,
+    });
 
   const details = row.details.trim();
   const area = row.area.trim();
@@ -73,9 +94,22 @@ function flagsForRow(
     if ((details.match(ENGLISH_LEFTOVER) ?? []).length >= 2) {
       add('details', 'english', 'check', 'Còn chữ tiếng Anh', details);
     }
-    const first = ctx.firstSeenAt.get(normalizedKey(row));
-    if (first !== undefined && first < ctx.rowNumber) {
-      add('details', 'duplicate', 'check', `Giống dòng ${first}`, details);
+    if (ctx.duplicateMatch) {
+      const { targetRowId, targetRowNumber, similarityPct, isExact } = ctx.duplicateMatch;
+      add(
+        'details',
+        'duplicate',
+        'check',
+        isExact
+          ? `Giống dòng #${targetRowNumber}`
+          : `Có thể trùng dòng #${targetRowNumber} (~${similarityPct}%)`,
+        `${targetRowId}|${details}`,
+        {
+          relatedRowId: targetRowId,
+          relatedRowNumber: targetRowNumber,
+          similarityPct,
+        },
+      );
     }
   }
 
@@ -123,12 +157,17 @@ export interface ReviewSummary {
   byRow: Map<string, ReviewFlag[]>;
   flags: ReviewFlag[];
   rowsToCheck: number;
+  /** Includes both rows of every unconfirmed duplicate pair so filters can show them side by side. */
+  duplicateParticipantIds: Set<string>;
 }
 
 // Rows are immutable, so unchanged rows can reuse their flags while someone types elsewhere.
-const cache = new WeakMap<FindingRow, { signature: string; dictionary: ComplianceDictionary; flags: ReviewFlag[] }>();
+const cache = new WeakMap<
+  FindingRow,
+  { signature: string; dictionary: ComplianceDictionary; flags: ReviewFlag[] }
+>();
 
-/** Works out which cells need a human look. Pure; safe to call on every change. */
+/** Works out which cells need a human look, including exact & fuzzy duplicate findings. Pure; safe on every edit. */
 export function reviewDraft(
   draft: Pick<InspectionReportDraft, 'sections' | 'factoryId' | 'reviewedFlags'>,
   dictionary: ComplianceDictionary,
@@ -136,18 +175,60 @@ export function reviewDraft(
   const rows = draft.sections.flatMap((s) => s.rows);
   const withPhotos = rows.filter((r) => r.images.length > 0).length;
   const mostRowsHavePhotos = withPhotos > 0 && withPhotos * 2 >= rows.length;
-  const firstSeenAt = new Map<string, number>();
-  rows.forEach((row, i) => {
-    const key = normalizedKey(row);
-    if (hasDescription(row) && !firstSeenAt.has(key)) firstSeenAt.set(key, i + 1);
-  });
-  const confirmed = new Set(draft.reviewedFlags ?? []);
 
+  const firstSeenAt = new Map<string, { id: string; number: number }>();
+  const duplicateMatches = new Map<string, DuplicateMatchInfo>();
+
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i];
+    if (!hasDescription(row)) continue;
+
+    const exactKey = normalizedKey(row);
+    const exactEarlier = firstSeenAt.get(exactKey);
+    if (exactEarlier) {
+      duplicateMatches.set(row.id, {
+        targetRowId: exactEarlier.id,
+        targetRowNumber: exactEarlier.number,
+        similarityPct: 100,
+        isExact: true,
+      });
+      continue;
+    }
+    firstSeenAt.set(exactKey, { id: row.id, number: i + 1 });
+
+    // Check fuzzy similarity against earlier rows (staff A & staff B phrasing the same issue differently)
+    let bestScore = 0;
+    let bestMatch: DuplicateMatchInfo | null = null;
+    for (let j = 0; j < i; j += 1) {
+      const earlier = rows[j];
+      if (!hasDescription(earlier)) continue;
+      const sim = computeFindingSimilarity(earlier, row);
+      if (sim.score >= 0.58 && sim.score > bestScore) {
+        bestScore = sim.score;
+        bestMatch = {
+          targetRowId: earlier.id,
+          targetRowNumber: j + 1,
+          similarityPct: Math.round(sim.score * 100),
+          isExact: sim.isExact,
+        };
+      }
+    }
+    if (bestMatch) {
+      duplicateMatches.set(row.id, bestMatch);
+    }
+  }
+
+  const confirmed = new Set(draft.reviewedFlags ?? []);
   const byRow = new Map<string, ReviewFlag[]>();
   const flags: ReviewFlag[] = [];
-  rows.forEach((row, i) => {
-    const first = firstSeenAt.get(normalizedKey(row)) ?? i + 1;
-    const signature = `${draft.factoryId}|${mostRowsHavePhotos}|${first < i + 1 ? first : 0}`;
+  const duplicateParticipantIds = new Set<string>();
+
+  rows.forEach((row) => {
+    const dup = duplicateMatches.get(row.id) ?? null;
+    const dupSig = dup
+      ? `${dup.targetRowId}:${dup.targetRowNumber}:${dup.similarityPct}:${dup.isExact ? 1 : 0}`
+      : '0';
+    const signature = `${draft.factoryId}|${mostRowsHavePhotos}|${dupSig}`;
     let hit = cache.get(row);
     if (!hit || hit.signature !== signature || hit.dictionary !== dictionary) {
       hit = {
@@ -157,8 +238,7 @@ export function reviewDraft(
           factoryId: draft.factoryId,
           dictionary,
           mostRowsHavePhotos,
-          firstSeenAt,
-          rowNumber: i + 1,
+          duplicateMatch: dup,
         }),
       };
       cache.set(row, hit);
@@ -167,7 +247,14 @@ export function reviewDraft(
     if (open.length > 0) {
       byRow.set(row.id, open);
       flags.push(...open);
+      for (const f of open) {
+        if (f.code === 'duplicate') {
+          duplicateParticipantIds.add(row.id);
+          if (f.relatedRowId) duplicateParticipantIds.add(f.relatedRowId);
+        }
+      }
     }
   });
-  return { byRow, flags, rowsToCheck: byRow.size };
+
+  return { byRow, flags, rowsToCheck: byRow.size, duplicateParticipantIds };
 }

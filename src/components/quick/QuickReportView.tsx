@@ -3,8 +3,17 @@ import { Check, Undo2 } from 'lucide-react';
 import { getAreaPresetsForFactory, getFactoryOption } from '../../data/presets';
 import { isTightenedFactoryZones } from '../../data/factoryZones';
 import { ComplianceDictionary } from '../../types/dictionary';
-import { InspectionReportDraft, ReportLayoutMode, StagingPhoto } from '../../types/report';
-import { stagingPhotoToCroppedImage } from '../../utils/imageHelpers';
+import {
+  InspectionReportDraft,
+  PhotoContributor,
+  ReportLayoutMode,
+  StagingPhoto,
+} from '../../types/report';
+import {
+  PhotoSortMode,
+  sortStagingPhotos,
+  stagingPhotoToCroppedImage,
+} from '../../utils/imageHelpers';
 import {
   appendRows,
   attachImages,
@@ -14,11 +23,17 @@ import {
   duplicateRow,
   editRow,
   fillBlanks,
+  groupDraftRowsByArea,
+  mergeDuplicateRows,
   moveRow,
-  planQuickReport,
+  planTeamQuickReport,
   removeRow,
+  reorderRowImage,
+  replaceRowImage,
   splitRow,
   swapPhotos,
+  togglePreAuditPriority,
+  transferPhotoBetweenRows,
   unusedPhotos,
 } from '../../utils/quickReport';
 import { reviewDraft } from '../../utils/reviewFlags';
@@ -46,7 +61,10 @@ interface QuickReportViewProps {
   ) => void;
   onUndo: () => void;
   onNotify: (message: string, options?: { canUndo?: boolean }) => void;
-  onStageFiles: (files: FileList | File[]) => Promise<StagingPhoto[]>;
+  onStageFiles: (
+    files: FileList | File[],
+    options?: { contributor?: PhotoContributor; preserveOrder?: boolean },
+  ) => Promise<StagingPhoto[]>;
   onDismissFailed: () => void;
   onChangeFactory: (id: string) => void;
   onChangeLayout: (mode: ReportLayoutMode) => void;
@@ -69,7 +87,9 @@ const STEPS: { id: Step; label: string }[] = [
 export const QuickReportView: React.FC<QuickReportViewProps> = (props) => {
   const { draft, dictionary, onApply, onNotify, onOpenPhoto } = props;
   const rowCount = draft.sections.reduce((n, s) => n + s.rows.length, 0);
-  const [step, setStep] = useState<Step>(() => (rowCount > 0 && !draft.quickNotes?.trim() ? 2 : 1));
+  const [step, setStep] = useState<Step>(() =>
+    rowCount > 0 && !draft.quickNotes?.trim() && !draft.colleagueNotes?.trim() ? 2 : 1,
+  );
   const [isBuilding, setIsBuilding] = useState(false);
   const factoryId = getFactoryOption(draft.factoryId).id;
 
@@ -79,8 +99,12 @@ export const QuickReportView: React.FC<QuickReportViewProps> = (props) => {
     [draft.sections, draft.factoryId, draft.reviewedFlags, dictionary],
   );
   const planFor = useCallback(
-    (notes: string) =>
-      planQuickReport(notes, { dictionary, factoryId, inspectionDateIso: draft.inspectionDateIso }),
+    (selfNotes: string, colleagueNotes = '') =>
+      planTeamQuickReport(selfNotes, colleagueNotes, {
+        dictionary,
+        factoryId,
+        inspectionDateIso: draft.inspectionDateIso,
+      }),
     [dictionary, factoryId, draft.inspectionDateIso],
   );
   const areas = useMemo(
@@ -102,12 +126,17 @@ export const QuickReportView: React.FC<QuickReportViewProps> = (props) => {
     isFirstRender.current = false;
   }, [step]);
 
-  const handleContinue = async (notes: string) => {
-    if (!notes.trim() && unused.length === 0) {
+  const handleContinue = async (
+    selfNotes: string,
+    colleagueNotes: string,
+    customAssignments?: Record<number, string[]>,
+  ) => {
+    const hasTypedNotes = Boolean(selfNotes.trim() || colleagueNotes.trim());
+    if (!hasTypedNotes && unused.length === 0) {
       setStep(2);
       return;
     }
-    const plan = planFor(notes);
+    const plan = planFor(selfNotes, colleagueNotes);
     const hasNotes = plan.groups.length > 0 || plan.checklistCount > 0;
     // Photos left over from an earlier round are offered in step 2 instead of becoming rows again
     if (!hasNotes && rowCount > 0) {
@@ -116,7 +145,7 @@ export const QuickReportView: React.FC<QuickReportViewProps> = (props) => {
     }
     setIsBuilding(true);
     try {
-      const { rows, checklistItems } = await buildQuickRows(plan, unused);
+      const { rows, checklistItems } = await buildQuickRows(plan, unused, customAssignments);
       if (rows.length === 0 && checklistItems.length === 0) {
         onNotify('Chưa tìm thấy lỗi nào trong ghi chú');
         return;
@@ -124,9 +153,13 @@ export const QuickReportView: React.FC<QuickReportViewProps> = (props) => {
       onApply('Thêm ảnh và ghi chú', (d) => ({
         ...appendRows(d, rows, checklistItems),
         quickNotes: undefined,
+        colleagueNotes: undefined,
       }));
       if (checklistItems.length > 0) {
-        onNotify(`Đã thêm ${checklistItems.length} mục vào Danh mục kiểm tra`, { canUndo: true });
+        onNotify(
+          `Đã đưa ${checklistItems.length} lỗi @ vào cả Bảng lỗi & Danh mục kiểm tra`,
+          { canUndo: true },
+        );
       }
       if (rows.length > 0) setStep(2);
     } catch (err) {
@@ -136,17 +169,28 @@ export const QuickReportView: React.FC<QuickReportViewProps> = (props) => {
     }
   };
 
-  const attach = async (rowId: string, photos: StagingPhoto[]) => {
+  const attach = async (rowId: string, photos: StagingPhoto[], replaceImageId?: string) => {
     if (photos.length === 0) return;
     try {
       const images = await Promise.all(photos.map(stagingPhotoToCroppedImage));
-      onApply('Thêm ảnh', attachImages(rowId, images));
+      if (replaceImageId && images[0]) {
+        onApply('Thay ảnh', replaceRowImage(rowId, replaceImageId, images[0]));
+      } else {
+        onApply('Thêm ảnh', attachImages(rowId, images));
+      }
     } catch (err) {
       onNotify(friendlyError('Thêm ảnh vào dòng', err, 'Chưa thêm được ảnh, vui lòng thử lại'));
     }
   };
 
-  const handlers = useMemo<Omit<ReviewRowHandlers, 'onAddPhoto'>>(
+  const handleSortPhotos = (mode: PhotoSortMode) => {
+    onApply('Sắp xếp ảnh', (d) => ({
+      ...d,
+      stagingPhotos: sortStagingPhotos(d.stagingPhotos, mode),
+    }));
+  };
+
+  const handlers = useMemo<Omit<ReviewRowHandlers, 'onAddPhoto' | 'onJumpToRow'>>(
     () => ({
       onEdit: (rowId, patch, label) => onApply(label, editRow(rowId, patch, dictionary)),
       onAction: (rowId, action) => {
@@ -170,8 +214,60 @@ export const QuickReportView: React.FC<QuickReportViewProps> = (props) => {
         onApply('Xác nhận', (d) => ({ ...d, reviewedFlags: [...(d.reviewedFlags ?? []), key] })),
       onRemovePhoto: (rowId, imageId) => onApply('Gỡ ảnh', detachPhoto(rowId, imageId)),
       onOpenPhoto,
+      onDropStagingPhoto: (rowId, photoId, replaceImageId) => {
+        const photo = draft.stagingPhotos.find((p) => p.id === photoId);
+        if (photo) void attach(rowId, [photo], replaceImageId);
+      },
+      onDropLocalFiles: (rowId, files) => {
+        const targetRow = draft.sections.flatMap((s) => s.rows).find((r) => r.id === rowId);
+        const room = Math.max(0, 3 - (targetRow?.images.length ?? 0));
+        if (room === 0) {
+          onNotify('Dòng này đã đủ tối đa 3 ảnh');
+          return;
+        }
+        void props.onStageFiles(files.slice(0, room)).then((staged) => attach(rowId, staged));
+      },
+      onReorderPhoto: (rowId, fromIndex, toIndex) =>
+        onApply('Đổi thứ tự ảnh', reorderRowImage(rowId, fromIndex, toIndex)),
+      onTransferPhoto: (sourceRowId, imageId, targetRowId, mode, targetImageId) => {
+        onApply(
+          mode === 'swap' ? 'Hoán đổi ảnh' : mode === 'replace' ? 'Thay ảnh' : 'Chuyển ảnh giữa dòng',
+          transferPhotoBetweenRows(sourceRowId, imageId, targetRowId, mode, targetImageId),
+        );
+        onNotify(
+          mode === 'swap' ? 'Đã hoán đổi ảnh giữa 2 dòng' : 'Đã chuyển ảnh sang dòng mới',
+          { canUndo: true },
+        );
+      },
+      onTogglePreAudit: (rowId) => {
+        const row = draft.sections.flatMap((s) => s.rows).find((r) => r.id === rowId);
+        const willBeOn = !row?.isPreAuditPriority;
+        onApply(
+          willBeOn ? 'Đánh dấu @ Trước Audit' : 'Bỏ @ Trước Audit',
+          togglePreAuditPriority(rowId),
+        );
+        onNotify(
+          willBeOn
+            ? 'Đã ghim @ Trước Audit và đồng bộ sang Danh mục kiểm tra'
+            : 'Đã bỏ đánh dấu @ Trước Audit',
+          { canUndo: true },
+        );
+      },
+      onMergeDuplicate: (targetRowId, duplicateRowId, options) => {
+        onApply(
+          options?.keepEmptyShell ? 'Chuyển ảnh & giữ vỏ thẻ' : 'Gộp lỗi trùng',
+          mergeDuplicateRows(targetRowId, duplicateRowId, options),
+        );
+        onNotify(
+          options?.keepEmptyShell
+            ? 'Đã chuyển ảnh sang thẻ đích và giữ lại vỏ thẻ để gắn ảnh khác'
+            : 'Đã gộp ảnh (tối đa 3) & giữ cả 2 mô tả',
+          { canUndo: true },
+        );
+      },
     }),
-    [dictionary, onApply, onNotify, onOpenPhoto],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [dictionary, draft.stagingPhotos, draft.sections, onApply, onNotify, onOpenPhoto],
   );
 
   return (
@@ -227,6 +323,7 @@ export const QuickReportView: React.FC<QuickReportViewProps> = (props) => {
           dateIso={draft.inspectionDateIso}
           factoryId={factoryId}
           notes={draft.quickNotes ?? ''}
+          colleagueNotes={draft.colleagueNotes ?? ''}
           photos={unused}
           existingCount={rowCount}
           uploadProgress={props.uploadProgress}
@@ -236,7 +333,11 @@ export const QuickReportView: React.FC<QuickReportViewProps> = (props) => {
           onChangeDate={(inspectionDateIso) => onApply(null, (d) => ({ ...d, inspectionDateIso }))}
           onChangeFactory={props.onChangeFactory}
           onChangeNotes={(quickNotes) => onApply(null, (d) => ({ ...d, quickNotes }))}
-          onAddPhotos={(files) => void props.onStageFiles(files)}
+          onChangeColleagueNotes={(colleagueNotes) =>
+            onApply(null, (d) => ({ ...d, colleagueNotes }))
+          }
+          onAddPhotos={(files, options) => void props.onStageFiles(files, options)}
+          onSortPhotos={handleSortPhotos}
           onRetryPhotos={() => void props.onStageFiles(props.failedPhotos)}
           onDismissFailed={props.onDismissFailed}
           onRemovePhoto={(id) => {
@@ -246,8 +347,18 @@ export const QuickReportView: React.FC<QuickReportViewProps> = (props) => {
             }));
             onNotify('Đã bỏ ảnh', { canUndo: true });
           }}
+          onSetPhotoContributor={(id, contributor) =>
+            onApply('Đổi nhãn ảnh', (d) => ({
+              ...d,
+              stagingPhotos: d.stagingPhotos.map((p) =>
+                p.id === id ? { ...p, contributor } : p,
+              ),
+            }))
+          }
           onSwapPhotos={(idA, idB) => onApply('Đổi thứ tự ảnh', swapPhotos(idA, idB))}
-          onContinue={(notes) => void handleContinue(notes)}
+          onContinue={(selfNotes, colNotes, customAssignments) =>
+            void handleContinue(selfNotes, colNotes, customAssignments)
+          }
         />
       )}
 
@@ -263,12 +374,28 @@ export const QuickReportView: React.FC<QuickReportViewProps> = (props) => {
           onUploadForRow={(rowId, files) =>
             void props.onStageFiles(files).then((staged) => attach(rowId, staged))
           }
+          onUploadMorePhotos={(files) => void props.onStageFiles(files)}
           onPhotosToRows={() =>
             void buildQuickRows(planFor(''), unused).then(({ rows }) =>
               onApply('Thêm ảnh thành dòng', (d) => appendRows(d, rows)),
             )
           }
+          onSpawnRowFromPhoto={(photoId) => {
+            const targetPhoto = draft.stagingPhotos.find((p) => p.id === photoId);
+            if (!targetPhoto) return;
+            void buildQuickRows(planFor(''), [targetPhoto]).then(({ rows }) => {
+              if (rows.length > 0) {
+                onApply('Tạo thẻ mới từ ảnh', (d) => appendRows(d, rows));
+                onNotify('Đã tạo 1 thẻ lỗi mới từ ảnh', { canUndo: true });
+              }
+            });
+          }}
+          onQuickAttachStagingPhoto={(rowId, photo) => void attach(rowId, [photo])}
           onAddRow={() => onApply('Thêm dòng', (d) => appendRows(d, [blankRow()]))}
+          onGroupByArea={() => {
+            onApply('Gom theo khu vực', groupDraftRowsByArea);
+            onNotify('Đã xếp các lỗi cùng khu vực đứng cạnh nhau', { canUndo: true });
+          }}
           onFillBlanks={(values) => {
             onApply('Điền nhanh', fillBlanks(values));
             onNotify('Đã điền vào các ô trống', { canUndo: true });

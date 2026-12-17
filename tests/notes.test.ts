@@ -141,3 +141,54 @@ describe('areas named inside a sentence', () => {
     ).toBe(false);
   });
 });
+
+describe('@ pre-audit priority marker (prefix & suffix)', () => {
+  it('recognizes @ as both prefix and suffix while keeping emails and @SUM formulas intact', () => {
+    const entries = parseNotepadText(
+      [
+        '@ Kho vải: dây điện hở, cần bọc lại',
+        'Nhà ăn: nền ướt trơn trượt @',
+        'Chuyền 2: thiếu bảo vệ kim, PIC: An, hạn: 20/12 @',
+        'Liên hệ audit@company.com để lấy biểu mẫu',
+        '@SUM(A1:A5)',
+      ].join('\n'),
+    );
+
+    expect(entries[0].targetType).toBe('checklist');
+    expect(entries[0].isPreAuditPriority).toBe(true);
+    expect(entries[0].details).not.toContain('@');
+
+    expect(entries[1].targetType).toBe('checklist');
+    expect(entries[1].isPreAuditPriority).toBe(true);
+    expect(entries[1].details).not.toMatch(/@$/);
+
+    expect(entries[2].targetType).toBe('checklist');
+    expect(entries[2].owner).toBe('An');
+    expect(entries[2].dueDate).toBe('20.12.2026');
+    expect(entries[2].details).not.toContain('@');
+
+    expect(entries[3].targetType).toBe('finding');
+    expect(entries[3].details).toContain('audit@company.com');
+
+    expect(entries[4].targetType).toBe('finding');
+    expect(entries[4].details).toContain('@SUM(A1:A5)');
+  });
+
+  it('propagates trailing @ suffix across semicolon-split pieces', () => {
+    const prepared = prepareNoteLines('Kho vải: dây điện hở; lối đi bị chặn @');
+    expect(prepared).toHaveLength(2);
+    expect(prepared.every((p) => p.text.includes('@'))).toBe(true);
+  });
+
+  it('routes @ items into both findings and checklist when includeChecklistInFindings is enabled', () => {
+    const entries = parseNotepadText('Kho vải: dây điện hở @\nNhà ăn: thiếu bảng nội quy');
+    const withoutDual = buildGroupedFindingPreviews(entries, false, false, false, false);
+    const withDual = buildGroupedFindingPreviews(entries, false, false, false, true);
+
+    expect(withoutDual).toHaveLength(1);
+    expect(withDual).toHaveLength(2);
+    expect(withDual[0].isPreAuditPriority).toBe(true);
+  });
+});
+
+

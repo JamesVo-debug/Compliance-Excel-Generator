@@ -65,6 +65,7 @@ interface FindingRowCardProps {
   onMoveUp: () => void;
   onMoveDown: () => void;
   onDuplicate: (mode: 'exact' | 'inc_to' | 'inc_may' | 'inc_binh') => void;
+  onTogglePreAudit?: () => void;
   onDelete: () => void;
   onDropStagingPhoto: (stagingPhotoId: string) => void;
   onDropLocalFiles: (files: FileList) => void;
@@ -99,6 +100,7 @@ const FindingRowCardComponent: React.FC<FindingRowCardProps> = ({
   onMoveUp,
   onMoveDown,
   onDuplicate,
+  onTogglePreAudit,
   onDelete,
   onDropStagingPhoto,
   onDropLocalFiles,
@@ -422,6 +424,24 @@ const FindingRowCardComponent: React.FC<FindingRowCardProps> = ({
           <span className="font-mono-tabular text-xs">
             Ảnh {row.images.length}/3
           </span>
+          {onTogglePreAudit && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onTogglePreAudit();
+              }}
+              aria-pressed={Boolean(row.isPreAuditPriority)}
+              className={`rounded border px-1.5 py-0.5 text-[11px] font-semibold transition-colors ${
+                row.isPreAuditPriority
+                  ? 'border-red-300 bg-red-50 text-red-800 dark:border-red-700/70 dark:bg-red-950/60 dark:text-red-300'
+                  : 'border-slate-200 bg-white text-slate-500 hover:border-slate-300 hover:text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
+              }`}
+              title="Đánh dấu @ Trước ngày Audit (đồng bộ sang Danh mục kiểm tra)"
+            >
+              @ Trước Audit
+            </button>
+          )}
         </div>
 
         {/* Row Actions */}

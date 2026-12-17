@@ -73,7 +73,8 @@ export const BulkNotepadImportModal: React.FC<BulkNotepadImportModalProps> = ({
   const [stripLeadingNumbers, setStripLeadingNumbers] = useState(true);
   const [rewriteToFormal, setRewriteToFormal] = useState(true);
   const [mergeDuplicates, setMergeDuplicates] = useState(true);
-  const [checklistConsumesPhoto, setChecklistConsumesPhoto] = useState(false);
+  const [checklistConsumesPhoto, setChecklistConsumesPhoto] = useState(true);
+  const [includeChecklistInFindings, setIncludeChecklistInFindings] = useState(true);
   const [replaceExisting, setReplaceExisting] = useState(false);
   const [targetSectionId, setTargetSectionId] = useState<string>(sections[0]?.id ?? '');
   const [entries, setEntries] = useState<ParsedNotepadEntry[]>([]);
@@ -145,8 +146,11 @@ export const BulkNotepadImportModal: React.FC<BulkNotepadImportModalProps> = ({
     [entries],
   );
   const findingEntriesCount = useMemo(
-    () => activeEntries.filter((e) => e.targetType !== 'checklist').length,
-    [activeEntries],
+    () =>
+      activeEntries.filter(
+        (e) => includeChecklistInFindings || e.targetType !== 'checklist',
+      ).length,
+    [activeEntries, includeChecklistInFindings],
   );
   const checklistEntriesCount = useMemo(
     () => activeEntries.filter((e) => e.targetType === 'checklist').length,
@@ -158,8 +162,15 @@ export const BulkNotepadImportModal: React.FC<BulkNotepadImportModalProps> = ({
   );
 
   const groupedPreviews = useMemo(
-    () => buildGroupedFindingPreviews(entries, mergeDuplicates, checklistConsumesPhoto),
-    [entries, mergeDuplicates, checklistConsumesPhoto],
+    () =>
+      buildGroupedFindingPreviews(
+        entries,
+        mergeDuplicates,
+        checklistConsumesPhoto,
+        true,
+        includeChecklistInFindings,
+      ),
+    [entries, mergeDuplicates, checklistConsumesPhoto, includeChecklistInFindings],
   );
 
   const consolidatedCount = findingEntriesCount - groupedPreviews.length;
@@ -341,8 +352,23 @@ export const BulkNotepadImportModal: React.FC<BulkNotepadImportModalProps> = ({
         localPhotos,
         mergeDuplicates,
         checklistConsumesPhoto,
+        true,
+        includeChecklistInFindings,
       );
-      const checklistItems = materializeChecklistItemsFromEntries(entries);
+      const linkedRowsByEntryIndex = new Map<number, (typeof rows)[number]>();
+      if (includeChecklistInFindings) {
+        groupedPreviews.forEach((grp, idx) => {
+          const row = rows[idx];
+          if (!row) return;
+          for (const entryIdx of grp.entryIndices ?? []) {
+            linkedRowsByEntryIndex.set(entryIdx, row);
+          }
+        });
+      }
+      const checklistItems = materializeChecklistItemsFromEntries(
+        entries,
+        linkedRowsByEntryIndex,
+      );
       if (onSyncStagingPhotosOrder) {
         onSyncStagingPhotosOrder(
           localPhotos.filter((p): p is StagingPhoto => Boolean(p)),
@@ -531,11 +557,15 @@ export const BulkNotepadImportModal: React.FC<BulkNotepadImportModalProps> = ({
               <label className="flex cursor-pointer items-center gap-2">
                 <input
                   type="checkbox"
-                  checked={!checklistConsumesPhoto}
-                  onChange={(e) => setChecklistConsumesPhoto(!e.target.checked)}
+                  checked={includeChecklistInFindings}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setIncludeChecklistInFindings(checked);
+                    setChecklistConsumesPhoto(checked);
+                  }}
                   className="rounded accent-slate-900 dark:accent-slate-100"
                 />
-                <span>Dòng có dấu @ vào Danh mục kiểm tra, không ghép ảnh</span>
+                <span>Dòng có dấu @ vào cả Bảng lỗi (gắn ảnh) &amp; Danh mục kiểm tra</span>
               </label>
               <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                 <div className="flex items-center gap-1.5">

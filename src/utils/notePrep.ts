@@ -106,12 +106,17 @@ export function prepareNoteLines(text: string): PreparedNoteLine[] {
     if (!body || CHAT_NOISE.test(body)) continue;
 
     for (const item of splitNumberedList(body) ?? [body]) {
-      const isChecklist = item.startsWith('@');
+      const hasLeadingAt =
+        item.startsWith('@') && !/^@(?:SUM|AVERAGE|COUNT|MIN|MAX|IF)\b/i.test(item);
+      const hasTrailingAt = /(?:^|\s)@$/.test(item);
       splitRunOnLine(stripBullets(item)).forEach((piece, i) => {
         const clean = i === 0 ? piece : stripBullets(piece);
+        let textOut = clean;
+        if (hasLeadingAt && !textOut.startsWith('@')) textOut = `@${textOut}`;
+        if (hasTrailingAt && !/(?:^|\s)@$/.test(textOut)) textOut = `${textOut} @`;
         out.push({
           raw: item,
-          text: isChecklist && !clean.startsWith('@') ? `@${clean}` : clean,
+          text: textOut,
           sharesPhoto: i > 0,
         });
       });

@@ -91,6 +91,7 @@ import {
   Dt2Sheet2OrderMode,
   FindingRow,
   InspectionReportDraft,
+  PhotoContributor,
   ReportLayoutMode,
   ReportSection,
   StagingPhoto,
@@ -149,7 +150,7 @@ import {
   writeEmergencyDraftSync,
 } from './utils/storage';
 import { repairDraft } from './utils/draftRepair';
-import { withoutBlankRows } from './utils/quickReport';
+import { togglePreAuditPriority, withoutBlankRows } from './utils/quickReport';
 import { friendlyError, logTechnical } from './utils/techLog';
 import { ExportNotice } from './utils/workbookSafety';
 
@@ -652,7 +653,10 @@ export default function App() {
 
   // Batch photo ingestion (supports 70+ .heic/.webp/.jpg/.png files smoothly)
   const handleStageFiles = useCallback(
-    async (files: FileList | File[]): Promise<StagingPhoto[]> => {
+    async (
+      files: FileList | File[],
+      options?: { contributor?: PhotoContributor; preserveOrder?: boolean },
+    ): Promise<StagingPhoto[]> => {
       const fileArray = Array.from(files);
       if (fileArray.length === 0) return [];
 
@@ -666,6 +670,7 @@ export default function App() {
         (report) => {
           batchReport = report;
         },
+        options,
       );
       setUploadProgress(null);
 
@@ -2965,8 +2970,8 @@ export default function App() {
       {/* Main Workspace */}
       <main
         className={
-          activeTab === 'preview'
-            ? 'mx-auto max-w-[1640px] px-1.5 py-2 sm:px-4 sm:py-3'
+          activeTab === 'preview' || activeTab === 'quick'
+            ? 'mx-auto max-w-[1640px] px-2 py-2.5 sm:px-5 sm:py-4'
             : activeTab === 'tour'
               ? 'mx-auto max-w-[1440px] px-3 pt-2.5 pb-0 sm:px-6 sm:pt-4'
               : 'mx-auto max-w-[1440px] px-3 py-4 sm:px-6 sm:py-5'
@@ -3603,6 +3608,12 @@ export default function App() {
                                   onMoveDown={() => handleMoveRow(section.id, actualIdx, 1)}
                                   onDuplicate={(mode) =>
                                     handleDuplicateRow(section.id, actualIdx, mode)
+                                  }
+                                  onTogglePreAudit={() =>
+                                    handleQuickApply(
+                                      row.isPreAuditPriority ? 'Bỏ đánh dấu @ Trước Audit' : 'Đánh dấu @ Trước Audit',
+                                      togglePreAuditPriority(row.id),
+                                    )
                                   }
                                   onDelete={() => handleDeleteRow(section.id, row.id)}
                                   onDropStagingPhoto={(photoId) => {

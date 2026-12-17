@@ -34,6 +34,8 @@ export interface ParsedNotepadEntry {
   sharesPhoto?: boolean;
   /** The note named no area, so this one was carried over from the line above. */
   areaCarriedOver?: boolean;
+  /** Marked with leading or trailing @ as an urgent pre-audit issue. */
+  isPreAuditPriority?: boolean;
 }
 
 const NON_AREA_TRAILING_PARENS = new Set([
@@ -1019,12 +1021,44 @@ export function parseNotepadText(
       }
     }
 
-    // Check leading "@" prefix -> Checklist item (vital pre-audit / on-audit-day issue)
+    // Check leading or trailing "@" marker -> Pre-audit urgent issue (Checklist + optionally FindingRow)
     let targetType: NotepadTargetType = 'finding';
+    let isPreAuditPriority = false;
     let details = line;
-    if (details.startsWith('@')) {
+
+    const extractAtMarker = (input: string): { cleaned: string; found: boolean } => {
+      let current = input.trim();
+      let found = false;
+      if (current.startsWith('@') && !/^@(?:SUM|AVERAGE|COUNT|MIN|MAX|IF)\b/i.test(current)) {
+        found = true;
+        current = current.slice(1).trim();
+      }
+      const trailingMatch = current.match(
+        /(?:^|\s)@(?=\s*(?:[,;|]|$|(?:PIC|phụ\s*trách|người\s*(?:phụ\s*trách|thực\s*hiện|làm)|hạn|deadline)\b))/iu,
+      );
+      if (trailingMatch && trailingMatch.index !== undefined) {
+        found = true;
+        const before = current.slice(0, trailingMatch.index).trimEnd();
+        const after = current
+          .slice(trailingMatch.index + trailingMatch[0].length)
+          .replace(/^\s*[,;|]\s*/, ', ')
+          .trimStart();
+        current = `${before}${after ? (before && !after.startsWith(',') ? ` ${after}` : after) : ''}`
+          .replace(/\s{2,}/g, ' ')
+          .replace(/^[,;\s]+|[,;\s]+$/g, '')
+          .trim();
+      } else if (/[^\s.@]@$/.test(current) && !/\S+@\S+\.\S+$/.test(current)) {
+        found = true;
+        current = current.slice(0, -1).trim();
+      }
+      return { cleaned: current, found };
+    };
+
+    const firstAt = extractAtMarker(details);
+    if (firstAt.found) {
       targetType = 'checklist';
-      details = details.slice(1).trim();
+      isPreAuditPriority = true;
+      details = firstAt.cleaned;
       if (!details) {
         return {
           index,
@@ -1032,6 +1066,7 @@ export function parseNotepadText(
           skip: true,
           isAreaHeader: false,
           targetType: 'checklist',
+          isPreAuditPriority: true,
           category: '',
           area: '',
           details: '',
@@ -1042,6 +1077,14 @@ export function parseNotepadText(
 
     const assigned = extractOwnerAndDue(details, options.inspectionDateIso);
     details = assigned.text || details;
+
+    // Catch any trailing "@" exposed after removing PIC / due date clauses
+    const postOwnerAt = extractAtMarker(details);
+    if (postOwnerAt.found) {
+      targetType = 'checklist';
+      isPreAuditPriority = true;
+      details = postOwnerAt.cleaned || details;
+    }
 
     let area = '';
 
@@ -1173,6 +1216,7 @@ export function parseNotepadText(
       skip: false,
       isAreaHeader: false,
       targetType,
+      isPreAuditPriority,
       category,
       area,
       details: finalDetails,
@@ -1255,6 +1299,8 @@ export interface GroupedImportPreview {
   dueDate: string;
   sourceNote: string;
   areaCarriedOver?: boolean;
+  isPreAuditPriority?: boolean;
+  entryIndices?: number[];
 }
 
 /**
@@ -1266,6 +1312,7 @@ export function buildGroupedFindingPreviews(
   mergeConsecutiveDuplicates: boolean,
   checklistConsumesPhoto: boolean = false,
   blankLinesConsumePhoto: boolean = true,
+  includeChecklistInFindings: boolean = false,
 ): GroupedImportPreview[] {
   const photoMap = computeEntryPhotoSlotMap(
     entries,
@@ -1275,9 +1322,11 @@ export function buildGroupedFindingPreviews(
   const groups: GroupedImportPreview[] = [];
 
   for (const entry of entries) {
-    if (entry.skip || entry.targetType === 'checklist') continue;
+    if (entry.skip) continue;
+    if (entry.targetType === 'checklist' && !includeChecklistInFindings) continue;
 
     const photoSlot = photoMap.get(entry.index);
+    const entryPriority = Boolean(entry.isPreAuditPriority || entry.targetType === 'checklist');
     const last = groups[groups.length - 1];
     const isSameAsLast =
       mergeConsecutiveDuplicates &&
@@ -1293,6 +1342,8 @@ export function buildGroupedFindingPreviews(
       if (photoSlot !== null && photoSlot !== undefined) {
         last.photoIndices.push(photoSlot);
       }
+      if (entryPriority) last.isPreAuditPriority = true;
+      last.entryIndices = [...(last.entryIndices ?? []), entry.index];
     } else {
       groups.push({
         category: entry.category,
@@ -1303,6 +1354,8 @@ export function buildGroupedFindingPreviews(
         dueDate: entry.dueDate ?? '',
         sourceNote: entry.rawLine,
         areaCarriedOver: entry.areaCarriedOver,
+        ...(entryPriority ? { isPreAuditPriority: true } : {}),
+        entryIndices: [entry.index],
       });
     }
   }
@@ -1316,12 +1369,14 @@ export async function materializeFindingsFromEntries(
   mergeConsecutiveDuplicates: boolean,
   checklistConsumesPhoto: boolean = false,
   blankLinesConsumePhoto: boolean = true,
+  includeChecklistInFindings: boolean = false,
 ): Promise<FindingRow[]> {
   const groups = buildGroupedFindingPreviews(
     entries,
     mergeConsecutiveDuplicates,
     checklistConsumesPhoto,
     blankLinesConsumePhoto,
+    includeChecklistInFindings,
   );
   const rows: FindingRow[] = [];
 
@@ -1349,6 +1404,7 @@ export async function materializeFindingsFromEntries(
       notes: '',
       sourceNote: grp.sourceNote,
       ...(grp.areaCarriedOver && grp.area ? { areaFromAbove: grp.area } : {}),
+      ...(grp.isPreAuditPriority ? { isPreAuditPriority: true } : {}),
     });
   }
 
@@ -1357,20 +1413,26 @@ export async function materializeFindingsFromEntries(
 
 export function materializeChecklistItemsFromEntries(
   entries: ParsedNotepadEntry[],
+  linkedRowsByEntryIndex?: Map<number, FindingRow>,
 ): ChecklistItem[] {
   return entries
     .filter((entry) => !entry.skip && entry.targetType === 'checklist')
-    .map((entry) => ({
-      id: createId('chk'),
-      category: entry.category,
-      // Checklist lines stand alone, so an area is only used when it was written
-      area: entry.areaCarriedOver ? '' : entry.area,
-      details: entry.details,
-      owner: entry.owner ?? '',
-      dueDate: entry.dueDate ?? '',
-      imageNote: '',
-      notes: '',
-      included: true,
-      isPreAuditPriority: true,
-    }));
+    .map((entry) => {
+      const linkedRow = linkedRowsByEntryIndex?.get(entry.index);
+      const photoCount = linkedRow?.images.length ?? 0;
+      return {
+        id: createId('chk'),
+        category: entry.category,
+        // Checklist lines stand alone, so an area is only used when it was written
+        area: entry.areaCarriedOver ? '' : entry.area,
+        details: entry.details,
+        owner: entry.owner ?? '',
+        dueDate: entry.dueDate ?? '',
+        imageNote: photoCount > 0 ? `Đã đính kèm ${photoCount} ảnh ở bảng lỗi` : '',
+        notes: '',
+        included: true,
+        isPreAuditPriority: true,
+        ...(linkedRow ? { linkedRowId: linkedRow.id } : {}),
+      };
+    });
 }
