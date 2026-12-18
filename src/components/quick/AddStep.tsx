@@ -910,6 +910,11 @@ const VisualPairingWorkbench: React.FC<VisualPairingWorkbenchProps> = ({
                               @ Trước Audit
                             </span>
                           )}
+                          {grp.isQuestion && (
+                            <span className="rounded bg-sky-100 px-1.5 py-0.5 text-sky-900 dark:bg-sky-950/70 dark:text-sky-200">
+                              ? Câu hỏi
+                            </span>
+                          )}
                           {grp.area && (
                             <span className="text-slate-900 dark:text-slate-100">
                               {grp.area}

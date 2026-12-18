@@ -158,6 +158,7 @@ export async function buildQuickRows(
         sourceNote: grp.sourceNote,
         ...(grp.areaCarriedOver && grp.area ? { areaFromAbove: grp.area } : {}),
         ...(grp.isPreAuditPriority ? { isPreAuditPriority: true } : {}),
+        ...(grp.isQuestion ? { isQuestion: true } : {}),
         ...(rowContributor ? { contributor: rowContributor } : {}),
       };
       rows.push(createdRow);

@@ -43,6 +43,7 @@ export interface FindingRow {
   sourceNote?: string; // What was typed before the wording was tidied up
   areaFromAbove?: string; // Area carried over from the previous note, until someone changes it
   isPreAuditPriority?: boolean; // Marked with @: appears in both FindingRows and Checklist [TRƯỚC NGÀY AUDIT]
+  isQuestion?: boolean; // Marked with ?: question/reminder to double-check, consumes no photo slot
   contributor?: PhotoContributor;
 }
 

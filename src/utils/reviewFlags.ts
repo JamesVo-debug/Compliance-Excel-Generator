@@ -82,10 +82,14 @@ function flagsForRow(
   const area = row.area.trim();
   const category = row.category.trim();
   const described = hasDescription(row);
+  const isQuestion = Boolean(row.isQuestion) || details.endsWith('?');
 
   if (!described) {
     add('details', 'no-details', 'fix', 'Cần mô tả', '');
   } else {
+    if (isQuestion) {
+      add('details', 'question', 'check', 'Câu hỏi cần kiểm tra lại', details);
+    }
     if (splitRunOnLine(details).length > 1 || /\n\s*\S/.test(details)) {
       add('details', 'several', 'check', 'Có thể gồm nhiều lỗi', details);
     } else if (details.length > 320) {
@@ -147,7 +151,7 @@ function flagsForRow(
   if (concern?.concern) {
     add('images', 'photo-unclear', 'check', PHOTO_CONCERN_TEXT[concern.concern], concern.id);
   }
-  if (row.images.length === 0 && described && ctx.mostRowsHavePhotos) {
+  if (!isQuestion && row.images.length === 0 && described && ctx.mostRowsHavePhotos) {
     add('images', 'no-photo', 'check', 'Chưa có ảnh', '');
   }
   return flags;

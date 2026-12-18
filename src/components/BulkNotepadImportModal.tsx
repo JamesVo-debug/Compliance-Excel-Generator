@@ -8,6 +8,7 @@ import {
   ChevronRight,
   ClipboardCheck,
   FileText,
+  HelpCircle,
   ImagePlus,
   Layers,
   MapPin,
@@ -836,6 +837,14 @@ export const BulkNotepadImportModal: React.FC<BulkNotepadImportModalProps> = ({
                     >
                       <td className="font-mono-tabular px-2.5 py-2 text-center text-slate-500 dark:text-slate-400">
                         <div>{entry.index + 1}</div>
+                        {entry.isQuestion && (
+                          <div
+                            title="Câu hỏi cần kiểm tra lại (không chiếm lượt ảnh)"
+                            className="mt-1 inline-flex items-center rounded bg-sky-100 px-1.5 py-0.5 text-xs font-semibold text-sky-900 dark:bg-sky-950/70 dark:text-sky-200"
+                          >
+                            ? Hỏi
+                          </div>
+                        )}
                         <button
                           type="button"
                           onClick={() =>
@@ -888,10 +897,17 @@ export const BulkNotepadImportModal: React.FC<BulkNotepadImportModalProps> = ({
                         }`}
                       >
                         {photoIdx === null ? (
-                          <div className="flex items-center gap-1 text-xs font-medium text-amber-700 dark:text-amber-300">
-                            <ClipboardCheck className="h-3.5 w-3.5 shrink-0" />
-                            <span>Danh mục kiểm tra</span>
-                          </div>
+                          entry.isQuestion ? (
+                            <div className="flex items-center gap-1 text-xs font-medium text-sky-700 dark:text-sky-300">
+                              <HelpCircle className="h-3.5 w-3.5 shrink-0" />
+                              <span>Câu hỏi · không chiếm lượt ảnh</span>
+                            </div>
+                          ) : (
+                            <div className="flex items-center gap-1 text-xs font-medium text-amber-700 dark:text-amber-300">
+                              <ClipboardCheck className="h-3.5 w-3.5 shrink-0" />
+                              <span>Danh mục kiểm tra</span>
+                            </div>
+                          )
                         ) : photo ? (
                           <div
                             draggable

@@ -191,4 +191,199 @@ describe('@ pre-audit priority marker (prefix & suffix)', () => {
   });
 });
 
+import { computeEntryPhotoSlotMap } from '../src/utils/notepadParser';
+import { reviewDraft } from '../src/utils/reviewFlags';
+import { DEFAULT_COMPLIANCE_DICTIONARY } from '../src/data/dictionaryDefaults';
+import { blankRow } from '../src/utils/quickReport';
+
+const STAFF_2_DT2_NOTES = `(xưởng may)
+Màn chắn gió, đề nghị thay mới
+Cửa Exit bị khóa, nên gỡ
+(khu giặt tẩy)
+Máy sấy, chauw, KT, thiếu tên máy trên giấy KT
+Bồn rửa mắt, bổ sung HDSD
+(Xưởng 1, trước tổ lập trình)
+Gần cửa ra, trên tường có vết nứt, cần trám lại
+Vẽ lối thoát hiểm của tổ lập trình
+(Tổ cắt phối hàng) (lối thoát hiểm nội bộ)
+không được chất thùng lấn lối Exit
+Thang máy, bổ sung, "Không mở cửa khi vận hành"
+Quy trình giải quyest khiếu nại, cập nhật 2026
+không được để đồ dưới máy cắt&trải vải
+máy cắt & trải, bổ sung HDSD
+máy cắt vòng, k có cover
+máy ép nhãn 03 & 04, missing, translated labels + nút dừng khẩn cấp
+máy cắt tự động, thiếu HDSD an toàn
+(khu hoàn thành)(phòng hút ẩm)
+phòng hút ẩm, cập nhật KT + bổ sung B.PCCC
+bàn KC vòng 2, nhóm 2, cất các bình hóa chất
+bảng thông tin, bs (bổ sung) 12 WRAP, COC CBI
+(đóng gói)
+đóng gói, phòng 1,2, bs 2x b.PCCC
+(kho thành phẩm)
+đóng các cửa Exit in compliance to CTPAT
+(xưởng SX)
+bảng thông tin bên trái, bs 12 WRAP
+chuông báo cháy, update, KT 12
+máy may, lấn lối Exit route
+bảng thông tin bên phải, bs thang bảng lương
+máy lập trình, neddle guard bị bể
+30-40% máy may, rà soát tất cả các máy may k có bảo hộ kim
+nhíp, kéo, kim gãy, k quản lý vật nhọn
+(xưởng SX <-> Tổ lập trình)
+Đèn exit cần dời lại gần cầu thang (để chỉ đúng hướng)
+(phòng mẫu)
+missing 2x b.PCCC (for each room)
+trước p. mẫu, máy ủi thiếu thảm đứng
+(tổ lập trình)(phòng kỹ thuật)
+máy cắt laser, bs HDSD, cảnh báo TV
+máy cắt thung, bổ sung "ndkc"
+(p. lưu trữ hồ sơ - sơ đồ)(tổ lập trình)
+bs báo khói
+(WC nữ, F2, xưởng may)
+Tường nứt
+(KV để máy hư)(uống nước)
+vẽ vạch đỏ lối thoát hiểm cho khu kệ để nước
+(WC Nam&Nữ)
+update quy trình khiếu nại
+(p. tẩy hàng)
+bs báo khói
+(p.thay thân)
+bs smoke, bpccc
+pushbar, tv label
+bs exit ->
+(kho máy)
+"Coi chừng đụng đầu"
+bs vạch sọc vàng/đen
+bs x3 exit ->
+(kv nồi hơi tổ ủi)
++ (bs) ng. vận hành
+clean cigarett butts in no smoking area
+(kitchen)(kv nấu ăn)
+bs smoke detect
+gas cylinder, missing chains
+gas detector, doesn't work (test by opening lighter near it but no alarm, only red light on/off x5)
+(kho rác)
+missing, lock
+?11, 12 có rác nguy hại k?
++ quy trình thu gom rác nguy hại
+(sảnh)(bên hông)(bên ngoài)
+dời xe máy khỏi kv cấm để gây cháy
+(nhà xe)
+k đc đậu xe gần kv máy bơm (chất dễ cháy)
+update KT thiết bị pccc
++ quy trình khắc phục sự cố tràn dầu`;
+
+describe('DT2 (KL_A) staff 2 field note habits & DT1 isolation', () => {
+  it('separates Khu giặt tẩy from Tổ thay thân for DT2 (KL_A) while keeping them combined for DT1 (TI)', () => {
+    const dt2Entries = parseNotepadText('(khu giặt tẩy)\nlỗi 1\n(p. tẩy hàng)\nlỗi 2\n(p.thay thân)\nlỗi 3\n(xưởng SX)\nlỗi 4', {
+      factoryId: 'KL_A',
+    }).filter((e) => !e.skip);
+    expect(dt2Entries.map((e) => e.area)).toEqual([
+      'Khu giặt tẩy',
+      'Khu giặt tẩy',
+      'Tổ thay thân',
+      'Xưởng may',
+    ]);
+
+    const dt1Entries = parseNotepadText('(khu giặt tẩy)\nlỗi 1\n(p. tẩy hàng)\nlỗi 2\n(p.thay thân)\nlỗi 3\n(xưởng SX)\nlỗi 4', {
+      factoryId: 'TI',
+    }).filter((e) => !e.skip);
+    expect(dt1Entries.map((e) => e.area)).toEqual([
+      'Tổ Thay Thân',
+      'Tổ Thay Thân',
+      'Tổ Thay Thân',
+      'Xưởng Sản Xuất 1',
+    ]);
+  });
+
+  it('parses the full DT2 (KL_A) staff 2 inspection notes accurately', () => {
+    const entries = parseNotepadText(STAFF_2_DT2_NOTES, { factoryId: 'KL_A' });
+    const active = entries.filter((e) => !e.skip);
+    const headers = entries.filter((e) => e.isAreaHeader);
+
+    // Stacked headers combine cleanly and deduplicate synonyms like (kitchen)(kv nấu ăn)
+    expect(headers.some((h) => h.area === 'Cắt Phối Hàng - Lối thoát hiểm nội bộ')).toBe(true);
+    expect(headers.some((h) => h.area === 'Khu hoàn thành - Phòng hút ẩm')).toBe(true);
+    expect(headers.some((h) => h.area === 'Tổ lập trình - Phòng kỹ thuật')).toBe(true);
+    expect(headers.some((h) => h.area === 'Phòng lưu trữ hồ sơ - sơ đồ - Tổ lập trình')).toBe(true);
+    expect(headers.some((h) => h.area === 'Xưởng may <-> Tổ lập trình')).toBe(true);
+    expect(headers.some((h) => h.area === 'Bếp ăn')).toBe(true);
+    expect(headers.some((h) => h.area === 'Sảnh - Bên hông - Bên ngoài')).toBe(true);
+
+    const bySource = (needle: string) => {
+      const hit = active.find((e) => e.rawLine.includes(needle));
+      expect(hit, `Missing parsed entry for: ${needle}`).toBeDefined();
+      return hit!;
+    };
+
+    // Specific translations & clarifications
+    expect(bySource('Cửa Exit bị khóa, nên gỡ').category).toBe('PCCC');
+    expect(bySource('Máy sấy, chauw, KT').details).toContain('chưa kiểm tra định kỳ');
+    expect(bySource('Thang máy, bổ sung').category).toBe('An toàn');
+    expect(bySource('Quy trình giải quyest khiếu nại').details).toContain('giải quyết');
+    expect(bySource('Quy trình giải quyest khiếu nại').category).toBe('Hành Chánh');
+    expect(bySource('update quy trình khiếu nại').category).toBe('Hành Chánh');
+    expect(bySource('máy cắt vòng, k có cover').details).toContain('không có nắp che');
+    expect(bySource('máy cắt vòng, k có cover').category).toBe('An toàn');
+    expect(bySource('máy ép nhãn 03 & 04').details).toContain('nút dừng khẩn cấp');
+    expect(bySource('bàn KC vòng 2').details).toContain('Bàn KC');
+    expect(bySource('12 WRAP, COC CBI').details).toContain('12 nguyên tắc WRAP');
+    expect(bySource('12 WRAP, COC CBI').details).toContain('quy tắc ứng xử COC CBI');
+    expect(bySource('12 WRAP, COC CBI').category).toBe('Hành Chánh');
+    expect(bySource('đóng gói, phòng 1,2').details).toContain('2 bình PCCC');
+    expect(bySource('in compliance to CTPAT').category).toBe('PCCC');
+    expect(bySource('in compliance to CTPAT').details).toContain('C-TPAT');
+    expect(bySource('chuông báo cháy, update, KT 12').details).toContain('phiếu kiểm tra định kỳ tháng 12');
+    expect(bySource('máy may, lấn lối Exit route').details).not.toContain('lối lối');
+    expect(bySource('30-40% máy may').details).not.toMatch(/tháng 5/i);
+    expect(bySource('30-40% máy may').details).toContain('không có bảo hộ kim');
+    expect(bySource('trước p. mẫu, máy ủi thiếu thảm đứng').details).toContain('thảm đứng chống mỏi');
+    expect(bySource('máy cắt thung').details).toContain('Máy cắt thun');
+    expect(bySource('máy cắt thung').details).toContain('"Nút dừng khẩn cấp"');
+    expect(bySource('bs x3 exit ->').details).toContain('3 biển mũi tên');
+    expect(bySource('+ (bs) ng. vận hành').details).toMatch(/^Bổ sung người vận hành/i);
+    expect(bySource('clean cigarett butts').category).toBe('PCCC');
+    expect(bySource('bs smoke detect').details).not.toContain('đầu đầu');
+    expect(bySource('gas cylinder, missing chains').category).toBe('PCCC');
+    expect(bySource('gas detector, doesn\'t work').category).toBe('PCCC');
+    expect(bySource('+ quy trình thu gom rác nguy hại').details).toMatch(/^Bổ sung quy trình thu gom rác nguy hại/i);
+
+    // Question handling (?11, 12 có rác nguy hại k?)
+    const qEntry = bySource('?11, 12 có rác nguy hại k?');
+    expect(qEntry.isQuestion).toBe(true);
+    expect(qEntry.targetType).toBe('finding');
+    expect(qEntry.details).toBe('Tháng 11, 12 có rác nguy hại không?');
+
+    // Photo slot map: question consumes null, subsequent entry gets the next consecutive photo slot
+    const slots = computeEntryPhotoSlotMap(entries, false, true);
+    expect(slots.get(qEntry.index)).toBeNull();
+    const lockEntry = bySource('missing, lock');
+    const hazRuleEntry = bySource('+ quy trình thu gom rác nguy hại');
+    expect(slots.get(hazRuleEntry.index)).toBe((slots.get(lockEntry.index) ?? -1) + 1);
+
+    // Review flags: question row gets 'question' flag and NO 'no-photo' warning
+    const qRow = blankRow({
+      area: qEntry.area,
+      category: qEntry.category,
+      details: qEntry.details,
+      isQuestion: true,
+    });
+    const photoRow = blankRow({
+      area: 'Kho máy',
+      category: 'PCCC',
+      details: 'Bổ sung vạch sọc vàng/đen',
+      images: [{ id: 'i1', dataUrl: 'data:image/jpeg;base64,/9j/', width: 10, height: 10 }],
+    });
+    const summary = reviewDraft(
+      { sections: [{ id: 's1', title: 'S1', rows: [photoRow, qRow] }], factoryId: 'KL_A' },
+      DEFAULT_COMPLIANCE_DICTIONARY,
+    );
+    const qFlags = summary.byRow.get(qRow.id) ?? [];
+    expect(qFlags.some((f) => f.code === 'question')).toBe(true);
+    expect(qFlags.some((f) => f.code === 'no-photo')).toBe(false);
+  });
+});
+
+
 

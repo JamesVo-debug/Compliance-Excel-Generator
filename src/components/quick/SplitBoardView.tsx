@@ -795,6 +795,7 @@ const BoardIssueCard = memo<BoardIssueCardProps>(function BoardIssueCard({
   );
 
   const dupFlags = flags.filter((f) => f.code === 'duplicate');
+  const questionFlags = flags.filter((f) => f.code === 'question');
   const slots = [0, 1, 2];
 
   const handleSlotDrop = (e: React.DragEvent, targetSlotIdx: number) => {
@@ -1093,6 +1094,23 @@ const BoardIssueCard = memo<BoardIssueCardProps>(function BoardIssueCard({
                 Không trùng
               </button>
             </div>
+          </div>
+        ))}
+
+        {/* Question Flag Strip */}
+        {questionFlags.map((flag) => (
+          <div
+            key={flag.key}
+            className="mt-1.5 flex flex-wrap items-center justify-between gap-1.5 rounded-lg bg-sky-100/90 px-2.5 py-1.5 text-xs font-semibold text-sky-950 dark:bg-sky-950/60 dark:text-sky-200"
+          >
+            <span>? {flag.message}</span>
+            <button
+              type="button"
+              onClick={() => handlers.onConfirmFlag(flag.key)}
+              className="min-h-7 px-1.5 text-emerald-900 underline-offset-2 hover:underline dark:text-emerald-300"
+            >
+              Đã kiểm tra
+            </button>
           </div>
         ))}
       </div>

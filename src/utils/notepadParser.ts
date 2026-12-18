@@ -36,6 +36,8 @@ export interface ParsedNotepadEntry {
   areaCarriedOver?: boolean;
   /** Marked with leading or trailing @ as an urgent pre-audit issue. */
   isPreAuditPriority?: boolean;
+  /** Marked with leading ? as a question/reminder to verify (consumes no photo slot). */
+  isQuestion?: boolean;
 }
 
 const NON_AREA_TRAILING_PARENS = new Set([
@@ -107,6 +109,7 @@ const LABEL_TRANSLATIONS: Record<string, string> = {
   'pull to open': 'Kéo để mở',
   'nút dùng khẩn cấp': 'Nút dừng khẩn cấp',
   'nút dừng khẩn cấp': 'Nút dừng khẩn cấp',
+  'ndkc': 'Nút dừng khẩn cấp',
   'emergency stop': 'Nút dừng khẩn cấp',
   'keep clear': 'Giữ thông thoáng',
   'keep closed': 'Luôn đóng cửa',
@@ -195,6 +198,14 @@ export function findAreaInText(
   return found.size === 1 ? [...found][0] : null;
 }
 
+function expandAreaAbbreviations(rawArea: string): string {
+  return rawArea
+    .replace(/(^|\s)p\.\s*(?=[a-zà-ỹ])/gi, '$1phòng ')
+    .replace(/\bkv\b/gi, 'khu vực')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
 export function normalizeAreaName(
   rawArea: string,
   dictionary: ComplianceDictionary = DEFAULT_COMPLIANCE_DICTIONARY,
@@ -202,6 +213,17 @@ export function normalizeAreaName(
 ): string {
   const trimmed = rawArea.trim();
   if (!trimmed) return '';
+
+  // Handle bidirectional area bridges like "(xưởng SX <-> Tổ lập trình)"
+  if (/\s*(?:<->|↔)\s*/.test(trimmed)) {
+    const parts = trimmed
+      .split(/\s*(?:<->|↔)\s*/)
+      .map((p) => normalizeAreaName(p, dictionary, factoryId))
+      .filter(Boolean);
+    if (parts.length >= 2) {
+      return parts.join(' <-> ');
+    }
+  }
 
   const factoryMatch = resolveFactoryZoneMatch(trimmed, factoryId);
   if (factoryMatch) {
@@ -220,7 +242,25 @@ export function normalizeAreaName(
       return aliasRule.normalizedArea;
     }
   }
-  return capitalizeFirst(trimmed);
+
+  const expanded = expandAreaAbbreviations(trimmed);
+  if (expanded.toLowerCase() !== lower) {
+    const expandedLower = expanded.toLowerCase();
+    const expandedStripped = stripVietnameseDiacritics(expanded);
+    const expandedFactoryMatch = resolveFactoryZoneMatch(expanded, factoryId);
+    if (expandedFactoryMatch) return expandedFactoryMatch.zone.name;
+    for (const aliasRule of dictionary.areaAliases) {
+      if (
+        aliasRule.aliases.some(
+          (a) => a.toLowerCase() === expandedLower || stripVietnameseDiacritics(a) === expandedStripped,
+        )
+      ) {
+        return aliasRule.normalizedArea;
+      }
+    }
+  }
+
+  return capitalizeFirst(expanded);
 }
 
 export function inferCategoryWithReason(
@@ -228,24 +268,30 @@ export function inferCategoryWithReason(
   details: string,
   dictionary: ComplianceDictionary = DEFAULT_COMPLIANCE_DICTIONARY,
 ): { category: string; matchedKeyword?: string } {
+  const detailsLower = details.toLowerCase();
   const combined = `${area} ${details}`.toLowerCase();
 
-  for (const rule of dictionary.categoryRules) {
-    if (
-      rule.excludeKeywords &&
-      rule.excludeKeywords.some((ex) => ex.trim() && combined.includes(ex.toLowerCase()))
-    ) {
-      continue;
+  const matchIn = (text: string): { category: string; matchedKeyword?: string } | null => {
+    for (const rule of dictionary.categoryRules) {
+      if (
+        rule.excludeKeywords &&
+        rule.excludeKeywords.some((ex) => ex.trim() && combined.includes(ex.toLowerCase()))
+      ) {
+        continue;
+      }
+      const matched = rule.keywords.find(
+        (kw) => kw.trim() && text.includes(kw.toLowerCase()),
+      );
+      if (matched) {
+        return { category: rule.category, matchedKeyword: matched };
+      }
     }
-    const matched = rule.keywords.find(
-      (kw) => kw.trim() && combined.includes(kw.toLowerCase()),
-    );
-    if (matched) {
-      return { category: rule.category, matchedKeyword: matched };
-    }
-  }
+    return null;
+  };
 
-  return { category: 'An toàn' };
+  // Check finding details first so a sub-area name (e.g. "Lối thoát hiểm nội bộ", "WC")
+  // doesn't override an explicit Hành Chánh / An toàn issue inside that zone.
+  return matchIn(detailsLower) ?? matchIn(combined) ?? { category: 'An toàn' };
 }
 
 function translateLabelText(raw: string): string {
@@ -304,11 +350,17 @@ function preCleanNoteNoise(text: string): string {
   // Strip explanatory notes the user left in raw notepad
   out = out.replace(/\(\s*short for\b[^)]*\)/gi, '');
   out = out.replace(/\(\s*phieu kiem tra\s*\)/gi, '');
+  out = out.replace(/\bbs\s*\(\s*bổ sung\s*\)/gi, 'bổ sung');
   // Common typos
   out = out.replace(/\bmising\b/gi, 'missing');
   out = out.replace(/\bcuttting\b/gi, 'cutting');
   out = out.replace(/\bpersonel\b/gi, 'personnel');
   out = out.replace(/\bclorine\b/gi, 'Chlorine');
+  out = out.replace(/\bchauw\b/gi, 'chưa');
+  out = out.replace(/giải quyest/gi, 'giải quyết');
+  out = out.replace(/máy cắt thung\b/gi, 'máy cắt thun');
+  out = out.replace(/\bneddle\b/gi, 'needle');
+  out = out.replace(/\bcigarett\b/gi, 'cigarette');
   out = out.replace(/nút dùng khẩn cấp/gi, 'nút dừng khẩn cấp');
   out = out.replace(/máy cắt dòng/gi, 'máy cắt vòng');
   out = out.replace(/\s{2,}/g, ' ').trim();
@@ -348,21 +400,43 @@ function translateBilingualTokens(text: string): string {
   out = out.replace(/\b1st\s+B\.?PCCC\b/gi, 'Bình PCCC số 1');
   out = out.replace(/\b2nd\s+B\.?PCCC\b/gi, 'Bình PCCC số 2');
   out = out.replace(/\b3rd\s+B\.?PCCC\b/gi, 'Bình PCCC số 3');
-  out = out.replace(/\bB\.?PCCC\b/gi, 'bình PCCC');
+  out = out.replace(/(\d+)x\s*\bb\.?pccc\b/gi, '$1 bình PCCC');
+  out = out.replace(/\bB\.?PCCC\b|\bbpccc\b/gi, 'bình PCCC');
+  out = out.replace(/\bx(\d+)\s+exit\s*(?:->|→)/gi, '$1 biển mũi tên chỉ dẫn lối thoát hiểm (exit)');
+  out = out.replace(/(\d+)x\s+exit\s*(?:->|→)/gi, '$1 biển mũi tên chỉ dẫn lối thoát hiểm (exit)');
+  out = out.replace(/\bexit\s*(?:->|→)/gi, 'biển mũi tên chỉ dẫn lối thoát hiểm (exit)');
 
   // Common Vietnamese/English shorthands
   out = out.replace(/\/k\s*phận sự cấm vào/gi, 'bảng "Không phận sự miễn vào"');
   out = out.replace(/k\s*phận sự\s*,?\s*cấm tắt mở/gi, 'bảng "Không phận sự miễn vào, cấm tự ý đóng/mở"');
   out = out.replace(/\/k\s+/gi, ' / không ');
+  out = out.replace(/\bk\s+đc\b/gi, 'không được');
+  out = out.replace(/\bđc\b/gi, 'được');
+  out = out.replace(/(^|\s)k(?=\s*[?.,;!)]|$)/gi, '$1không');
   out = out.replace(/(^|\s)k\s+/gi, '$1không ');
+  out = out.replace(/\bng\.\s*vận hành\b/gi, 'người vận hành');
+  out = out.replace(/\bbs\b/gi, 'bổ sung');
+  out = out.replace(/\bkv\b/gi, 'khu vực');
+  out = out.replace(/(^|\s)p\.\s*(?=[a-zà-ỹ])/gi, '$1phòng ');
+  out = out.replace(/\b12\s+WRAP\b/gi, '12 nguyên tắc WRAP');
+  out = out.replace(/\bCOC\s+CBI\b/gi, 'quy tắc ứng xử COC CBI');
+  out = out.replace(/\bTV\s+labels?\b/gi, 'nhãn hướng dẫn / cảnh báo tiếng Việt');
   out = out.replace(/\bTV\b/g, 'tiếng Việt');
 
   // Equipment & domain terms (longer phrases first)
   out = out.replace(/\bFire\s+Alarm\s*\(the break kind\)/gi, 'nút nhấn báo cháy (loại đập vỡ kính)');
   out = out.replace(/\bFire\s+Alarm\b/gi, 'chuông báo cháy');
+  out = out.replace(/\bsmoke\s+detect(?:ors?)?\b/gi, 'đầu báo khói');
+  out = out.replace(/(?<!đầu\s+)\bbáo khói\b/gi, 'đầu báo khói');
+  out = out.replace(/\bsmoke\b/gi, 'đầu báo khói');
+  out = out.replace(/\bgas\s+cylinder\b/gi, 'bình gas');
+  out = out.replace(/\bmissing\s+chains\b/gi, 'thiếu dây xích cố định');
+  out = out.replace(/\bgas\s+detector\b/gi, 'đầu dò khí gas');
+  out = out.replace(/\b(?:doesn't|does\s+not)\s+work\b|\bnot\s+working\b/gi, 'không hoạt động');
   out = out.replace(/\bevac(?:uation)?\s+maps?\b/gi, 'sơ đồ thoát hiểm');
   out = out.replace(/\bB\.?PCCC\s+icons?\b/gi, 'biểu tượng bình PCCC');
   out = out.replace(/\b(?:boost\s*bar|push\s*bar|pushbar)\s*doors?\b/gi, 'cửa thoát hiểm thanh đẩy');
+  out = out.replace(/\bpushbar\b/gi, 'cửa thoát hiểm thanh đẩy (Push bar)');
   out = out.replace(/\bsliding\s+doors?\b/gi, 'cửa lùa');
   out = out.replace(/\belectric(?:al)?\s+box(?:es)?\b/gi, 'tủ điện');
   out = out.replace(/\bmedical\s+box(?:es)?\b/gi, 'tủ y tế');
@@ -383,8 +457,11 @@ function translateBilingualTokens(text: string): string {
   out = out.replace(/\bexit\s+arrow\s+signs?\b/gi, 'biển mũi tên chỉ dẫn lối thoát hiểm (exit)');
   out = out.replace(/\bexit\s+signs?\b/gi, 'biển chỉ dẫn lối thoát hiểm (exit)');
   out = out.replace(/\bescape\s+route\s+tape\b/gi, 'băng keo vạch lối thoát hiểm');
+  out = out.replace(/\blối\s+(?:escape|exit)\s+routes?\b/gi, 'lối thoát hiểm');
   out = out.replace(/\bescape\s+routes?\b/gi, 'lối thoát hiểm');
   out = out.replace(/\bexit\s+routes?\b/gi, 'lối thoát hiểm');
+  out = out.replace(/\bin\s+compliance\s+(?:to|with)\s+c-?tpat\b/gi, 'để tuân thủ tiêu chuẩn C-TPAT');
+  out = out.replace(/\bfor\s+each\s+room\b/gi, 'mỗi phòng');
   out = out.replace(/\b3[\s-]*ways?\b/gi, 'ngã ba');
   out = out.replace(/\bcorners?\b/gi, 'góc rẽ');
   out = out.replace(/\bfaded\b/gi, 'bị mờ');
@@ -405,13 +482,17 @@ function translateBilingualTokens(text: string): string {
   out = out.replace(/\bname\s+tags?\b/gi, 'bảng tên người quản lý');
   out = out.replace(/\bindicator\b/gi, 'đồng hồ chỉ thị áp suất');
   out = out.replace(/\bhammer\b/gi, 'búa đập kính');
+  out = out.replace(/\bcover\b/gi, 'nắp che / tấm chắn bảo vệ');
+  out = out.replace(/\bthảm đứng\b/gi, 'thảm đứng chống mỏi');
   out = out.replace(/\bicons?\b/gi, 'biểu tượng');
   out = out.replace(/\bmanual\b/gi, 'hướng dẫn sử dụng (HDSD)');
   out = out.replace(
     /\bmaint\.?\s*sheet\b|\bmaint\.?\s*sh\b|\bmaintenance\s*sheet\b|\bmaintenance\b|\bmaint\.?/gi,
     'phiếu kiểm tra định kỳ',
   );
+  out = out.replace(/\bgiấy\s*(?:KTDK|KT)\b/gi, 'phiếu kiểm tra định kỳ');
   out = out.replace(/\bphiếu\s*(?:KTDK|KT)\b/gi, 'phiếu kiểm tra');
+  out = out.replace(/\b(?:KTDK|KT)\s+(\d{1,2})\b/g, 'phiếu kiểm tra định kỳ tháng $1');
   out = out.replace(/\bKTDK\b|\bKT\b/g, 'phiếu kiểm tra định kỳ');
   out = out.replace(/\bresponsible\s+personnel\b/gi, 'thông tin người phụ trách');
   out = out.replace(/\bwarning\b/gi, 'bảng cảnh báo');
@@ -420,6 +501,8 @@ function translateBilingualTokens(text: string): string {
     'nhãn hướng dẫn / cảnh báo tiếng Việt',
   );
   out = out.replace(/\blabels?\b/gi, 'nhãn hướng dẫn / cảnh báo tiếng Việt');
+  out = out.replace(/\block\b/gi, 'ổ khóa');
+  out = out.replace(/\bupdate\b/gi, 'cập nhật');
   out = out.replace(/\bmissing\s*\/\s*not\s+yet\b/gi, 'bị thiếu / chưa thực hiện');
   out = out.replace(/\bnot\s+yet\b/gi, 'chưa thực hiện');
   out = out.replace(/\bmissing\b/gi, 'thiếu');
@@ -688,9 +771,35 @@ function expandSingleClauseToVietnamese(
     const translatedParts = commaParts.map((p) => translateBilingualTokens(p));
     const lowerParts = commaParts.map((p) => p.toLowerCase());
 
-    // e.g. "Fire alarm, missing"
+    // e.g. "Fire alarm, missing" or "missing, lock"
     if (translatedParts.length === 2 && lowerParts[1] === 'missing') {
       return { text: `Thiếu ${translatedParts[0].toLowerCase()}` };
+    }
+    if (translatedParts.length === 2 && lowerParts[0] === 'missing') {
+      return { text: `Thiếu ${translatedParts[1]}` };
+    }
+
+    // e.g. "Máy sấy, chưa, KT, thiếu tên máy trên giấy KT"
+    if (
+      translatedParts.length >= 3 &&
+      lowerParts[1] === 'chưa' &&
+      /^(?:kt|ktdk)$/i.test(lowerParts[2])
+    ) {
+      const subject = capitalizeFirst(translatedParts[0]);
+      const rest = translatedParts.slice(3).join(', ');
+      return {
+        text: rest
+          ? `${subject}: chưa kiểm tra định kỳ, ${rest}`
+          : `${subject}: chưa kiểm tra định kỳ`,
+      };
+    }
+
+    // e.g. "Thang máy, bổ sung, \"Không mở cửa khi vận hành\"" or "chuông báo cháy, update, KT 12"
+    if (translatedParts.length >= 3 && /^(?:bs|bổ sung|update|cập nhật)$/i.test(lowerParts[1])) {
+      const subject = capitalizeFirst(translatedParts[0]);
+      const verb = /^(?:update|cập nhật)$/i.test(lowerParts[1]) ? 'cập nhật' : 'bổ sung';
+      const rest = translatedParts.slice(2).join(', ');
+      return { text: `${subject}: ${verb} ${rest}` };
     }
 
     // e.g. "Electrical box, missing, maintenance, Nov & Dec" -> behind on specific months
@@ -993,38 +1102,80 @@ export function parseNotepadText(
       };
     }
 
-    // Standalone area header line: "(Guard post, main gate)", "(electrical station)", "(xưởng may B, F2)"
-    const standaloneParenMatch = line.match(/^\(([^)]+)\)\s*:?\s*$/);
-    if (standaloneParenMatch) {
-      const tag = standaloneParenMatch[1].trim();
-      const tagLower = tag.toLowerCase();
-      if (
-        !CONTINUATION_TOKENS.has(tagLower) &&
-        !NON_AREA_TRAILING_PARENS.has(tagLower) &&
-        !FILLER_LEADING_PARENS.has(tagLower)
-      ) {
-        const headerArea = normalizeAreaName(tag, dictionary, factoryId);
-        lastNonEmptyArea = headerArea;
-        lastAreaIsHeading = true;
-        lastEquipmentSubject = '';
-        return {
-          index,
-          rawLine,
-          skip: true,
-          isAreaHeader: true,
-          targetType: 'finding',
-          category: '',
-          area: headerArea,
-          details: headerArea,
-          rawDetails: line,
-        };
+    // Standalone area header line (single or stacked): "(Guard post, main gate)", "(khu hoàn thành)(phòng hút ẩm)"
+    if (/^(?:\([^)]+\)\s*)+:?\s*$/.test(line)) {
+      const tags = Array.from(line.matchAll(/\(([^)]+)\)/g))
+        .map((m) => m[1].trim())
+        .filter(Boolean);
+      const isNonAreaHeader =
+        tags.length === 0 ||
+        tags.some((tag) => {
+          const tagLower = tag.toLowerCase();
+          return (
+            tagLower === 'bs' ||
+            CONTINUATION_TOKENS.has(tagLower) ||
+            NON_AREA_TRAILING_PARENS.has(tagLower) ||
+            FILLER_LEADING_PARENS.has(tagLower)
+          );
+        });
+      if (!isNonAreaHeader) {
+        const normalizedParts: string[] = [];
+        const seenLower = new Set<string>();
+        for (const tag of tags) {
+          const norm = normalizeAreaName(tag, dictionary, factoryId);
+          const key = norm.toLowerCase();
+          if (norm && !seenLower.has(key)) {
+            seenLower.add(key);
+            normalizedParts.push(norm);
+          }
+        }
+        const headerArea = normalizedParts.join(' - ');
+        if (headerArea) {
+          lastNonEmptyArea = headerArea;
+          lastAreaIsHeading = true;
+          lastEquipmentSubject = '';
+          return {
+            index,
+            rawLine,
+            skip: true,
+            isAreaHeader: true,
+            targetType: 'finding',
+            category: '',
+            area: headerArea,
+            details: headerArea,
+            rawDetails: line,
+          };
+        }
       }
     }
 
     // Check leading or trailing "@" marker -> Pre-audit urgent issue (Checklist + optionally FindingRow)
     let targetType: NotepadTargetType = 'finding';
     let isPreAuditPriority = false;
+    let isQuestion = false;
     let details = line;
+
+    // Leading "?" marks a question/reminder to verify later (does not consume a photo slot)
+    if (/^\?\s*\S/.test(details)) {
+      isQuestion = true;
+      details = details.replace(/^\?\s*/, '').trim();
+      if (/^\d{1,2}(?:\s*,\s*\d{1,2})+\s+/.test(details)) {
+        details = `tháng ${details}`;
+      }
+    }
+
+    // Leading "+ (bs) ..." or "+ quy trình ..." means "Bổ sung ..."
+    if (/^\+\s*(?:\(\s*bs\s*\)|bs)\s+/i.test(details)) {
+      details = details.replace(/^\+\s*(?:\(\s*bs\s*\)|bs)\s+/i, 'bổ sung ');
+    } else if (
+      /^\+\s*(?!\d)(?:quy trình|bảng|biển|đèn|bình|hồ sơ|thông tin|hdsd|vạch|báo khói|ng\.?\s*vận hành|người vận hành|nút|nhãn|thảm|dây|ổ khóa|màn|nắp|cover)/i.test(
+        details,
+      )
+    ) {
+      details = details.replace(/^\+\s*/, 'bổ sung ');
+    } else if (/^\(\s*bs\s*\)\s+/i.test(details)) {
+      details = details.replace(/^\(\s*bs\s*\)\s+/i, 'bổ sung ');
+    }
 
     const extractAtMarker = (input: string): { cleaned: string; found: boolean } => {
       let current = input.trim();
@@ -1217,6 +1368,7 @@ export function parseNotepadText(
       isAreaHeader: false,
       targetType,
       isPreAuditPriority,
+      ...(isQuestion ? { isQuestion: true } : {}),
       category,
       area,
       details: finalDetails,
@@ -1266,7 +1418,7 @@ export function computeEntryPhotoSlotMap(
   let lastSlot: number | null = null;
 
   for (const entry of entries) {
-    if (entry.isAreaHeader) {
+    if (entry.isAreaHeader || entry.isQuestion) {
       map.set(entry.index, null);
       continue;
     }
@@ -1300,6 +1452,7 @@ export interface GroupedImportPreview {
   sourceNote: string;
   areaCarriedOver?: boolean;
   isPreAuditPriority?: boolean;
+  isQuestion?: boolean;
   entryIndices?: number[];
 }
 
@@ -1355,6 +1508,7 @@ export function buildGroupedFindingPreviews(
         sourceNote: entry.rawLine,
         areaCarriedOver: entry.areaCarriedOver,
         ...(entryPriority ? { isPreAuditPriority: true } : {}),
+        ...(entry.isQuestion ? { isQuestion: true } : {}),
         entryIndices: [entry.index],
       });
     }
@@ -1405,6 +1559,7 @@ export async function materializeFindingsFromEntries(
       sourceNote: grp.sourceNote,
       ...(grp.areaCarriedOver && grp.area ? { areaFromAbove: grp.area } : {}),
       ...(grp.isPreAuditPriority ? { isPreAuditPriority: true } : {}),
+      ...(grp.isQuestion ? { isQuestion: true } : {}),
     });
   }
 

@@ -18,8 +18,8 @@ const CHAT_NOISE =
   /^(?:\[?\d{1,2}:\d{2}(?::\d{2})?(?:\s*[ap]m)?\]?|\[(?:hình ảnh|ảnh|photo|image|video|sticker|nhãn dán)\]|[-–—_=*~.·•]{2,}|đã (?:nhận|xem))$/i;
 const SYMBOL_BULLET = /^(?:[•●○▪▫◦·►▶➤❖✓✔✗✘☐☑☒✅❌⚠📌👉🔴🟠🟡🟢]️?\s*)+/u;
 const ARROW_BULLET = /^(?:=>|->|→|⇒)\s*/;
-/** "- dây điện" and "-dây điện" are bullets; "-5 độ" and "+84…" are values and stay as typed. */
-const DASH_BULLET = /^[-–—*+]\s*(?=[\p{L}("'])|^[-–—*+]\s+/u;
+/** "- dây điện" and "-dây điện" are bullets; "-5 độ", "+84…", and "+ quy trình" keep their leading sign. */
+const DASH_BULLET = /^[-–—*]\s*(?=[\p{L}("'])|^[-–—*]\s+/u;
 
 function stripBullets(line: string): string {
   let out = line;
