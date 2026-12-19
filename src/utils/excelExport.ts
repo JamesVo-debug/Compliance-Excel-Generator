@@ -159,7 +159,9 @@ export function parseSheetGridMetrics(sheetXml: string): SheetGridMetrics {
  * 3) Strips redundant a16:creationId extLst blocks inside <xdr:cNvPr>.
  * 4) Locks formula-looking text as text (see applyTextLockToStyles).
  */
-async function patchExcelBufferForMobileViewers(rawBuffer: ArrayBuffer): Promise<ArrayBuffer> {
+export async function patchExcelBufferForMobileViewers(
+  rawBuffer: ArrayBuffer,
+): Promise<ArrayBuffer> {
   const zip = await JSZip.loadAsync(rawBuffer);
 
   // 1. Normalize .jpeg -> .jpg

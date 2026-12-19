@@ -107,7 +107,14 @@ export interface InspectionReportDraft {
   updatedAt: number;
 }
 
-export type ActiveViewTab = 'quick' | 'editor' | 'tour' | 'preview' | 'checklist' | 'library';
+export type ActiveViewTab =
+  | 'quick'
+  | 'editor'
+  | 'tour'
+  | 'preview'
+  | 'checklist'
+  | 'library'
+  | 'compliance';
 
 export type DriveSyncStatus =
   | 'disconnected'

@@ -28,6 +28,7 @@ import {
   RotateCcw,
   Save,
   Settings,
+  ShieldCheck,
   Sparkles,
   Sun,
   Trash2,
@@ -40,6 +41,7 @@ import { BulkNotepadImportModal } from './components/BulkNotepadImportModal';
 import { ChecklistView } from './components/ChecklistView';
 import { ClipboardBackupModal } from './components/ClipboardBackupModal';
 import { ColleagueMergeModal } from './components/ColleagueMergeModal';
+import { ComplianceTeamView } from './components/ComplianceTeamView';
 import { ConfirmModal } from './components/ConfirmModal';
 import { DictionaryModal } from './components/DictionaryModal';
 import {
@@ -83,7 +85,18 @@ import {
   isDt2LayoutMode,
   REPORT_LAYOUT_OPTIONS,
 } from './data/presets';
+import { getComplianceGroupForFactory } from './data/complianceProfiles';
+import {
+  ComplianceFactoryProfile,
+  ComplianceGroupId,
+  ComplianceStateMap,
+} from './types/compliance';
 import { ComplianceDictionary } from './types/dictionary';
+import {
+  countComplianceMatchesInDraft,
+  extractComplianceTasksFromDrafts,
+} from './utils/complianceClassifier';
+import { loadComplianceState, saveComplianceState } from './utils/complianceStorage';
 import {
   ActiveViewTab,
   ChecklistItem,
@@ -181,7 +194,8 @@ function readStoredActiveTab(): ActiveViewTab {
       val === 'tour' ||
       val === 'preview' ||
       val === 'checklist' ||
-      val === 'library'
+      val === 'library' ||
+      val === 'compliance'
     ) {
       return val;
     }
@@ -230,6 +244,13 @@ export default function App() {
   const [showSettingsMenu, setShowSettingsMenu] = useState(false);
   const [showMoreActionsMenu, setShowMoreActionsMenu] = useState(false);
   const [factorySummaries, setFactorySummaries] = useState<FactoryDraftSummary[]>([]);
+  const [complianceState, setComplianceState] = useState<ComplianceStateMap>(() =>
+    loadComplianceState(),
+  );
+  const [activeComplianceGroupId, setActiveComplianceGroupId] = useState<ComplianceGroupId>('DT2');
+  const [savedFactoryDrafts, setSavedFactoryDrafts] = useState<
+    Record<string, InspectionReportDraft | null>
+  >({});
   const [libraryItems, setLibraryItems] = useState<SavedExcelLibraryItem[]>([]);
   const [isLibraryLoading, setIsLibraryLoading] = useState(true);
   const [isSavingLibrary, setIsSavingLibrary] = useState(false);
@@ -286,6 +307,75 @@ export default function App() {
       // ignore storage failure
     }
   }, [activeTab]);
+
+  useEffect(() => {
+    saveComplianceState(complianceState);
+  }, [complianceState]);
+
+  // Load saved drafts for all factories so DT2 Compliance merges DT2 (A) & DT2 (B) automatically
+  useEffect(() => {
+    if (!isLoaded) return;
+    let cancelled = false;
+    const loadAllFactoryDrafts = async () => {
+      const entries = await Promise.all(
+        FACTORY_OPTIONS.map(async (f) => {
+          const loaded = await loadFactoryDraftFromIndexedDB(f.id);
+          return [f.id, loaded] as const;
+        }),
+      );
+      if (cancelled) return;
+      const map: Record<string, InspectionReportDraft | null> = {};
+      for (const [id, d] of entries) map[id] = d;
+      setSavedFactoryDrafts(map);
+    };
+    void loadAllFactoryDrafts();
+    return () => {
+      cancelled = true;
+    };
+  }, [isLoaded, activeTab, draft.factoryId]);
+
+  const handleUpdateComplianceProfile = useCallback(
+    (
+      groupId: ComplianceGroupId,
+      updater: (prev: ComplianceFactoryProfile) => ComplianceFactoryProfile,
+    ) => {
+      setComplianceState((prev) => ({
+        ...prev,
+        [groupId]: updater(prev[groupId]),
+      }));
+    },
+    [],
+  );
+
+  // Merge live in-memory draft on top of saved IndexedDB drafts for instant zero-lag updates
+  const liveFactoryDraftsById = useMemo(() => {
+    const activeFacId = draft.factoryId ?? FACTORY_OPTIONS[0].id;
+    return {
+      ...savedFactoryDrafts,
+      [activeFacId]: draft,
+    };
+  }, [savedFactoryDrafts, draft]);
+
+  const currentFactoryComplianceGroup = getComplianceGroupForFactory(draft.factoryId);
+  const currentDraftComplianceMatchCount = useMemo(
+    () =>
+      countComplianceMatchesInDraft(
+        draft,
+        complianceState[currentFactoryComplianceGroup],
+      ),
+    [draft, complianceState, currentFactoryComplianceGroup],
+  );
+
+  const activeCompliancePendingCount = useMemo(() => {
+    const prof = complianceState[activeComplianceGroupId];
+    const entries = prof.factoryIds
+      .map((facId) => ({ factoryId: facId, draft: liveFactoryDraftsById[facId] ?? null }))
+      .filter((e): e is { factoryId: string; draft: InspectionReportDraft } => Boolean(e.draft));
+    const auto = extractComplianceTasksFromDrafts(entries, prof);
+    const pendingAuto = auto.filter((t) => !t.done).length;
+    const pendingManual = prof.manualTasks.filter((t) => !t.done).length;
+    return pendingAuto + pendingManual;
+  }, [complianceState, activeComplianceGroupId, liveFactoryDraftsById]);
 
   const [autoCascadeCategory, setAutoCascadeCategory] = useState(true);
   const [dictionary, setDictionary] = useState<ComplianceDictionary>(() =>
@@ -2213,6 +2303,7 @@ export default function App() {
     preview: 'Xem bản in',
     checklist: 'Danh mục kiểm tra',
     library: 'Báo cáo đã lưu',
+    compliance: 'Phòng Tuân thủ (Compliance)',
   };
 
   const exportFilenamePreview = `${selectedFactory.filePrefix}_Factory Tour_${formattedDdMmYyyy}.xlsx`;
@@ -2458,6 +2549,15 @@ export default function App() {
               label: 'Báo cáo đã lưu',
               icon: FolderArchive,
               badge: `${libraryItems.length}`,
+            },
+            {
+              id: 'compliance' as const,
+              label: 'Báo cáo Compliance',
+              icon: ShieldCheck,
+              badge:
+                activeCompliancePendingCount > 0
+                  ? `${activeCompliancePendingCount}`
+                  : undefined,
             },
           ].map((item) => {
             const Icon = item.icon;
@@ -3680,6 +3780,11 @@ export default function App() {
             onOpenPreview={() => setActiveTab('preview')}
             onCopyForEmail={() => void performCopyHtml('sheet1')}
             onNewReport={handleResetNewReport}
+            complianceMatchCount={currentDraftComplianceMatchCount}
+            onOpenCompliance={() => {
+              setActiveComplianceGroupId(currentFactoryComplianceGroup);
+              setActiveTab('compliance');
+            }}
           />
         )}
 
@@ -3771,6 +3876,18 @@ export default function App() {
             onImportFindingsAsCarryOver={handleLibraryImportCarryOver}
             onOpenAsDraft={handleLibraryOpenAsDraft}
             onDeleteItem={handleDeleteLibraryItem}
+          />
+        )}
+
+        {activeTab === 'compliance' && (
+          <ComplianceTeamView
+            complianceState={complianceState}
+            activeGroupId={activeComplianceGroupId}
+            onChangeGroupId={setActiveComplianceGroupId}
+            onUpdateProfile={handleUpdateComplianceProfile}
+            factoryDraftsById={liveFactoryDraftsById}
+            reportDateIso={draft.inspectionDateIso}
+            onNotify={(msg) => showToast(msg)}
           />
         )}
 

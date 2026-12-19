@@ -7,6 +7,7 @@ import {
   Eye,
   FilePlus2,
   Share2,
+  ShieldCheck,
 } from 'lucide-react';
 import {
   getEffectiveReportLayoutMode,
@@ -40,6 +41,8 @@ interface DownloadStepProps {
   onOpenPreview: () => void;
   onCopyForEmail: () => void;
   onNewReport: () => void;
+  complianceMatchCount?: number;
+  onOpenCompliance?: () => void;
 }
 
 const XLSX_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
@@ -92,6 +95,18 @@ export const DownloadStep: React.FC<DownloadStepProps> = (props) => {
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-400 bg-amber-50 px-4 py-3 text-amber-950 dark:bg-amber-950/40 dark:text-amber-100">
             <p className="text-base font-semibold">Còn {reminders.join(' và ')}</p>
             <BigButton onClick={props.onBack}>Xem lại</BigButton>
+          </div>
+        )}
+
+        {(props.complianceMatchCount ?? 0) > 0 && props.onOpenCompliance && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-blue-300 bg-blue-50 px-4 py-3 text-blue-950 dark:border-blue-800 dark:bg-blue-950/40 dark:text-blue-100">
+            <div className="flex items-center gap-2.5">
+              <ShieldCheck className="h-5 w-5 shrink-0 text-blue-700 dark:text-blue-300" />
+              <p className="text-sm font-semibold sm:text-base">
+                Phát hiện {props.complianceMatchCount} việc giấy tờ / in ấn cho đội Compliance
+              </p>
+            </div>
+            <BigButton onClick={props.onOpenCompliance}>Mở báo cáo Compliance</BigButton>
           </div>
         )}
 

@@ -76,6 +76,8 @@ interface QuickReportViewProps {
   onOpenPreview: () => void;
   onCopyForEmail: () => void;
   onNewReport: () => void;
+  complianceMatchCount?: number;
+  onOpenCompliance?: () => void;
 }
 
 const STEPS: { id: Step; label: string }[] = [
@@ -420,6 +422,8 @@ export const QuickReportView: React.FC<QuickReportViewProps> = (props) => {
           onOpenPreview={props.onOpenPreview}
           onCopyForEmail={props.onCopyForEmail}
           onNewReport={props.onNewReport}
+          complianceMatchCount={props.complianceMatchCount}
+          onOpenCompliance={props.onOpenCompliance}
         />
       )}
     </div>
